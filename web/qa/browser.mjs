@@ -6,7 +6,8 @@ import { chromium } from 'playwright-core'
 
 const modes = process.argv.slice(2)
 if (!modes.length) modes.push('aboard', 'model')
-const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+const base = '/hms_victory/'
+const server = await preview({ base, preview: { host: '127.0.0.1', port: 0, open: false } })
 let browser
 try {
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port
@@ -41,7 +42,7 @@ try {
     })
     page.setDefaultTimeout(120000)
     try {
-      await page.goto(origin + '/?render=' + mode)
+      await page.goto(origin + base + '?render=' + mode)
       if (mode === 'model') {
         await page.locator('#astern').click()
         await page.locator('#broad').click()

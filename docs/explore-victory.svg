@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="84" viewBox="0 0 480 84" role="img" aria-labelledby="title">
+  <title id="title">Explore HMS Victory in your browser</title>
+  <defs>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#19435a"/>
+      <stop offset="1" stop-color="#081c2c"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="478" height="82" rx="12" fill="url(#sea)" stroke="#e3bc79" stroke-width="2"/>
+  <g transform="translate(52 42)" fill="#f5cf8c">
+    <circle r="21" fill="none" stroke="#e3bc79"/>
+    <path d="M0-31 5-10 17-17 10-5 31 0 10 5 17 17 5 10 0 31-5 10-17 17-10 5-31 0-10-5-17-17-5-10Z"/>
+    <circle r="5" fill="#112f42"/>
+  </g>
+  <text x="249" y="39" fill="#fff6df" text-anchor="middle" font-family="Georgia,serif" font-size="26" font-weight="bold">Explore HMS Victory</text>
+  <text x="250" y="62" fill="#f5cf8c" text-anchor="middle" font-family="Arial,sans-serif" font-weight="bold" font-size="14" letter-spacing="2">PLAY IN YOUR BROWSER</text>
+  <path d="M414 42h34m-13-13 13 13-13 13" stroke="#f5cf8c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>
