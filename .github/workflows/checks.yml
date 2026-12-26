@@ -1,13 +1,17 @@
 name: Viewer checks
 on:
   push:
-    branches-ignore: ['dependabot/**']
+    branches: [main]
   pull_request:
   # Re-scan main with current CodeQL queries even during quiet weeks.
   schedule:
     - cron: '23 5 * * 3'
   workflow_dispatch:
   merge_group:
+# Supersede stale PR builds, but never cancel a main deployment.
+concurrency:
+  group: viewer-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -15,7 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # The shared Arm pool can abandon jobs without assigning a runner.
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     defaults:
@@ -73,6 +78,22 @@ jobs:
           path: web/regression-*.png
           if-no-files-found: ignore
           retention-days: 7
+      - name: Stage verified Pages site
+        if: >-
+          runner.os == 'Linux' && github.repository == 'rgilliammi/hms_victory' &&
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        id: stage
+        run: |
+          unzip -q ../viewer-packages/*-web.zip -d ../pages-site
+          test -s ../pages-site/index.html
+          test -s ../pages-site/LICENSE
+      - name: Upload site for deployment
+        if: steps.stage.outcome == 'success'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: pages-site
+          retention-days: 1
   analysis:
     if: github.event.repository.visibility == 'public'
     runs-on: ubuntu-latest
@@ -107,3 +128,25 @@ jobs:
         run: |
           test "$VIEWER" = success
           test "$PUBLIC" = false || test "$ANALYSIS" = success
+  deploy:
+    name: Publish viewer to GitHub Pages
+    needs: gate
+    if: >-
+      github.repository == 'rgilliammi/hms_victory' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    steps:
+      - name: Deploy verified site
+        id: publish
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

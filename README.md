@@ -3,9 +3,13 @@
 HMS Victory is a web-based 3D viewer built with WebGPU for education and entertainment.
 Sail Nelson’s flagship, walk its decks and explore life aboard a Royal Navy ship in 1805.
 
+<p align="center">
+  <a href="https://rgilliammi.github.io/hms_victory/"><img src="docs/explore-victory.svg" width="480" alt="Explore HMS Victory in your browser"></a>
+</p>
+
 [![Viewer checks](https://github.com/rgilliammi/hms_victory/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/rgilliammi/hms_victory/actions/workflows/checks.yml) · [Download the alpha](https://github.com/rgilliammi/hms_victory/releases/tag/v0.1.0-alpha.1) · [3D models](models/README.md) · [Controls](#walk-the-ship) · [Gallery](#gallery) · [Contribute](CONTRIBUTING.md) · [Report a bug](https://github.com/rgilliammi/hms_victory/issues/new/choose)
 
-![HMS Victory sailing at sunrise in a 22-knot wind, captured in the WebGPU viewer](docs/images/underway.gif)
+[![HMS Victory sailing at sunrise in a 22-knot wind, captured in the WebGPU viewer](docs/images/underway.gif)](https://rgilliammi.github.io/hms_victory/)
 
 > [!WARNING]
 > **Early alpha · In development and mostly untested.** Expect visual glitches and incomplete features. Hardware, browser and headset coverage is limited. This reconstruction is interpretive.
@@ -24,13 +28,15 @@ Use the ship in your own project without installing the viewer. [Browse all 27 p
 
 ## Quick start
 
-Download the [desktop archive](https://github.com/rgilliammi/hms_victory/releases/tag/v0.1.0-alpha.1), extract it and install Python 3.10 or newer. The viewer is already built.
+[Launch the viewer](https://rgilliammi.github.io/hms_victory/) without installing anything. The ship is a large download on first load. If your device struggles, [try the lightweight model](https://rgilliammi.github.io/hms_victory/?render=model).
+
+For offline use, download the [desktop archive](https://github.com/rgilliammi/hms_victory/releases/tag/v0.1.0-alpha.1), extract it and install Python 3.10 or newer. The viewer is already built.
 
 | Platform | Start the viewer |
 | --- | --- |
 | Windows | Double-click `Sail_Victory.cmd` |
 | macOS or Linux | In the extracted folder run `sh ./Sail_Victory.sh` |
-| Android, iPhone, iPad or headset | Open an HTTPS deployment of the web archive. The portable viewer uses WebGL 2. |
+| Android, iPhone, iPad or headset | [Open the portable viewer](https://rgilliammi.github.io/hms_victory/?render=aboard). The portable viewer uses WebGL 2. |
 
 Use a WebGPU browser for the full simulation. Choose **Go to → Rendering** to switch views. [See renderer options](#choose-a-renderer) or [try WebXR](#webxr).
 
