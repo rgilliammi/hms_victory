@@ -7,6 +7,8 @@ The project [license](LICENSE) covers original contributions. Keep the notices b
 | Component | Source and license |
 | --- | --- |
 | Three.js | [Three.js](https://github.com/mrdoob/three.js), [MIT](web/public/licenses/three.txt) |
+| KTX-Parse | Bundled by the Three.js KTX2 loader. [Upstream](https://github.com/donmccurdy/KTX-Parse) and [MIT notice](web/public/licenses/ktx-parse.txt) |
+| zstddec and Zstandard | Decoder and embedded WebAssembly from the same loader. [Upstream](https://www.npmjs.com/package/zstddec) and [MIT and BSD notices](web/public/licenses/zstddec.txt) |
 | Meshoptimizer | [Meshoptimizer](https://github.com/zeux/meshoptimizer), [MIT](web/public/licenses/meshoptimizer.txt) |
 | Draco | Decoder and WebAssembly wrapper from the Three.js glTF distribution. [Upstream terms](https://github.com/google/draco/blob/main/LICENSE) and [license copy](web/public/licenses/draco.txt) |
 | Basis Universal | [Binomial](https://github.com/BinomialLLC/basis_universal), [Apache 2.0](web/public/basis-license.txt) |

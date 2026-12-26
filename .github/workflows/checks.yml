@@ -34,6 +34,8 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run build
+      - name: Package and verify viewer license notices
+        run: python -B ../tools/viewer_archives.py --build ../viewer-packages
       - run: npm test
       - run: python -B serve.py --check
       - run: node ../tools/check-merge.mjs
