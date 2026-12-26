@@ -1,5 +1,10 @@
 name: Viewer checks
-on: [push, pull_request, workflow_dispatch, merge_group]
+on:
+  push:
+    branches-ignore: ['dependabot/**']
+  pull_request:
+  workflow_dispatch:
+  merge_group:
 permissions:
   contents: read
 jobs:
