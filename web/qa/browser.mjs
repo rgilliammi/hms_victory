@@ -44,7 +44,9 @@ try {
             return s?.ctx?.state === 'running' && s.L.wind.g.gain.value > 0.01 && s.report && s.L.hull
           },
           undefined,
-          { timeout: 30000 }
+          // Software rendering can keep the first few animation frames busy
+          // while Chrome decodes the audio buffers on hosted Windows runners.
+          { polling: 500, timeout: process.env.CI ? 180000 : 30000 }
         )
         const audioReading = await page.evaluate(async () => {
           const sound = window.aboard?.sound ?? window.victory.snd
@@ -270,8 +272,21 @@ try {
       assert.deepEqual(errors, [])
       console.log('Browser passed', mode)
     } catch (e) {
+      const startup = await page
+        .evaluate(() => {
+          const s = window.aboard?.sound ?? window.victory?.snd
+          return {
+            audio: s?.ctx?.state,
+            wind: s?.L?.wind?.g?.gain?.value,
+            report: Boolean(s?.report),
+            hull: Boolean(s?.L?.hull),
+            triangles: window.aboard?.frameStats?.triangles,
+          }
+        })
+        .catch(() => null)
       console.error(
         mode,
+        startup,
         errors,
         await page
           .locator('#loadmsg')
