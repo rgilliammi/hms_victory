@@ -13,7 +13,16 @@ try {
   browser = await chromium.launch({
     channel: 'chrome',
     headless: true,
-    args: ['--enable-unsafe-swiftshader', '--enable-unsafe-webgpu', '--disable-background-networking'],
+    args: [
+      ...(process.env.CI &&
+      process.platform === 'win32' &&
+      modes.every((m) => m === 'aboard' || m === 'model')
+        ? ['--use-angle=swiftshader']
+        : []),
+      '--enable-unsafe-swiftshader',
+      '--enable-unsafe-webgpu',
+      '--disable-background-networking',
+    ],
   })
   for (const mode of modes) {
     assert(['model', 'aboard', 'standard', 'squall', 'cinema', 'temporal', 'reflection'].includes(mode))
@@ -257,7 +266,8 @@ try {
         await panel.locator('[name=edge]').selectOption(portable ? '1024' : '1920')
         const frozen = await page.evaluate(() => window.aboard?.game.sim.t ?? window.victory.sim.t)
         await page.locator('#exportPhoto').click()
-        await page.locator('#photoDownload').waitFor()
+        // Multi-sample PNG export on software GPUs can exceed the normal UI timeout.
+        await page.locator('#photoDownload').waitFor({ timeout: process.env.CI ? 480000 : 120000 })
         const result = await page.evaluate(async () => {
           const blob = await (await fetch(document.querySelector('#photoDownload').href)).blob()
           const bitmap = await createImageBitmap(blob)
@@ -281,6 +291,7 @@ try {
             report: Boolean(s?.report),
             hull: Boolean(s?.L?.hull),
             triangles: window.aboard?.frameStats?.triangles,
+            photo: document.querySelector('#photo [role=status]')?.textContent,
           }
         })
         .catch(() => null)
