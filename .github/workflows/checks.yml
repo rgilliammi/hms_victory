@@ -7,6 +7,8 @@ on:
   schedule:
     - cron: '23 5 * * 3'
   workflow_dispatch:
+  repository_dispatch:
+    types: [verified-dependency-merge]
   merge_group:
 # Supersede stale PR builds, but never cancel a main deployment.
 concurrency:
@@ -82,7 +84,7 @@ jobs:
         if: >-
           runner.os == 'Linux' && github.repository == 'rgilliammi/hms_victory' &&
           github.ref == 'refs/heads/main' &&
-          (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+          contains(fromJSON('["push","workflow_dispatch","repository_dispatch"]'), github.event_name)
         id: stage
         run: |
           unzip -q ../viewer-packages/*-web.zip -d ../pages-site
@@ -134,7 +136,7 @@ jobs:
     if: >-
       github.repository == 'rgilliammi/hms_victory' &&
       github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      contains(fromJSON('["push","workflow_dispatch","repository_dispatch"]'), github.event_name)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

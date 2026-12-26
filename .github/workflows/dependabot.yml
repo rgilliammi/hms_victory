@@ -40,4 +40,23 @@ jobs:
             const {data} = await github.rest.pulls.merge({
               ...repo, pull_number:pr.number, sha:run.head_sha, merge_method:'squash'
             })
-            if (!data.merged) core.setFailed(data.message)
+            if (!data.merged) return core.setFailed(data.message)
+
+            // A GITHUB_TOKEN merge does not trigger push workflows. Dispatch
+            // a new build of main without passing PR code or artifact paths.
+            await github.rest.repos.createDispatchEvent({
+              ...repo, event_type: 'verified-dependency-merge'
+            })
+
+            // GitHub owns deletion. Never delete a branch that may have been reused.
+            await new Promise(resolve => setTimeout(resolve, 10000))
+            try {
+              const {data: ref} = await github.rest.git.getRef({
+                ...repo, ref: 'heads/' + pr.head.ref
+              })
+              if (ref.object.sha === run.head_sha) {
+                core.warning('Merged Dependabot branch remains. Check automatic branch deletion for PR #' + pr.number)
+              }
+            } catch (error) {
+              if (error.status !== 404) core.warning('Could not confirm Dependabot branch cleanup')
+            }
