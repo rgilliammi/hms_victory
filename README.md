@@ -12,9 +12,15 @@ Sail Nelson’s flagship, walk its decks and explore life aboard a Royal Navy sh
 
 ## Download 3D models
 
-Use the ship in your own project without installing the viewer. [Browse the model catalog](models/README.md) for previews, scale, formats and [license terms](LICENSE).
+Use the ship in your own project without installing the viewer. [Browse all 27 previews](models/README.md) for scale, formats and [license terms](LICENSE).
 
-[**Fitted ship · GLB**](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Fitted.glb) · [**Blender**](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Blender.zip) · [Decks and rigging](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Sections.zip) · [Individual props](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Props.zip) · [Lightweight GLB](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Exterior.glb) · [Apple USDZ](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory.usdz) · [Printable hull study](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Hull-study.stl)
+| Fitted GLB | Blender ZIP | Sections ZIP | Props ZIP |
+| --- | --- | --- | --- |
+| [![Fitted ship](models/thumb-victory-fitted.webp)](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Fitted.glb)<br>[Fitted ship](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Fitted.glb) | [![Blender scene](models/thumb-blender.webp)](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Blender.zip)<br>[Blender scene](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Blender.zip) | [![10 sections](models/thumb-middle.webp)](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Sections.zip)<br>[10 sections](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Sections.zip) | [![6 props](models/thumb-gun.webp)](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Props.zip)<br>[6 props](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Props.zip) |
+
+| Lightweight GLB | Apple USDZ | STL |
+| --- | --- | --- |
+| [![Exterior](models/thumb-victory-exterior.webp)](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Exterior.glb)<br>[Exterior](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Exterior.glb) | [![Apple Quick Look](models/thumb-victory.webp)](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory.usdz)<br>[Apple Quick Look](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory.usdz) | [![Hull study](models/thumb-hull-study.webp)](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Hull-study.stl)<br>[Hull study](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Hull-study.stl) |
 
 ## Quick start
 
