@@ -1,13 +1,17 @@
 name: Viewer checks
 on:
   push:
-    branches-ignore: ['dependabot/**']
+    branches: [main]
   pull_request:
   # Re-scan main with current CodeQL queries even during quiet weeks.
   schedule:
     - cron: '23 5 * * 3'
   workflow_dispatch:
   merge_group:
+# Supersede stale PR builds, but never cancel a main deployment.
+concurrency:
+  group: viewer-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -15,7 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # The shared Arm pool can abandon jobs without assigning a runner.
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     defaults:
