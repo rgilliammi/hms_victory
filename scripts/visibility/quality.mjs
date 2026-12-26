@@ -1,4 +1,5 @@
 /** Local regression survey, Node 22+. Usage and browser isolation in README. */
+import { surveyChannel } from '../survey-channel.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 const [url,out,port]=process.argv.slice(2)
@@ -8,20 +9,9 @@ const tabs=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json()
 const tab=tabs.find(t=>t.type==='page'&&t.url===url)
 if(!tab)throw Error('Start the isolated test profile at the exact viewer URL')
 fs.mkdirSync(out)
-const w=new WebSocket(tab.webSocketDebuggerUrl),pending=new Map(),errors=[]
+const w=new WebSocket(tab.webSocketDebuggerUrl)
 await new Promise(r=>w.onopen=r)
-let id=0
-const send=(method,params={})=>new Promise((resolve,reject)=>{
- const timer=setTimeout(()=>reject(Error(method+' timed out')),120000)
- pending.set(++id,msg=>{clearTimeout(timer);msg.error?reject(Error(msg.error.message)):resolve(msg.result)})
- w.send(JSON.stringify({method,params,id}))
-})
-w.onmessage=e=>{
- const msg=JSON.parse(e.data)
- if(msg.id){pending.get(msg.id)?.(msg);pending.delete(msg.id)}
- else if(msg.method==='Runtime.exceptionThrown'||msg.params?.type==='error'||msg.params?.entry?.level==='error')
-   errors.push(JSON.stringify(msg.params).slice(0,400))
-}
+const {send, errors}=surveyChannel(w, 120000)
 const wait=t=>new Promise(r=>setTimeout(r,t))
 async function run(expression){
  const reply=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true})
