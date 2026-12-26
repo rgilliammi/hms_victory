@@ -44,16 +44,16 @@
 /docs/images/*
 !/docs/images/under-sail.jpg
 !/docs/images/underway.gif
-!/docs/images/helm.jpg
+!/docs/images/helm.webp
 !/docs/images/quarterdeck.jpg
 !/docs/images/gun-deck.jpg
 !/docs/images/great-cabin.jpg
-!/docs/images/battery.jpg
-!/docs/images/cabin.jpg
-!/docs/images/galleries.jpg
+!/docs/images/battery.webp
+!/docs/images/cabin.webp
+!/docs/images/galleries.webp
 !/docs/images/high.jpg
-!/docs/images/orlop.jpg
-!/docs/images/poop.jpg
+!/docs/images/orlop.webp
+!/docs/images/poop.webp
 !/docs/images/quarter.jpg
 !/docs/images/wave.jpg
 

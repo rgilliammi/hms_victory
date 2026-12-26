@@ -40,11 +40,11 @@ Open the URL printed by Vite. For the desktop launchers, run `npm run build` in 
 | --- | --- |
 | [![Looking down across the rig and wake](docs/images/high.jpg)](docs/images/high.jpg) | [![The bow and figurehead in evening light](docs/images/wave.jpg)](docs/images/wave.jpg) |
 | **Stern galleries** | **Poop deck** |
-| [![Carved galleries and the three stern lanterns](docs/images/galleries.jpg)](docs/images/galleries.jpg) | [![Looking forward beneath the yards](docs/images/poop.jpg)](docs/images/poop.jpg) |
+| [![Carved galleries and the three stern lanterns](docs/images/galleries.webp)](docs/images/galleries.webp) | [![Looking forward beneath the yards](docs/images/poop.webp)](docs/images/poop.webp) |
 | **At the wheel** | **Middle gun deck** |
-| [![Raking light across the double wheel](docs/images/helm.jpg)](docs/images/helm.jpg) | [![Tackle and carriages beside the open ports](docs/images/battery.jpg)](docs/images/battery.jpg) |
+| [![Raking light across the double wheel](docs/images/helm.webp)](docs/images/helm.webp) | [![Tackle and carriages beside the open ports](docs/images/battery.webp)](docs/images/battery.webp) |
 | **Great Cabin** | **Orlop** |
-| [![The table and stern lights in the Great Cabin](docs/images/cabin.jpg)](docs/images/cabin.jpg) | [![The surgeon’s table by lantern light](docs/images/orlop.jpg)](docs/images/orlop.jpg) |
+| [![The table and stern lights in the Great Cabin](docs/images/cabin.webp)](docs/images/cabin.webp) | [![The surgeon’s table by lantern light](docs/images/orlop.webp)](docs/images/orlop.webp) |
 
 These are in-engine photographs. Each combines 16 samples at 2560 × 1440 in Cinema mode. Select a frame to see it full size.
 
@@ -126,6 +126,13 @@ The model represents Victory around 1805. Dimensions and the 104-gun battery anc
 [Discussions](https://github.com/rgilliammi/hms_victory/discussions) · [Issue tracker](https://github.com/rgilliammi/hms_victory/issues) · [Releases](https://github.com/rgilliammi/hms_victory/releases)
 
 [Viewer CI](.github/workflows/checks.yml) checks paths, formatting, build, simulation and exporter on Windows, Linux and macOS. Chrome tests on Windows and Linux compare four portable viewpoints, check sound and exercise the miniature. The [maintainer guide](docs/MAINTAINERS.md) covers regression triage, dependency automation and publication. See the [security policy](.github/SECURITY.md) and [community expectations](.github/CODE_OF_CONDUCT.md).
+
+## README image preparation
+
+To rebuild the WebP gallery frames, keep the full-resolution JPEGs outside the checkout
+under `docs/images/` in a separate master folder. Run `python3 tools/compress-images.py /path/to/masters`
+to check the files and print their SHA-256 digests. Add `--apply` to encode at quality 88 with
+cwebp and verify with dwebp. The tool leaves the animated hero and JPEG gallery frames unchanged.
 
 ## License
 
