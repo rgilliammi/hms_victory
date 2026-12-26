@@ -1,0 +1,214 @@
+import * as T from 'three/webgpu'
+import { components, replaceParts } from './components.js'
+
+// Subtract convex volumes from only the triangles in their bounding boxes.
+// Interpolate every exported attribute so new edges retain grain and illumination.
+function pierce(g, cuts) {
+  const idx = g.index.array,
+    attrs = Object.entries(g.attributes)
+  const data = Object.fromEntries(attrs.map(([key, a]) => [key, Array.from(a.array)]))
+  const p = data.position,
+    out = []
+  function split(a, b, t) {
+    const i = p.length / 3
+    for (const [key, attr] of attrs) {
+      const n = attr.itemSize,
+        d = data[key]
+      for (let j = 0; j < n; j++) d.push(d[n * a + j] * (1 - t) + d[n * b + j] * t)
+    }
+    return i
+  }
+  for (let j = 0; j < idx.length; j += 3) {
+    const a = idx[j],
+      b = idx[j + 1],
+      c = idx[j + 2]
+    let polys
+    for (const { min, max, planes } of cuts) {
+      let skip = false
+      for (let k = 0; k < 3; k++) {
+        const x = p[a * 3 + k],
+          y = p[b * 3 + k],
+          z = p[c * 3 + k]
+        if (Math.min(x, y, z) >= max[k] || Math.max(x, y, z) <= min[k]) {
+          skip = true
+          break
+        }
+      }
+      if (skip) continue
+      const next = []
+      for (let poly of polys ?? [[a, b, c]]) {
+        for (const [nx, ny, nz, d] of planes) {
+          const distance = (i) => p[3 * i] * nx + p[3 * i + 1] * ny + p[3 * i + 2] * nz - d
+          const inside = [],
+            outside = []
+          for (let k = 0; k < poly.length; k++) {
+            const i = poly[k],
+              l = poly[(k + 1) % poly.length],
+              u = distance(i),
+              v = distance(l)
+            if (u <= 0) inside.push(i)
+            if (u >= 0) outside.push(i)
+            if (u * v < 0) {
+              const q = split(i, l, u / (u - v))
+              inside.push(q)
+              outside.push(q)
+            }
+          }
+          if (outside.length > 2) next.push(outside)
+          poly = inside
+          if (inside.length < 3) break
+        }
+      }
+      polys = next
+    }
+    if (!polys) out.push(a, b, c)
+    else
+      for (const poly of polys)
+        for (let k = 1; k < poly.length - 1; k++) out.push(poly[0], poly[k], poly[k + 1])
+  }
+  for (const [key, attr] of attrs)
+    g.setAttribute(
+      key,
+      new T.BufferAttribute(new attr.array.constructor(data[key]), attr.itemSize, attr.normalized)
+    )
+  g.setIndex(out)
+  g.computeBoundingBox()
+  g.computeBoundingSphere()
+}
+function volume(center, w, h, d, a = 0) {
+  const U = [Math.cos(a), 0, Math.sin(a)],
+    V = [0, 1, 0],
+    W = [-Math.sin(a), 0, Math.cos(a)]
+  const planes = []
+  for (const [axis, r] of [
+    [U, w],
+    [V, h],
+    [W, d],
+  ])
+    for (const sign of [-1, 1]) {
+      const v = axis.map((x) => x * sign)
+      planes.push([...v, v.reduce((t, x, i) => t + x * center[i], r)])
+    }
+  const radius = [Math.abs(U[0]) * w + Math.abs(W[0]) * d, h, Math.abs(U[2]) * w + Math.abs(W[2]) * d]
+  return { min: center.map((x, i) => x - radius[i]), max: center.map((x, i) => x + radius[i]), planes }
+}
+export function apertures(body, node, M, shop, panes, returns, deckY) {
+  const outside = node.Static_outside.children
+  const geometry = (type) => outside.find((o) => o.material === M[type]).geometry
+  const paint = geometry('paint'),
+    oak = [0.32, 0.162, 0.058],
+    trim = [0.49, 0.29, 0.09],
+    cream = [0.62, 0.57, 0.45]
+  const lights = []
+  function plane(center, u, v) {
+    const point = (a, b) => center.map((x, i) => x + a * u[i] + b * v[i])
+    const a = point(-1, -1),
+      b = point(-1, 1),
+      c = point(1, 1),
+      d = point(1, -1)
+    lights.push(...a, ...b, ...c, ...a, ...c, ...d)
+  }
+  const box = (x, y, z, w, h, d, c) => shop.box(x, y, z, w, h, d, c, 0.003, 'paint', 0.42)
+  const wheel = panes.filter((b) => Math.abs(b.mid[0] + 16.85) < 0.02)
+  const bow = panes.filter((b) => b.mid[0] > 26)
+  const roof = panes.filter((b) => Math.abs(b.mid[0] + 24.5) < 0.01)
+  if (wheel.length !== 10 || bow.length !== 6 || roof.length !== 2) throw Error('Unexpected glazing layout')
+  // Replace the three solid bays and the solid skylight curb with framed openings.
+  const panels = components(paint).filter(
+    ({ mid: [x, y], size: [w, h] }) =>
+      (Math.abs(x + 16.95) < 0.005 && Math.abs(h - 2.05) < 0.005 && w < 0.13) ||
+      (Math.abs(x + 24.5) < 0.005 && Math.abs(y - 11.169) < 0.01 && w > 2.99)
+  )
+  if (panels.length !== 4) throw Error('Check wheel bulkhead and skylight backing')
+  replaceParts(paint, panels, () => true)
+  for (const {
+    mid: [x, y, z],
+    size: [w, h, d],
+  } of panels) {
+    if (x < -20) continue
+    const sill = 8.901,
+      head = 9.745,
+      lo = y - h / 2,
+      hi = y + h / 2
+    box(x, (lo + sill) / 2, z, w, sill - lo, d, trim)
+    box(x, (hi + head) / 2, z, w, hi - head, d, trim)
+    let edge = z - d / 2
+    for (const b of wheel.filter((b) => Math.abs(b.mid[2] - z) < d / 2).sort((a, b) => a.mid[2] - b.mid[2])) {
+      const k = b.mid[2],
+        left = k - 0.269
+      box(x, 9.323, (edge + left) / 2, w, 0.85, left - edge, trim)
+      edge = k + 0.269
+      plane([-16.85, 9.323, k], [0, 0, 0.276], [0, 0.426, 0])
+      for (const sign of [-1, 1]) {
+        box(-16.93, 9.323, k + sign * 0.281, 0.197, 0.889, 0.034, oak)
+        box(-16.93, 9.323 + sign * 0.432, k, 0.2, 0.035, 0.597, oak)
+      }
+    }
+    box(x, 9.323, (edge + z + d / 2) / 2, w, 0.85, z + d / 2 - edge, trim)
+  }
+  const cuts = []
+  for (const {
+    mid: [x, y, z],
+  } of bow) {
+    const a = Math.atan2(z - Math.sign(z) * 3.15, x - 25.75),
+      c = Math.cos(a),
+      s = Math.sin(a)
+    cuts.push(volume([x, y, z], 0.16, 0.151, 0.109, a))
+    plane([x, y, z], [-s * 0.121, 0, c * 0.121], [0, 0.17, 0])
+    for (const k of [-1, 1])
+      for (const side of [true, false]) {
+        const off = side ? k * 0.12 : 0
+        const frame = new T.BoxGeometry(0.096, side ? 0.358 : 0.024, side ? 0.024 : 0.26).rotateY(-a)
+        shop.part('paint', frame.translate(x - s * off, y + (side ? 0 : k * 0.164), z + c * off), oak)
+      }
+  }
+  // Remove only the shell crossing the clear area of each lower side light.
+  for (const b of returns) {
+    const [x, y, z] = b.mid
+    if (y < 7) cuts.push(volume(b.mid, 0.395, 0.454, 0.154))
+    // Allow for the angled upper sill after vertex quantization.
+    if (y > 10 && Math.abs(x + 29.57) < 0.1) cuts.push(volume([x + 0.335, y - 0.37, z], 0.055, 0.05, 0.155))
+  }
+  pierce(paint, cuts)
+  const deckCut = volume([-24.5, 10.86, 0], 1.385, 0.254, 0.89)
+  for (const g of [
+    geometry('deck'),
+    ...body.children.filter((o) => o.name === 'Planking soffit and hatch reveals').map((o) => o.geometry),
+  ])
+    pierce(g, [deckCut])
+  for (const k of [-1, 1]) {
+    box(-24.5, 11.11, k * 0.945, 3, 0.718, 0.11, trim)
+    box(-24.5 + k * 1.442, 11.11, 0, 0.116, 0.718, 1.78, trim)
+  }
+  for (const {
+    mid: [x, y, z],
+  } of roof)
+    plane([x, y, z], [1.451, 0, 0], [0, -Math.sign(z) * 0.276, 0.505])
+  // Only the four outboard stern lights meet an extra layer of hull.
+  const stern = []
+  for (const sign of [-1, 1])
+    for (const [x, y, z] of [
+      [-31.77, 10.56, 4.444],
+      [-31.39, 8.52, 4.772],
+    ])
+      stern.push(volume([x, y, sign * z], 0.325, 0.437, 0.305))
+  pierce(geometry('hull'), stern)
+  for (const [x, deck, spacing, offset] of [
+    [-23.8, 7.25, 0.962, 1],
+    [-24.1, 5.1, 0.92, 2.5],
+  ]) {
+    for (const sign of [-1, 1])
+      for (let i = x === -24.1 ? -2 : 0; i < 5; i++) {
+        if (i === -1) continue
+        const z = sign * (i + offset) * spacing
+        if (Math.abs(z) > 5.2) continue
+        // End the outermost lights one course lower under the sloping knees.
+        const full = x === -23.8 ? 0.446 : 0.42
+        const outer = (i === 4 && x === -23.8) || (i === 3 && x === -24.1)
+        const h = outer ? full * 0.75 : full
+        if (outer) box(x, deckY(x, deck, z) + 0.9 + 1.75 * full, z, 0.036, full * 0.5, spacing, cream)
+        plane([x, deckY(x, deck, z) + 0.9 + h, z], [0, 0, spacing / 2], [0, h, 0])
+      }
+  }
+  return lights
+}

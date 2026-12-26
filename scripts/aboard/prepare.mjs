@@ -1,0 +1,187 @@
+// Offline conversion from the fitted model. Keep all coordinates in ship space.
+async function prepare(ship,T,opt,catalog,meta){
+ await opt.ready
+ const V=()=>new T.Vector3(),m=new T.Matrix4(),v=V(),n=V(),a=V(),b=V(),c=V()
+ const bins=new Map(),done=new Set(),collision=[]
+ const {J,sails,lids,guns}=ship
+ for(const [x0,x1,y0,y1,z0,z1,fixture] of [[-2.7,-.15,5.1,7.2,2.25,4.1,ship.passage],[-16.1,-12.7,-1.68,-.53,-5,5,ship.passage],[-15.16,-13.3,-.64,.18,-5,5,ship.yard.press]]){
+   for(let i=Math.floor((x0+33)*16);i<(x1+33)*16;i++)for(let j=Math.floor((y0+6.75)*16);j<(y1+6.75)*16;j++)for(let k=Math.floor((z0+8)*16);k<(z1+8)*16;k++)
+     if(fixture.contains((i+.5)/16-33,(j+.5)/16-6.75,(k+.5)/16-8))collision.push((j*256+k)*1088+i)
+ }
+ const kinds=['paint','wood','deck','metal','cloth','gold','carved','hull','lamp','flame','glass','grating','canvas','copper','ink','ensign','admiral']
+ const header={kinds,collision,parts:[],sails:{},guns:[],lids:[],lights:[]}
+ // Transparent architecture is a separate pass in Walk, with no decimation.
+ for(const o of catalog)if(['Gallery lights','Cabin lights'].includes(o.name)){
+   header.lights.push(...Array.from(o.geometry.attributes.position.array,v=>Math.round(v*10000)/10000))
+ }
+ if(header.lights.length!==83*18)throw Error('Incomplete glazing export')
+ for(const [name,s] of Object.entries(sails)){
+    const {b,area,centre,axis,tackV,ang0}=s
+    header.sails[name]={b,area,centre:centre.toArray(),axis:axis?.toArray(),tackV:tackV?.toArray(),ang0}
+ }
+ for(const g of guns){
+    const {name,k,deck,shift,side,base,l}=g
+    header.guns.push({name,k,deck,shift,side,base,l})
+ }
+ const gunGroups=new Map(),lidGroups=new Map()
+ for(const g of guns)for(const caster of g.ms){
+   const o=catalog.find(it=>it!==caster&&it.isInstancedMesh&&it.geometry===caster.geometry)
+   if(o)gunGroups.set(o,'gun/'+g.k+'/'+g.shift)
+ }
+ for(const l of lids){
+    if(!lidGroups.has(l.im))lidGroups.set(l.im,'lid/'+lidGroups.size)
+    header.lids.push({id:lidGroups.get(l.im),m:l.m.toArray(),shut:l.shut,open:l.open})
+ }
+ const damp=x=>Math.round(Math.min(1,Math.max(0,x))*255)
+ const encode=(g,idx,o,kind,tag,world,light)=>{
+   const {position,normal,color,uv,uv1}=g.attributes
+   const transformed=new Map()
+   const type=kinds.indexOf(kind),plain=!color
+   const raw=o.material.color??new T.Color(.27,.19,.09)
+   const base=raw.r===1&&raw.g===1&&raw.b===1?[.82,.74,.58]:raw.toArray().map(Math.sqrt)
+   const nm=new T.Matrix3().getNormalMatrix(world)
+   function put(j,part){
+     const k=transformed.get(j)
+     if(k&&k[0]===part){part.idx.push(k[1]);return}
+     v.fromBufferAttribute(position,j).applyMatrix4(world)
+     if(normal)n.fromBufferAttribute(normal,j).applyMatrix3(nm).normalize()
+     else n.set(0,1,0)
+     const dst=part.p.length/3
+     transformed.set(j,[part,dst]);part.idx.push(dst)
+     part.p.push(v.x,v.y,v.z)
+     part.normal.push(Math.round(n.x*127),Math.round(n.y*127),Math.round(n.z*127),type)
+     let rgb=plain?base:[color.getX(j),color.getY(j),color.getZ(j)]
+     let sky=plain?1:uv?.getX(j)??1,lamp=plain?0:1-(uv?.getY(j)??1)
+     if(light){sky*=light[0];lamp+=light[1]}
+     if(kind==='canvas')rgb=[.95,.887,.745]
+     if(kind==='glass')rgb=[.57,.69,.73]
+     if(kind==='lamp'||kind==='flame')rgb=[1,.73,.28]
+     part.col.push(damp(rgb[0]),damp(rgb[1]),damp(rgb[2]),damp(sky))
+     const cloth=kind==='canvas'||kind==='ensign'||kind==='admiral'
+     part.surf.push(damp(lamp),damp(uv1?.getX(j)??.6),damp(cloth?uv.getX(j):1-(uv1?.getY(j)??1)),damp(cloth?uv.getY(j):0))
+   }
+   for(let i=0;i<idx.length;i+=3){
+      let id=tag
+      if(!id){
+       a.fromBufferAttribute(position,idx[i]);b.fromBufferAttribute(position,idx[i+1]);c.fromBufferAttribute(position,idx[i+2])
+       v.copy(a).add(b).add(c).multiplyScalar(1/3).applyMatrix4(world)
+       const h=v.y-(v.x<3?1.6*((3-v.x)/31)**2:.95*((v.x-3)/25)**2)*Math.min(1,Math.max(0,(v.y+2)/3))
+       const level=h< -1.81?0:h<.54?1:h<2.84?2:h<5.04?3:h<7.19?4:h<10?5:h<15?6:7
+       const x=Math.min(5,Math.max(0,Math.floor((v.x+32)/11)))
+       id=kind==='hull'?'shell/all':kind==='deck'?'plank/'+level:'cell/'+level+'/'+x+'/'+(v.z>2?1:v.z< -2?-1:0)
+      }
+      let part=bins.get(id)
+      if(!part){part={id,p:[],normal:[],col:[],surf:[],idx:[]};bins.set(id,part)}
+      put(idx[i],part);put(idx[i+1],part);put(idx[i+2],part)
+   }
+ }
+ let input=0
+ for(const o of catalog){
+   const [name,parent,surface,layer,visible,t,count,attrs]=meta(o)
+   if(layer!==1||!visible||!t||name==='Visibility bounds'||o===ship.ropes||o.geometry.isInstancedBufferGeometry||o.material.colorWrite===false)continue
+   let q=o,rootTag=''
+   while(q){
+     if(!q.visible)break
+     for(const key of ['wheel','bell','capMain','capFore','rudder'])if(q===ship.parts[key])rootTag='pivot/'+key
+     if(q.name.startsWith('Spar_'))rootTag='yard/'+q.name.slice(5)
+     q=q.parent
+   }
+   if(q)continue
+   const g=o.geometry,attr=g.attributes
+   let tag=rootTag,kind=surface.replace(/I$/,'')
+   if(name.startsWith('Sail_')){tag='sail/'+name.slice(5);kind='canvas'}
+   if(name==='ensign'||name==='admiral'){tag='flag/'+name;kind=name}
+   if(!kind){
+     if(attr.source)kind='flame'
+     else if(attr.tint||o.material.transparent)continue
+     else kind='ink'
+   }
+   if(kind==='pane')continue
+   if(gunGroups.has(o))tag=gunGroups.get(o)
+   else if(lidGroups.has(o))tag=lidGroups.get(o)
+   else if(count&&surface.endsWith('I')&&['woodI','metalI'].includes(surface)&&count<100&&catalog.some(it=>it.geometry===g&&it.name==='Ordnance shadows'))continue
+   else if(count&&surface.endsWith('I')&&ship.guns.some(gun=>gun.ms.some(it=>it.count===count))&&['metalI','woodI'].includes(surface))continue
+   if(tag.startsWith('gun/')&&done.has(tag+kind))continue
+   done.add(tag+kind)
+   const p=attr.position
+   let idx=g.index?new Uint32Array(g.index.array):Uint32Array.from({length:p.count},(_,i)=>i)
+   const staticLevel=parent==='Static_inside'||parent==='Static_outside'||name.startsWith('Section ')&&!!g.attributes.position.normalized
+   const shell=['deck','hull'].includes(kind)
+   const simple=name.startsWith('Turns ' )?.12:kind==='canvas'?.17:tag.startsWith('gun/')?.65:staticLevel?.44:shell?.65:kind==='ink'?.2:.105
+   if(idx.length>180&&!name.match(/^(ensign|admiral)$/)){
+     const error=shell?.004:kind==='canvas'?.043:staticLevel?.012:kind==='cloth'?.024:.018
+     const [next]=opt.simplify(idx,p.array,3,3*Math.floor(idx.length*simple/3),error,['Prune','Permissive','ErrorAbsolute'])
+     if(next.length)idx=next
+   }
+   input+=t
+   if(tag.startsWith('gun/')||tag.startsWith('lid/'))encode(g,idx,o,kind,tag,new T.Matrix4())
+   else if(count){
+    for(let j=0;j<count;j+=name==='Shingle'?12:1){
+      o.getMatrixAt(j,m);m.premultiply(o.matrixWorld)
+      const l=attr.iLight
+      encode(g,idx,o,kind,tag,m,l?[l.getX(j),l.getY(j)]:null)
+    }
+   }else encode(g,idx,o,kind,tag,o.matrixWorld)
+ }
+
+ const chunks=[]
+ let total=0,vertices=0
+ for(const [id,part] of bins){
+    const {p,normal,col,surf,idx}=part
+    const xyz=Int16Array.from(p,x=>Math.round(x*450))
+    const tri=new Uint32Array(idx)
+    let low=new Uint32Array()
+    if(id.startsWith('cell/')&&idx.length>5000){
+       const [next]=opt.simplify(tri,new Float32Array(p),3,3*Math.floor(idx.length*.32/3),.055,['Prune','Permissive','ErrorAbsolute'])
+       if(next.length&&next.length<idx.length*.78)low=next
+    }
+    const num=p.length/3
+    if(num%2)chunks.push(new Uint8Array(2))
+    chunks.push(xyz,new Int8Array(normal),new Uint8Array(col),new Uint8Array(surf),tri,low)
+    header.parts.push([id,num,idx.length,low.length])
+    bins.delete(id)
+    total+=idx.length/3;vertices+=num
+ }
+ const attrs=ship.ropes.geometry.attributes
+ const rope=[]
+ for(let i=0;i<attrs.rP.count;i++){
+   const {rP:P,rQ:Q,rX:X,rY:Y}=attrs
+   if(P.getW(i)<.009||Y.getX(i)>=60||Y.getY(i)>=60)continue
+   rope.push(...P.array.subarray(i*4,i*4+4),...Q.array.subarray(i*4,i*4+4),X.getX(i),X.getY(i),Y.getX(i),Y.getY(i),Y.getZ(i))
+ }
+ header.ropes=rope.length/13
+ chunks.push(new Float32Array(rope))
+ const info=new TextEncoder().encode(JSON.stringify(header))
+ const blob=new Blob([new Uint32Array([info.length]),info,new Uint8Array((4-info.length%4)%4),...chunks])
+ const bytes=new Uint8Array(await new Response(blob.stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer())
+
+ return {bytesOut:bytes,total,vertices,input,bytes:bytes.length,raw:blob.size,collision:collision.length,parts:header.parts.length,groups:header.parts.filter(r=>!r[0].startsWith('cell/'))}
+}
+
+import {loadShip} from './ship.js'
+import * as T from 'three/webgpu'
+import {MeshoptSimplifier as opt} from 'meshoptimizer/simplifier'
+async function exportShip(){
+ const noise=await new T.TextureLoader().loadAsync('noise.webp')
+ const ship=await loadShip(noise,()=>{})
+ ship.root.updateMatrixWorld(true)
+ const catalog=[]
+ ship.root.traverse(o=>{if(o.isMesh)catalog.push(o)})
+ // Lookup by material identity. Keep the first key for shared materials.
+ const names=new Map()
+ for(const [key,material] of Object.entries(ship.materials)){
+   if(!names.has(material))names.set(material,key)
+ }
+ const meta=o=>[
+   o.name,o.parent.name,names.get(o.material)??o.material.name,o.layers.mask,o.visible,
+   (o.geometry.index?.count??o.geometry.attributes.position?.count??0)/3,
+   o.isInstancedMesh?o.count:0,Object.keys(o.geometry.attributes).join(',')
+ ]
+ const info=await prepare(ship,T,opt,catalog,meta)
+ const link=document.createElement('a')
+ link.href=URL.createObjectURL(new Blob([info.bytesOut]))
+ link.download='walkship.bin'
+ link.textContent='Save fitted ship Â· '+info.total.toLocaleString()+' source triangles'
+ document.body.replaceChildren(link)
+}
+exportShip().catch(err=>{document.body.textContent=err.message;console.error(err)})

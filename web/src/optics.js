@@ -1,0 +1,821 @@
+import * as T from 'three/webgpu'
+import {
+  uniform,
+  attribute,
+  vec2,
+  vec3,
+  abs,
+  max,
+  sin,
+  cos,
+  dot,
+  normalize,
+  pow,
+  mix,
+  clamp,
+  smoothstep,
+  positionGeometry,
+  normalWorld,
+  normalView,
+  positionWorld,
+  cameraPosition,
+  screenUV,
+  viewportSharedTexture,
+  length,
+  varying,
+} from 'three/tsl'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { workshop } from './battery.js'
+import { components, replaceParts } from './components.js'
+import { S } from './sky.js'
+const V = (...v) => new T.Vector3(...v)
+function lathe(x, y, z, profile, n = 40) {
+  return new T.LatheGeometry(
+    profile.map(([r, h]) => new T.Vector2(r, h)),
+    n
+  ).translate(x, y, z)
+}
+function data(g, key, values) {
+  const a = new Float32Array(g.attributes.position.count * values.length)
+  for (let i = 0; i < a.length; i += values.length) a.set(values, i)
+  g.setAttribute(key, new T.BufferAttribute(a, values.length))
+}
+const brass = [0.59, 0.316, 0.073],
+  char = [0.019, 0.012, 0.008],
+  wax = [0.82, 0.645, 0.366]
+export function optics({ body, node, M, cutMask, U, time }) {
+  let parts = workshop()
+  const loose = [],
+    pendants = [],
+    fires = [],
+    panes = [],
+    liquid = [],
+    targets = { lamps: [], bottles: [], candles: [] }
+  const mesh = (geos, mat, order = 0) => {
+    if (!geos.length) return
+    for (const entry of [...loose, ...pendants]) {
+      const pieces = geos.filter((g) => g.userData.owner === entry.obj)
+      if (pieces.length) {
+        const item = new T.Mesh(mergeGeometries(pieces), mat)
+        item.renderOrder = order
+        entry.obj.add(item)
+      }
+    }
+    geos = geos.filter((g) => !g.userData.owner)
+    if (!geos.length) return
+    // Only static optics are grouped. Loose bottles and swinging pendants
+    // stay with their owners. Allow room for slosh and flame deflection.
+    const zones = new Map(),
+      center = new T.Vector3()
+    const divide = geos.reduce((n, g) => n + (g.index?.count ?? g.attributes.position.count), 0) > 100000
+    for (const g of geos) {
+      g.computeBoundingBox()
+      g.boundingBox.getCenter(center)
+      const id = divide ? Math.floor((center.x + 31) / 21) + '/' + Math.floor((center.y + 0.5) / 3) : 0
+      if (!zones.has(id)) zones.set(id, [])
+      zones.get(id).push(g)
+    }
+    for (const group of zones.values()) {
+      const g = mergeGeometries(group)
+      g.computeBoundingBox()
+      const box = g.boundingBox.clone().expandByScalar(0.24)
+      const o = new T.Mesh(g, mat)
+      o.name = 'Fixed ' + (order === 3 ? 'glass' : order === 4 ? 'flames' : 'liquid')
+      o.userData.opticalBounds = {
+        box,
+        center: box.getCenter(new T.Vector3()),
+        extent: box.getSize(new T.Vector3()).multiplyScalar(0.5),
+      }
+      o.userData.decorative = true
+      o.renderOrder = order
+      o.frustumCulled = !mat.positionNode
+      body.add(o)
+    }
+  }
+  const metal = (g, c = brass) => parts.part('metal', g, c, 0.27, 0.76, 0.052)
+  const paint = (g, c = char) => parts.part('paint', g, c, 0.54, 0, 0.036)
+  const ring = (x, y, z, r, t) =>
+    metal(new T.TorusGeometry(r, t, 8, 32).rotateX(Math.PI / 2).translate(x, y, z))
+  function glass(g, tint, heat = 0) {
+    data(g, 'tint', [...tint, heat])
+    panes.push(g)
+  }
+  function fire(x, y, z, h, r) {
+    const g = lathe(
+      x,
+      y,
+      z,
+      [
+        [0, 0],
+        [r * 0.57, h * 0.043],
+        [r * 0.94, h * 0.151],
+        [r, h * 0.27],
+        [r * 0.9, h * 0.39],
+        [r * 0.63, h * 0.55],
+        [r * 0.47, h * 0.67],
+        [r * 0.29, h * 0.802],
+        [r * 0.12, h * 0.93],
+        [0.00015, h],
+      ],
+      20
+    )
+    data(g, 'source', [x, y, z, h])
+    fires.push(g)
+    paint(new T.CylinderGeometry(0.0012, 0.0016, 0.013, 10).rotateZ(0.19).translate(x, y + 0.003, z))
+  }
+  function waxTop(x, y, z, r) {
+    paint(
+      lathe(
+        x,
+        y,
+        z,
+        [
+          [r * 0.97, -0.012],
+          [r, -0.003],
+          [r * 0.87, 0.001],
+          [r * 0.61, -0.001],
+          [0, -0.002],
+        ],
+        28
+      ),
+      wax
+    )
+    for (let j = 0; j < 3; j++) {
+      const a = 2.09 * j + z + x,
+        h = 0.008 + 0.008 * Math.sin(x + j) ** 2
+      paint(
+        new T.SphereGeometry(0.0026, 10, 8)
+          .scale(1, h / 0.0026, 1)
+          .translate(x + r * 0.94 * Math.sin(a), y - h, z + r * 0.94 * Math.cos(a)),
+        wax
+      )
+    }
+  }
+  function lamp(x, y, z, s, lit) {
+    const Y = (t) => y + t * s
+    const profile = [
+      [0.061, -0.095],
+      [0.062, -0.087],
+      [0.062, 0.089],
+      [0.06, 0.096],
+    ]
+    glass(
+      lathe(
+        x,
+        y,
+        z,
+        profile.map(([r, h]) => [r * s, h * s]),
+        36
+      ),
+      [0.97, 0.915, 0.755],
+      lit ? 1 : 0
+    )
+    for (const h of [-0.094, 0.092]) ring(x, Y(h), z, 0.063 * s, 0.003 * s)
+    metal(
+      lathe(
+        x,
+        y,
+        z,
+        [
+          [0, -0.101],
+          [0.049, -0.101],
+          [0.046, -0.095],
+          [0.03, -0.092],
+          [0.026, -0.077],
+          [0.021, -0.071],
+          [0.02, -0.066],
+          [0, -0.066],
+        ].map(([r, h]) => [r * s, h * s])
+      )
+    )
+    metal(
+      lathe(
+        x,
+        y,
+        z,
+        [
+          [0.017, -0.064],
+          [0.034, -0.055],
+          [0.036, -0.052],
+          [0.033, -0.05],
+          [0.015, -0.057],
+        ].map(([r, h]) => [r * s, h * s])
+      )
+    )
+    ring(x, Y(-0.053), z, 0.035 * s, 0.002 * s)
+    if (!lit) {
+      paint(new T.CylinderGeometry(0.016, 0.017, 0.034, 24).translate(x, Y(-0.046), z), wax)
+      paint(new T.CylinderGeometry(0.001, 0.0018, 0.011, 8).translate(x, Y(-0.025), z))
+    }
+    for (let j = 0; j < 10; j++) {
+      const a = (j * Math.PI) / 5
+      metal(
+        new T.SphereGeometry(0.003, 8, 6).translate(
+          x + 0.081 * s * Math.cos(a),
+          Y(0.11),
+          z + 0.081 * s * Math.sin(a)
+        )
+      )
+      if (lit)
+        paint(
+          new T.SphereGeometry(0.004, 10, 6)
+            .scale(1, 1.7, 1)
+            .translate(x + 0.064 * s * Math.cos(a), Y(0.141), z + 0.064 * s * Math.sin(a))
+        )
+    }
+    for (const q of [-1, 1]) {
+      metal(
+        new T.CylinderGeometry(0.004, 0.004, 0.032 * s, 12).translate(
+          x + 0.046 * s,
+          Y(0.051 * q),
+          z + 0.051 * s
+        )
+      )
+    }
+    if (lit) {
+      metal(
+        lathe(
+          x,
+          y,
+          z,
+          [
+            [0.077, -0.111],
+            [0.082, -0.122],
+            [0.083, -0.133],
+            [0.075, -0.142],
+            [0.077, -0.152],
+            [0.071, -0.161],
+            [0, -0.161],
+          ].map(([r, h]) => [r * s, h * s]),
+          48
+        ),
+        [0.026, 0.023, 0.022]
+      )
+      metal(
+        lathe(
+          x,
+          y,
+          z,
+          [
+            [0.081, 0.103],
+            [0.083, 0.121],
+            [0.081, 0.129],
+            [0.067, 0.151],
+            [0.037, 0.202],
+            [0.028, 0.215],
+            [0.014, 0.226],
+            [0.014, 0.244],
+          ].map(([r, h]) => [r * s, h * s]),
+          48
+        ),
+        [0.034, 0.029, 0.025]
+      )
+      for (const [h, r] of [
+        [-0.143, 0.079],
+        [-0.121, 0.082],
+        [0.13, 0.076],
+        [0.194, 0.037],
+        [0.217, 0.025],
+      ])
+        ring(x, Y(h), z, r * s, 0.003 * s)
+      for (let j = 0; j < 6; j++) {
+        const a = (j * Math.PI) / 3
+        paint(
+          new T.BoxGeometry(0.009 * s, 0.193 * s, 0.006 * s)
+            .rotateY(a)
+            .translate(x + 0.065 * s * Math.sin(a), y, z + 0.065 * s * Math.cos(a))
+        )
+      }
+      for (const t of [-0.095, -0.048, 0.048, 0.095])
+        paint(new T.TorusGeometry(0.065 * s, 0.003 * s, 8, 48).rotateX(Math.PI / 2).translate(x, Y(t), z))
+      for (let i = 0; i < 12; i++) {
+        const a = (Math.PI * i) / 6
+        paint(
+          new T.SphereGeometry(0.0048 * s, 10, 7)
+            .scale(1, 1.64, 1)
+            .translate(x + 0.063 * s * Math.cos(a), Y(0.16), z + 0.063 * s * Math.sin(a))
+        )
+      }
+    }
+    if (lit) targets.lamps.push([x, y, z])
+  }
+  const group = node.Static_inside.children
+  const geo = (mat) => group.find((o) => o.material === mat).geometry
+  for (const z of [-1.952, 1.952]) {
+    lamp(-16.39, 9.43, z, 1.29, true)
+    fire(-16.39, 9.361, z, 0.142, 0.023)
+  }
+  const lampGeo = geo(M.lamp)
+  for (const b of components(lampGeo)) {
+    const [x, y, z] = b.mid,
+      s = b.size[1] / 0.2
+    // Keep frame, wick, flame and chimney on the same ring. Only suspended cabin
+    // and hold fittings have clearance to swing, the exterior cages are fixed.
+    if ((y > 1 && y < 5.75) || x > 0) {
+      lamp(x, y, z, s, true)
+      continue
+    }
+    const obj = new T.Group(),
+      hook = new T.Group()
+    hook.position.set(x, y + 0.244 * s, z)
+    obj.position.copy(hook.position).negate()
+    hook.add(obj)
+    body.add(hook)
+    pendants.push({ obj, hook, x, y, z, s, phase: 0, rate: 0 })
+    const batch = parts
+    parts = workshop()
+    lamp(x, y, z, s, true)
+    panes.at(-1).userData.owner = obj
+    for (const [key, g] of parts.finish()) {
+      const item = new T.Mesh(g, M[key])
+      item.receiveShadow = true
+      obj.add(item)
+    }
+    parts = batch
+  }
+  group.find((o) => o.material === M.lamp).visible = false
+  const flame = geo(M.flame)
+  replaceParts(flame, components(flame), (b) => {
+    const [x, , z] = b.mid,
+      h = b.size[1],
+      y = b.lo[1]
+    if (h < 0.04 || h > 0.1) return false
+    const pend = pendants.find((a) => Math.hypot(a.x - x, a.y - y, a.z - z) < 0.123)
+    const batch = parts
+    if (pend) parts = workshop()
+    fire(x, y, z, h, b.size[0] * 0.48)
+    waxTop(x, y, z, h < 0.068 ? 0.012 : (0.016 * h) / 0.07)
+    if (pend) {
+      fires.at(-1).userData.owner = pend.obj
+      for (const [key, g] of parts.finish()) pend.obj.add(new T.Mesh(g, M[key]))
+      parts = batch
+    }
+    if (h < 0.068) {
+      paint(
+        lathe(
+          x,
+          y,
+          z,
+          [
+            [0.0124, -0.135],
+            [0.01275, -0.119],
+            [0.0123, -0.042],
+            [0.0126, -0.014],
+            [0.0111, -0.006],
+          ],
+          32
+        ),
+        wax
+      )
+      targets.candles.push([x, y, z])
+      metal(
+        lathe(x, y, z, [
+          [0.012, -0.145],
+          [0.032, -0.14],
+          [0.034, -0.136],
+          [0.03, -0.136],
+          [0.014, -0.14],
+          [0.014, -0.117],
+          [0.012, -0.117],
+        ])
+      )
+      ring(x, y - 0.122, z, 0.014, 0.0017)
+    }
+    return true
+  })
+  const painted = geo(M.paint),
+    near = (x, y) => Math.abs(x - y) < 0.003
+  const selected = components(
+    painted,
+    (r, g) =>
+      near(r, 0.671) ||
+      near(r, 0.141) ||
+      (near(r, 0.245) && near(g, 0.063)) ||
+      (near(r, 0.707) && near(g, 0.583))
+  )
+  function drink(b, type) {
+    const [x, , z] = b.mid,
+      h = b.size[1]
+    let y = b.lo[1]
+    const wine = type === 'goblet',
+      dec = type === 'decanter',
+      small = type === 'vial'
+    const mobile = x < -27.15 && x > -27.36 && z > 1.45 && z < 2.05 && y > 7.4 && y < 7.6
+    const first = panes.length
+    if (mobile) y = 7.4759
+    const green = near(b.r, 0.141) && b.g > 0.2,
+      amber = near(b.r, 0.141) && b.g < 0.2
+    const tint = green ? [0.214, 0.494, 0.246] : amber ? [0.54, 0.272, 0.094] : [0.872, 0.95, 0.961]
+    const r = Math.max(b.size[0], b.size[2]) * 0.5
+    const profile = wine
+      ? [
+          [0, 0],
+          [0.94, 0],
+          [0.96, 0.022],
+          [0.76, 0.041],
+          [0.19, 0.072],
+          [0.13, 0.18],
+          [0.13, 0.39],
+          [0.22, 0.45],
+          [0.57, 0.52],
+          [0.85, 0.61],
+          [0.98, 0.74],
+          [1, 0.98],
+          [0.986, 1],
+          [0.953, 1],
+          [0.935, 0.98],
+          [0.926, 0.94],
+          [0.915, 0.75],
+          [0.81, 0.63],
+          [0.514, 0.538],
+          [0.25, 0.495],
+          [0, 0.483],
+        ]
+      : dec
+        ? [
+            [0, 0],
+            [0.81, 0],
+            [0.94, 0.03],
+            [1, 0.12],
+            [0.98, 0.29],
+            [0.862, 0.477],
+            [0.72, 0.544],
+            [0.39, 0.65],
+            [0.288, 0.72],
+            [0.25, 0.91],
+            [0.4, 0.96],
+            [0.407, 1],
+            [0.327, 1],
+            [0.31, 0.94],
+          ]
+        : [
+            [0, 0],
+            [0.81, 0],
+            [0.96, 0.023],
+            [1, 0.086],
+            [0.986, 0.47],
+            [0.96, 0.532],
+            [0.881, 0.59],
+            [0.46, 0.698],
+            [0.357, 0.746],
+            [0.31, 0.902],
+            [0.384, 0.927],
+            [0.398, 0.972],
+            [0.327, 1],
+            [0.272, 1],
+            [0.266, 0.93],
+          ]
+    const vessel = lathe(
+      x,
+      y,
+      z,
+      profile.map(([a, t]) => [a * r, t * h]),
+      wine || dec ? 80 : 48
+    )
+    const points = vessel.attributes.position
+    for (let j = 0; j < points.count; j++) {
+      const u = points.getX(j) - x,
+        v = points.getZ(j) - z,
+        t = (points.getY(j) - y) / h
+      const angle = Math.atan2(v, u)
+      const reeds =
+        dec && t > 0.08 && t < 0.55
+          ? 0.013 * Math.sin(16 * angle) * Math.sin((Math.PI * (t - 0.08)) / 0.47)
+          : 0
+      const f = 1 + reeds + 0.004 * Math.cos(3 * angle + 2 * t) + 0.002 * Math.sin(9 * angle + 18 * t)
+      points.setXYZ(j, x + u * f, y + t * h, z + v * f)
+    }
+    vessel.computeVertexNormals()
+    glass(vessel, tint)
+    if (!wine) targets.bottles.push([x, y + h * 0.43, z])
+    const phase = Math.abs(Math.sin(x * 52.9 + z * 8.1))
+    const fill = wine ? 0.746 : dec ? 0.325 : small ? 0.49 : 0.36 + 0.142 * phase
+    const base = wine ? 0.483 : 0.047
+    const radius = r * (wine ? 0.895 : dec ? 0.912 : 0.927)
+    const bottom = wine
+      ? [
+          [0, base],
+          [0.53, 0.555],
+          [0.84, 0.63],
+        ]
+      : [
+          [0, base],
+          [0.906, base],
+          [1, 0.097],
+        ]
+    const shape = [
+      ...bottom,
+      [1, fill - 0.065],
+      [1, fill - 0.014],
+      [0.994, fill + 0.008],
+      [0.948, fill],
+      [0.83, fill - 0.003],
+      [0.63, fill - 0.004],
+      [0.39, fill - 0.004],
+      [0.18, fill - 0.004],
+      [0, fill - 0.004],
+    ]
+    const fluid = lathe(
+      x,
+      y,
+      z,
+      shape.map(([a, t]) => [a * radius, t * h]),
+      40
+    )
+    data(fluid, 'vat', [x, y + h * fill, z, radius])
+    data(fluid, 'drink', [
+      ...(wine || dec ? [0.14, 0.003, 0.006] : green ? [0.042, 0.115, 0.023] : [0.231, 0.071, 0.012]),
+      phase,
+    ])
+    liquid.push(fluid)
+    if (mobile) {
+      const obj = new T.Group()
+      if (dec) {
+        const stopper = lathe(
+          x,
+          y + h,
+          z,
+          [
+            [0.01, 0.005],
+            [0.019, 0.012],
+            [0.024, 0.021],
+            [0.023, 0.028],
+            [0.017, 0.039],
+            [0.01, 0.046],
+            [0, 0.047],
+          ],
+          16
+        ).toNonIndexed()
+        stopper.computeVertexNormals()
+        stopper.setIndex(Array.from({ length: stopper.attributes.position.count }, (_, j) => j))
+        glass(stopper, [0.916, 0.965, 1])
+        glass(
+          lathe(x, y + h, z, [
+            [0.014, -0.011],
+            [0.016, 0.008],
+            [0.011, 0.019],
+          ]),
+          tint
+        )
+        const brassMat = new T.MeshStandardNodeMaterial({ color: 0xb78844, roughness: 0.31, metalness: 0.6 })
+        brassMat.maskNode = cutMask()
+        for (const t of [0.78, 0.812])
+          obj.add(
+            new T.Mesh(
+              new T.TorusGeometry(0.0207, 0.0018, 8, 48).rotateX(Math.PI / 2).translate(x, y + h * t, z),
+              brassMat
+            )
+          )
+      }
+      for (const g of [...panes.slice(first), fluid]) g.userData.owner = obj
+      loose.push({ obj, name: dec ? 'Claret decanter' : 'Wine glass' })
+      return
+    }
+    if (!wine) {
+      const c = dec ? 0.3 : 0.25
+      if (!dec)
+        parts.part(
+          'wood',
+          new T.CylinderGeometry(r * c, r * c * 0.93, h * 0.087, 18).translate(x, y + h * 0.998, z),
+          [0.253, 0.125, 0.043],
+          0.8,
+          0,
+          0.06
+        )
+      if (dec) {
+        ring(x, y + h * 0.78, z, r * 0.273, 0.002)
+        ring(x, y + h * 0.812, z, r * 0.27, 0.0015)
+        for (let i = 0; i < 14; i++) {
+          const a = (i * Math.PI) / 7
+          glass(
+            lathe(
+              x + Math.sin(a) * r * 0.976,
+              y + 0.147 * h,
+              z + Math.cos(a) * r * 0.976,
+              [
+                [0.001, 0],
+                [0.003, 0.014],
+                [0.001, 0.037],
+              ],
+              8
+            ),
+            tint
+          )
+        }
+      }
+    }
+  }
+  replaceParts(painted, selected, (b) => {
+    const [w, h, d] = b.size
+    if (near(b.r, 0.707) && near(h, 0.19) && near(w, 0.144)) {
+      lamp(...b.mid, 1.06, false)
+      return true
+    }
+    if (near(b.r, 0.245)) return (near(h, 0.076) || near(h, 0.031)) && w < 0.17
+    if (near(b.r, 0.671) && near(h, 0.048) && near(w, 0.048)) {
+      if (b.mid[0] < -27.15 && b.mid[2] > 1.45 && b.mid[2] < 2.05 && b.mid[1] > 7.6 && b.mid[1] < 7.9)
+        return true
+      glass(new T.SphereGeometry(0.024, 22, 14).translate(...b.mid), [0.916, 0.965, 1])
+      metal(new T.CylinderGeometry(0.016, 0.017, 0.012, 24).translate(b.mid[0], b.mid[1] - 0.019, b.mid[2]))
+      return true
+    }
+    if (Math.abs(w - d) > 0.012) return false
+    if (near(b.r, 0.671) && near(h, 0.24) && w > 0.14 && w < 0.16) {
+      drink(b, 'decanter')
+      return true
+    }
+    if (near(b.r, 0.671) && near(w, 0.068) && (near(h, 0.17) || near(h, 0.15)) && b.mid[0] < 0) {
+      drink(b, 'goblet')
+      return true
+    }
+    if (
+      (near(h, 0.17) && near(w, 0.07) && b.mid[0] > 22) ||
+      (Math.abs(w / h - 0.33) < 0.023 && h > 0.18 && h < 0.28)
+    ) {
+      drink(b, h < 0.18 ? 'vial' : 'bottle')
+      return true
+    }
+    return false
+  })
+  // Match the three large stern lanterns to their own exported glass cages.
+  for (const o of node.Static_outside.children)
+    if (o.material === M.lamp) {
+      for (const b of components(o.geometry)) {
+        const [x, y, z] = b.mid
+        glass(
+          lathe(
+            x,
+            y,
+            z,
+            [
+              [0.29, -0.3],
+              [0.42, 0.3],
+            ],
+            6
+          ),
+          [0.99, 0.87, 0.62],
+          1
+        )
+        fire(x, y + 0.015, z, 0.192, 0.042)
+      }
+      o.visible = false
+    }
+  for (const [key, g] of parts.finish()) mesh([g], M[key])
+  const eye = normalize(cameraPosition.sub(positionWorld)),
+    N = normalWorld
+  const facing = abs(dot(eye, N)).clamp(0, 1)
+  const heat = attribute('source', 'vec4')
+  const u = positionGeometry.sub(heat.xyz).div(heat.w)
+  const t = u.y.clamp(0, 1),
+    seed = heat.x.mul(32).add(heat.z.mul(15))
+  const a = time.mul(7.54).add(seed),
+    b = time.mul(14.23).add(seed.mul(0.79))
+  const sway = sin(a)
+    .mul(0.091)
+    .add(sin(b).mul(0.04))
+    .add(sin(a.mul(0.43)).mul(0.082))
+  const flare = sin(b)
+    .mul(0.082)
+    .add(sin(a.mul(2.37)).mul(0.063))
+  const fireMat = new T.MeshBasicNodeMaterial({ side: T.FrontSide, transparent: true, depthWrite: false })
+  fireMat.positionNode = positionGeometry.add(
+    vec3(sway, flare, cos(a.mul(0.81)).mul(0.084))
+      .mul(t.mul(t))
+      .mul(heat.w)
+  )
+  const level = varying(t)
+  const core = facing.mul(smoothstep(0.86, 0.28, level)).mul(smoothstep(0.02, 0.2, level))
+  const gold = mix(vec3(1, 0.058, 0.001), vec3(1, 0.334, 0.016), facing.mul(facing))
+  const base = mix(vec3(0.16, 0.32, 0.95), gold, smoothstep(0.005, 0.19, level))
+  fireMat.colorNode = mix(base, vec3(1, 0.73, 0.216), core.mul(core))
+    .mul(level.mul(-0.58).add(1))
+    .mul(3.38)
+    .mul(U.lamps)
+    .mul(varying(flare).add(1))
+  fireMat.maskNode = cutMask().and(U.lamps.greaterThan(0.015))
+  fireMat.opacityNode = smoothstep(0.008, 0.207, level)
+    .mul(smoothstep(1, 0.765, level))
+    .mul(0.91)
+  mesh(fires, fireMat, 4)
+  // Integrate the first two lateral slosh modes of a cylindrical vessel.
+  // Each is a damped oscillator forced by gravity resolved in the rotating hull.
+  const modes = uniform(new T.Vector4()),
+    slope = attribute('vat', 'vec4'),
+    dye = attribute('drink', 'vec4')
+  const rel = positionGeometry.sub(slope.xyz),
+    q = rel.xz.div(slope.w),
+    phase = dye.w
+  const tilt = modes.xy.add(modes.zw.mul(phase.mul(0.38).add(0.62)))
+  const edge = smoothstep(slope.w.mul(-0.34), 0, rel.y)
+  const wave = dot(q, tilt).add(dot(q, modes.zw).mul(dot(q, q).sub(0.5)).mul(0.36))
+  const fluidMat = new T.MeshBasicNodeMaterial({ side: T.DoubleSide })
+  fluidMat.positionNode = positionGeometry.add(vec3(0, wave.mul(slope.w).mul(edge), 0))
+  const cap = varying(smoothstep(slope.w.mul(-0.1), slope.w.mul(-0.018), rel.y))
+  const waterN = normalize(vec3(tilt.x.negate(), 1, tilt.y.negate()))
+  const glint = pow(abs(dot(eye, waterN)), 12)
+  const ambient = S.day.mul(0.36).add(U.lamps.mul(0.26)).add(0.019)
+  const path = facing.mul(1.67).add(0.32)
+  const absorption = pow(dye.rgb, path)
+  const wineRim = pow(facing.oneMinus(), 4)
+  fluidMat.colorNode = absorption
+    .mul(0.39)
+    .add(dye.rgb.mul(0.42))
+    .add(cap.mul(glint.mul(0.18).add(0.033)))
+    .add(wineRim.mul(0.082))
+    .mul(ambient)
+  fluidMat.maskNode = cutMask()
+  mesh(liquid, fluidMat)
+  // Screen-space refraction samples the opaque pass, including liquid, wick and flame.
+  const glassMat = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.FrontSide })
+  const tint = attribute('tint', 'vec4')
+  const fresnel = pow(facing.oneMinus(), 3).mul(0.79).add(0.042)
+  const dist = max(length(cameraPosition.sub(positionWorld)), 0.16)
+  // Small gather marks, stronger in the lantern chimneys than table crystal.
+  const pGlass = positionGeometry
+  const cord = sin(pGlass.y.mul(175).add(pGlass.z.mul(14)))
+    .mul(0.018)
+    .add(sin(pGlass.x.mul(74).add(pGlass.y.mul(35))).mul(0.028))
+  const wavyPane = cord.mul(tint.w.mul(0.74).add(0.52))
+  const bent = screenUV
+    .sub(
+      normalView.xy
+        .add(vec2(wavyPane, wavyPane.mul(0.63)))
+        .mul(0.008)
+        .div(dist)
+        .mul(facing.mul(0.75).add(0.25))
+    )
+    .clamp(0.001, 0.999)
+  const scene = viewportSharedTexture(bent).rgb
+  const refl = normalize(
+    N.mul(dot(N, eye).mul(2))
+      .sub(eye)
+      .add(vec3(wavyPane, wavyPane.mul(0.6), 0))
+  )
+  const strip = pow(abs(dot(refl, normalize(vec3(0.67, 0.41, -0.58)))), 64)
+  const highlight = pow(abs(dot(refl, normalize(vec3(-0.42, 0.19, 0.89)))), 130)
+  const env = mix(vec3(0.09, 0.052, 0.021), vec3(0.63, 0.77, 0.87), smoothstep(-0.3, 0.62, refl.y)).mul(
+    ambient
+  )
+  const mullions = smoothstep(0.047, 0.013, abs(abs(refl.x).sub(0.29))).add(
+    smoothstep(0.028, 0.009, abs(abs(refl.x).sub(0.165)))
+  )
+  const bars = mullions
+    .mul(smoothstep(0.16, 0.67, refl.y))
+    .mul(smoothstep(0.013, 0.048, abs(refl.y.sub(0.623))))
+  const glimmer = bars
+    .mul(vec3(0.67, 0.79, 1))
+    .mul(S.day)
+    .mul(0.62)
+    .add(
+      strip
+        .mul(vec3(1, 0.74, 0.47))
+        .add(highlight.mul(vec3(0.79, 0.88, 1)))
+        .mul(ambient)
+        .mul(1.38)
+    )
+  const radiance = vec3(1, 0.404, 0.066)
+    .mul(tint.w)
+    .mul(U.lamps)
+    .mul(facing.mul(0.082).add(0.028))
+    .mul(U.flick)
+  glassMat.colorNode = mix(scene.mul(tint.rgb).mul(mix(tint.rgb, vec3(1), facing)), env, fresnel)
+    .add(glimmer)
+    .add(radiance)
+  glassMat.opacityNode = clamp(fresnel.mul(0.46).add(0.62), 0.55, 1)
+  glassMat.maskNode = cutMask()
+  mesh(panes, glassMat, 3)
+  const state = [0, 0, 0, 0],
+    speed = [0, 0, 0, 0]
+  function step(dt, root) {
+    if (!dt) return
+    const grav = V(0, 1, 0).applyQuaternion(root.quaternion.clone().invert())
+    const n = Math.ceil(dt * 120),
+      h = dt / n
+    for (let j = 0; j < n; j++)
+      for (let i = 0; i < 4; i++) {
+        const omega = i < 2 ? 16 : 24
+        const goal = (i % 2 ? grav.z : grav.x) / Math.max(0.6, grav.y)
+        const force = i < 2 ? goal : (goal - state[i - 2]) * 0.7
+        speed[i] += (omega * omega * (force - state[i]) - omega * 0.26 * speed[i]) * h
+        state[i] = T.MathUtils.clamp(state[i] + speed[i] * h, -0.26, 0.26)
+      }
+    for (const a of pendants) {
+      for (let j = 0; j < n; j++) {
+        a.rate += ((-grav.z * 0.72 - a.phase) * (38 / a.s) - a.rate * 2.9) * h
+        a.phase = T.MathUtils.clamp(a.phase + h * a.rate, -0.106, 0.106)
+      }
+      a.hook.rotation.x = a.phase
+    }
+    modes.value.set(...state)
+  }
+  return {
+    loose,
+    pendants,
+    step,
+    targets,
+    state,
+    lights: fires.length,
+    glass: panes.length,
+    fluids: liquid.length,
+  }
+}

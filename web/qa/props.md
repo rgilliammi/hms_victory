@@ -1,0 +1,9 @@
+# Prop review sheets
+
+From web after `npm run build`, run `node qa/props.mjs NEW_DIRECTORY`. Use a new directory outside the repository. Chrome with WebGPU is required. Supply a second argument such as `Sextant`, `scene-`, or a single manifest ID to filter the batch. The script starts a private loopback preview of the current build and closes it when done.
+
+Open index.html or assign individual JPGs to reviewers. Review sheets are three rows by four angles, with the first example of each object type ordered before repeated installations. The isolated rows are the live desk inventory and hanging lantern assemblies, photographed against a plain studio background. Four more sheets show a curated set of fixed details in the ship. They cover placement and surrounding obstructions. They do not inventory every triangle of the merged hull. Studio materials retain game shaders, so verify any suspected lighting or transparency issues in place.
+
+Use manifest.json for the ship-space centre in millimetres, source module, model bounds and triangle count where applicable. In-place camera coordinates are in metres. Fixed IDs are view keys. Loose IDs include the original centre, so match on name and position if a model revision moves the centre. The script rejects repeated IDs, blank cells and duplicate angle captures within each row.
+
+Give each reviewer a separate copy of feedback.json. For each row record the camera letter, severity (pass, cosmetic, major, blocker), observed defect, specific correction and retest evidence. Require a check of joins and unsupported parts, silhouette at close range, material, scale, wear and repeated patterns. Verify findings from another angle. Retest after the fix by rebuilding and generating the filtered batch in a new directory. Preserve the baseline until review is complete.

@@ -1,0 +1,17 @@
+* text=auto
+*.cmd text eol=crlf
+*.sh text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.py text eol=lf
+*.blend binary
+*.glb binary
+*.bin binary
+*.vox binary
+*.ktx2 binary
+*.usdz binary
+*.webp binary
+*.jpg binary
+*.png binary
+*.wasm binary
+*.wav binary

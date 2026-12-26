@@ -1,0 +1,1472 @@
+import { studding } from './studding.js'
+import { tempest } from './tempest.js'
+import { atlas } from './atlas.js'
+import { northAngle } from './bearing.js'
+import { gangways } from './gangway.js'
+import { photoMode } from './photo.js'
+import { lens } from './lens.js'
+import { telemetry, stabilize } from './budget.js'
+import { hands } from './hands.js'
+import { companionways, moveRig, shroudPath, jumpFromRig, rigHint } from './ladders.js'
+import { ao } from 'three/addons/tsl/display/GTAONode.js'
+import * as THREE from 'three/webgpu'
+import {
+  uniform,
+  depthToViewZ,
+  abs,
+  exp,
+  pass,
+  screenUV,
+  float,
+  smoothstep,
+  length,
+  vec3,
+  vec4,
+  mix,
+  renderOutput,
+  saturation,
+} from 'three/tsl'
+import { bloom } from 'three/addons/tsl/display/BloomNode.js'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { S, setSun, makeSky, Clouds, light } from './sky.js'
+import { W, spec, rebuild, compute, makeOcean, setHull, initWake, height } from './ocean.js'
+import { loadShip, U, T, deckY, sheer, bones } from './ship.js'
+import { Sim } from './sim.js'
+import { controller } from './gamepad.js'
+import { soundSettings } from './soundscape.js'
+import { Sound } from './audio.js'
+import { Fx } from './fx.js'
+import { UI, sailName } from './ui.js'
+import { Walker, loadSolid } from './walk.js'
+
+import { squall, profile, rendererMenu, readWeather, setWeather } from './settings.js'
+const $ = (s) => document.querySelector(s),
+  D = Math.PI / 180,
+  V = (x, y, z) => new THREE.Vector3(x, y, z),
+  calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+function fail(message, graphics = false) {
+  const url = new URL(location.href)
+  const automatic = !url.searchParams.get('render')
+  url.searchParams.set('render', 'aboard')
+  // A renderer may already have claimed the canvas. Start WebGL on a clean
+  // page, preserving any other options and avoiding a fallback loop.
+  if (graphics && automatic) {
+    location.replace(url)
+    return
+  }
+  $('#bar').hidden = true
+  $('#loadmsg').textContent = message
+  const link = document.createElement('a')
+  link.href = url.href
+  link.textContent = 'Walk the ship with WebGL'
+  link.className = 'walkFallback'
+  $('#loadmsg').after(link)
+}
+const st = (p, m) => {
+  $('#bar').value = p
+  $('#loadmsg').textContent = m
+}
+async function boot() {
+  let renderer
+  try {
+    if (!navigator.gpu || !(await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })))
+      throw Error('No WebGPU adapter available')
+    renderer = new THREE.WebGPURenderer({
+      canvas: $('#view'),
+      antialias: Boolean(profile.msaa),
+      outputBufferType: THREE.HalfFloatType,
+      reversedDepthBuffer: true,
+      powerPreference: 'high-performance',
+      requiredLimits: {},
+    })
+    await renderer.init()
+    if (!renderer.backend.isWebGPUBackend) throw Error('WebGPU initialization failed')
+  } catch (error) {
+    console.warn('WebGPU unavailable', error)
+    return fail('Desktop rendering needs a working WebGPU adapter. You can still explore every deck.', true)
+  }
+  renderer.toneMapping = THREE.AgXToneMapping
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = THREE.PCFShadowMap
+  const scene = new THREE.Scene(),
+    camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.047, 40000)
+  const [noise, hull, solid, passages] = await Promise.all([
+    new THREE.TextureLoader().loadAsync('noise.webp'),
+    fetch('ship/hull.bin').then((r) => {
+      if (!r.ok) throw Error('Missing hull field')
+      return r.arrayBuffer()
+    }),
+    loadSolid('ship/solid.vox'),
+    loadSolid('ship/passages.vox'),
+  ])
+  const hbA = new Float32Array(hull)
+  noise.wrapS = noise.wrapT = THREE.RepeatWrapping
+  noise.colorSpace = THREE.NoColorSpace
+  noise.anisotropy = 8
+  noise.generateMipmaps = true
+  noise.minFilter = THREE.LinearMipmapLinearFilter
+  setHull(hbA)
+  st(12, 'Rigging')
+  const ship = await loadShip(
+    noise,
+    (e) => st(12 + 60 * (e.loaded / (e.total || 6.7e6)), 'Rigging'),
+    renderer
+  )
+  st(76, 'Bending sail')
+  initWake(noise)
+  const sky = makeSky()
+  scene.add(sky, ship.root)
+  gangways(THREE, ship.root)
+  const sim = new Sim(ship),
+    snd = new Sound(),
+    fx = new Fx(scene, noise)
+  const sun = new THREE.DirectionalLight(0xffffff, 1)
+  sun.castShadow = true
+  sun.shadow.mapSize.set(4096, 4096)
+  Object.assign(sun.shadow.camera, { left: -52, right: 52, top: 52, bottom: -52, near: 10, far: 330 })
+  sun.shadow.bias = -0.000095
+  sun.shadow.normalBias = 0.018
+  sun.shadow.camera.updateProjectionMatrix()
+  scene.add(sun, sun.target)
+  const snap = stabilize(sun)
+  let ocean,
+    exposure = 0,
+    expoWant = 0.9,
+    inside = 0
+  const pm = new THREE.PMREMGenerator(renderer),
+    envScene = new THREE.Scene(),
+    envSky = makeSky(true)
+  envScene.add(envSky)
+  let env,
+    envT = 0,
+    envDirty = true
+  const post = new THREE.RenderPipeline(renderer),
+    sp = pass(scene, camera),
+    optics = lens(sp, scene, camera, profile),
+    col = optics.color
+  const contact = ao(sp.getTextureNode('depth'), null, camera)
+  contact.radius.value = 0.39
+  contact.thickness.value = 0.32
+  contact.scale.value = 1.24
+  contact.samples.value = 12
+  // Joint bilateral tent. Reject foreground samples at rope / sky boundaries.
+  const aoTex = contact.getTextureNode(),
+    depth = sp.getTextureNode('depth')
+  const viewZ = (uv) => depthToViewZ(depth.sample(uv).r, float(camera.near), float(camera.far), camera)
+  const z = viewZ(screenUV).toVar(),
+    offset = screenUV.fwidth().mul(1.16)
+  let average = aoTex.r.mul(4),
+    weights = float(4)
+  for (const [x, y] of [
+    [1, 1],
+    [1, -1],
+    [-1, 1],
+    [-1, -1],
+    [0, 1],
+    [1, 0],
+    [-1, 0],
+    [0, -1],
+  ]) {
+    const uv = screenUV.add(offset.mul(vec3(x, y, 0).xy))
+    const w = exp(abs(viewZ(uv).sub(z)).mul(-5.12)).mul(x * y === 0 ? 2 : 1)
+    average = average.add(aoTex.sample(uv).r.mul(w))
+    weights = weights.add(w)
+  }
+  const shade = average.div(weights).mul(0.82).add(0.18)
+  const bl = bloom(col, squall ? 0.21 : 0.153, 0.42, squall ? 1.65 : 2.1),
+    vg = smoothstep(1.05, 0.35, length(screenUV.sub(0.5).mul(vec3(1.15, 1, 1).xy)))
+      .mul(0.28)
+      .add(0.72)
+  post.outputColorTransform = false
+  const gr = saturation(renderOutput(col.mul(shade).add(bl).mul(vg)).rgb, 1.018)
+  post.outputNode = vec4(mix(gr, smoothstep(0, 1, gr), 0.137), 1)
+  if (squall) {
+    // Split tone in display space. Fade the grade away in dark cabins.
+    const rgb = gr.toVar(),
+      luma = rgb.r.mul(0.213).add(rgb.g.mul(0.715)).add(rgb.b.mul(0.072))
+    const key = smoothstep(0.34, 0.86, luma)
+    const dye = mix(vec3(0.82, 0.96, 1.045), vec3(1.06, 1.006, 0.935), key)
+    const grade = saturation(rgb.mul(dye), 0.91)
+    const print = mix(grade, smoothstep(0.01, 1, grade), 0.27)
+      .mul(0.977)
+      .add(vec3(0.009, 0.014, 0.021))
+    post.outputNode = vec4(mix(gr, print, smoothstep(0.012, 0.14, luma)), 1)
+  }
+  const stormLight = uniform(0)
+  const gradeEnabled = uniform(1)
+  post.outputNode = mix(renderOutput(col.mul(shade)), post.outputNode, gradeEnabled)
+  // Mist extinguishes contrast toward the horizon in a gale.
+  const dry = post.outputNode
+  const haze = smoothstep(24, 235, abs(z))
+  post.outputNode = vec4(
+    mix(dry.rgb, mix(dry.rgb.mul(vec3(0.69, 0.78, 0.87)), vec3(0.27, 0.33, 0.4), haze.mul(0.64)), stormLight),
+    1
+  )
+  $('#filter').onclick = () => {
+    gradeEnabled.value = 1 - gradeEnabled.value
+    $('#filter').setAttribute('aria-pressed', String(!!gradeEnabled.value))
+    $('#filter').textContent = gradeEnabled.value ? 'Filter on' : 'Filter off'
+  }
+  const detail = (t, d, x, y, z, a, b, c) => ({
+    g: 'details',
+    t,
+    b: [x, y, z],
+    detail: d,
+    y: Math.atan2(z - c, a - x) / D,
+    x: Math.atan2(b - y, Math.hypot(z - c, a - x)) / D,
+  })
+  const views = {
+    lockerFlags: detail('Signal locker', 'POOP', -28.45, 12.12, 1.24, -30.2, 11.89, 0),
+    headrail: detail('Head rails', 'QD', 31.1, 10.65, 5.18, 28.6, 8.17, 2.3),
+    quarterlights: detail('Quarter galleries', 'POOP', -33.7, 9.6, 12, -30, 8, 6),
+    aftlamp: detail('Stern lantern', 'POOP', -35.36, 15.87, 1.2, -33.44, 15.69, 0),
+    gammon: detail('Gammoning', 'QD', 32, 13.6, 2.1, 32, 11.6, 0),
+    channels: detail('Main deadeyes', 'QD', -3.68, 8.25, 10, -3.52, 7.83, 7.21),
+    canvaswork: detail('Main yard', 'POOP', -6, 24, -9, -2, 23, -9),
+    dressings: detail('Surgical instruments', 'ORL', -14.11, -0.243, 0.42, -14.63, -0.8, 0.013),
+    messKit: detail('Mess kit', 'LGD', 0.913, 2.031, 5.31, 1.38, 1.43, 6.16),
+    wool: detail('Dress coat', 'UGD', -19.71, 6.94, -2.27, -20.1, 6.86, -1.28),
+    canvas: detail('Hammock lashings', 'MGD', 5.02, 4.85, 2.38, 6.17, 4.54, 3.27),
+    dunnage: detail('Cask stowage', 'HOLD', 6.32, -4.84, 0.1, 8.21, -4.73, 1.48),
+    trucks: detail('Gun carriage', 'MGD', 2.17, 3.38, 3.98, 3.1, 3.49, 5.75),
+    helmkit: detail('Compass cards', 'QD', -13.27, 10.12, 0, -13.1, 9.25, 0),
+    forepeak: detail('Forepeak lining', 'ORL', 21.96, -0.03, 0.49, 22.76, -0.08, 0),
+    bows: detail('Forward bulkhead', 'MGD', 22.67, 4.85, 1.06, 25.9, 4.78, 0),
+    oil: detail('Marine painting', 'UGD', -20.1, 7.36, 2.87, -18.95, 7.33, 2.88),
+    plank: detail('Orlop desk', 'ORL', -18.11, -0.27, 1.32, -18, -0.82, 0),
+    plait: detail('Galley stores', 'MGD', 19.47, 4.95, 1.81, 20.88, 4.96, 2.2),
+    rolls: detail('Cabin chart tub', 'UGD', -25.28, 7.675, 3.11, -24.6, 7.103, 3.7),
+    foliage: detail('Carved gallery brackets', 'POOP', -32.95, 7.44, 6.48, -31.3, 7.96, 5.91),
+    shield: detail('Bow supporters', 'QD', 34.92, 9.1, 2.21, 32.98, 9.22, 0.25),
+    screens: detail('Cockpit screens', 'ORL', -17.075, 0.11, 1.17, -17.775, -0.234, 2.54),
+    rack: detail('Arms rack', 'UGD', -13.24, 6.46, -2.19, -13.95, 6.36, -3.1),
+    marine: detail('Marine coat', 'MGD', -16.6, 4.97, 1.158, -16.6, 4.914, 0.18),
+    armslocker: detail('Quarterdeck chest', 'QD', -11.54, 8.99, 2.39, -11.6, 8.2, 3.11),
+    foresheet: detail('Foremast falls', 'QD', 18.37, 9.32, 0.63, 20, 8.67, 0.05),
+    binnacle: detail('Binnacle', 'QD', -11.85, 9.368, 1.34, -13.12, 8.839, 0),
+    hatchNet: detail('Hatch netting', 'UGD', -6.38, 6.71, 2.11, -8.35, 6.02, 0.67),
+    portIron: detail('Gunport lids', 'MGD', 2.54, 3.37, 9.86, 1.3, 4.35, 7.28),
+    sternMess: detail('Aft windows', 'MGD', -27.45, 6.07, 1.64, -31, 6.19, 0),
+    berth: detail('Admiral’s cot', 'UGD', -15.75, 7.309, 2.222, -16.9, 6.97, 3.42),
+    cabinCot: detail('Hardy’s cot', 'QD', -20.79, 9.76, 2.11, -22, 9.39, 3.2),
+    firebuckets: detail('Fire buckets', 'LGD', 11.93, 2.29, 2.81, 9.91, 2.33, 3.95),
+    mizzenFoot: detail('Mizzen partners', 'POOP', -19.31, 12.33, 1.94, -19.6, 10.89, 0),
+    voyage: detail('Cook’s Voyage', 'UGD', -30.82, 8.213, -1.36, -30.973, 7.747, -1.36),
+    book: detail('Marine Dictionary', 'QD', -25.92, 10.065, 0.377, -25.92, 9.655, 0.259),
+    chart: detail('Chart table', 'QD', -26.69, 10.52, 0.429, -26.69, 9.638, -0.062),
+    lantern: detail('Lantern', 'QD', -24.635, 10.29, -1.779, -25, 10.29, -2),
+    taper: detail('Candlelight', 'UGD', -20.26, 7.584, 0.23, -20.7, 7.496, 0),
+    decanter: detail('Claret', 'UGD', -26.84, 7.72, 1.98, -27.27, 7.6, 1.65),
+    needlework: detail('Stern fittings', 'MGD', -29.35, 6.18, 0.48, -31.36, 6.4, 0),
+    linen: detail('Bed ticking', 'UGD', -16.76, 6.91, 2.41, -16.91, 6.72, 3.27),
+    drawer: detail('Tool drawer', 'UGD', -1.8, 6.008, 2.428, -1.797, 5.91, 3.224),
+    locker: detail('Tool cupboard', 'UGD', -1.82, 5.86, 2.19, -1.797, 5.675, 3.229),
+    joiners: detail('Tool board', 'UGD', -1.24, 6.79, 2.22, -1.407, 6.37, 3.745),
+    chest: detail('Cockpit chest', 'ORL', -13.58, -0.62, 4.12, -13.35, -1.205, 3),
+    copper: detail('Cook’s bench', 'MGD', 18.61, 4.96, 2.24, 19.47, 4.25, 3.1),
+    plumes: detail('Stern trophies', 'POOP', -36.65, 13.62, 0.56, -33.21, 13.08, 0),
+    alcove: detail('Bed hangings', 'QD', -20.69, 9.56, 1.997, -22, 9.25, 3.22),
+    floorlight: detail('Stern daylight', 'UGD', -25.12, 7.43, -2.65, -30.75, 7.225, -1.32),
+    soffit: detail('Deck beams', 'UGD', -26.43, 7.52, -1.64, -26.56, 10.56, -1.7),
+    windowSeat: detail('Window seats', 'UGD', -29.35, 7.93, 1.94, -30.42, 7.55, 1.69),
+    joinery: detail('Cabin joinery', 'UGD', -25.33, 7.035, -2.87, -26.69, 7.159, -1.65),
+    pikes: detail('Boarding pikes', 'QD', 21.5, 9.48, 1.72, 21.36, 8.53, 0.59),
+    cooper: detail('Cooperage', 'UGD', -12.29, 6.96, 4.9, -12.7, 6.15, 5.96),
+    bench: detail('Carpenter’s bench', 'UGD', -1.64, 6.98, 2.8, -1.4, 6.07, 3.5),
+    medicine: detail('Medicine press', 'ORL', -14.06, -0.12, -1.32, -14.625, -0.228, -2.4),
+    physic: detail('Surgeon’s kit', 'ORL', -13.72, -0.43, 0.25, -14.18, -0.7, -0.19),
+    stove: detail('The hearth', 'MGD', 19.65, 4.84, 0.78, 16.95, 4.21, 0),
+    compass: detail('Box compass', 'QD', -26.135, 10.28, -0.039, -25.862, 9.737, -0.312),
+    portrait: { g: 'sea', t: 'Under full sail', p: [38, 4, 127], q: [4, 26, 0], f: 39 },
+    quarter: { g: 'sea', t: 'Weather quarter', p: [-81, 16, -76], q: [3, 27, 0], f: 39 },
+    headwork: { g: 'sea', t: 'Head rails', p: [39, 6, 15], q: [28, 7, 1.6], f: 38 },
+    entryport: { g: 'sea', t: 'Entry port', p: [5.9, 3.56, 13.4], q: [3, 4.25, 7.6], f: 34 },
+    bow: { g: 'sea', t: 'Off the bow', p: [82, 8, 62], q: [2, 23, 0], f: 42 },
+    beam: { g: 'sea', t: 'Broadside', p: [2, 14, 146], q: [2, 24, 0], f: 36 },
+    galleries: { g: 'sea', t: 'Stern galleries', p: [-51, 7.2, 6.7], q: [-31, 9.65, 0], f: 40 },
+    stern: { g: 'sea', t: 'Under the stern', p: [-62, 7, 17], q: [-24, 12, 0], f: 36 },
+    wave: { g: 'sea', t: 'From a wave top', p: [44, 3.2, 27], q: [6, 17, 0], f: 58 },
+    high: { g: 'sea', t: 'Gull’s eye', p: [-84, 98, -74], q: [6, 12, 0], f: 44 },
+    section: { g: 'sea', t: 'Side elevation', p: [0, 5, 96], q: [0, 4.6, 0], f: 34 },
+    steercompass: { g: 'deck', t: 'Helm compasses', b: [-14.12, 'QD', 0.55], y: 0, x: -21 },
+    belfry: { g: 'deck', t: 'Ship’s bell', b: [14.65, 'QD', 1.5], y: 142, x: 14 },
+    skylight: { g: 'deck', t: 'Skylight', b: [-21.6, 'POOP', 1.7], y: 160, x: -16 },
+    helm: { g: 'deck', t: 'At the wheel', b: [-12.84, 'QD', 1.28], y: 160, x: -10, n: 'Quarterdeck' },
+    qd: { g: 'deck', t: 'Quarterdeck', b: [-13.4, 'QD', 2.7], y: -6, x: 6 },
+    waist: { g: 'deck', t: 'Gangway and boats', b: [11.6, 'QD', -5.3], y: -158, x: -4 },
+    fcsle: { g: 'deck', t: 'Forecastle', b: [23.25, 'QD', -2.1], y: 171, x: 12 },
+    poop: { g: 'deck', t: 'Poop', b: [-29.2, 'POOP', 1.6], y: -4, x: 6 },
+    top: { g: 'deck', t: 'Maintop', b: [-5.6, 26.1, 1.5], y: -20, x: -8 },
+    sprit: { g: 'deck', t: 'Bowsprit end', b: [44.2, 19.6, 1.2], y: 153, x: -15 },
+    cabin: { g: 'below', t: 'Great Cabin', b: [-24.6, 'UGD', 2.85], y: 148, x: -11 },
+    dining: { g: 'below', t: 'Dining cabin', b: [-19.5, 'UGD', 1.9], y: 158, x: -10 },
+    hardy: { g: 'below', t: 'Captain’s cabin', b: [-24.3, 'QD', -1.6], y: 192, x: -9 },
+    ward: { g: 'below', t: 'Wardroom', b: [-21.0, 'MGD', 0.9], y: 176, x: -9 },
+    galley: { g: 'below', t: 'Galley', b: [20.3, 'MGD', 1.5], y: 205, x: -8 },
+    sick: { g: 'below', t: 'Sick berth', b: [16.6, 'UGD', 3.2], y: -5, x: -6 },
+    battery: { g: 'below', t: 'At the guns', b: [3.45, 'MGD', 3.6], y: -58, x: -23 },
+    gangway: { g: 'deck', t: 'Starboard gangway', b: [3, 'MGD', 11.4], y: 154, x: 0 },
+    mgd: { g: 'below', t: 'Middle gun deck', b: [-0.9, 'MGD', 1.0], y: 2, x: -4 },
+    lgd: { g: 'below', t: 'Lower gun deck', b: [12.0, 'LGD', 2.2], y: 176, x: -4 },
+    orlop: { g: 'below', t: 'Surgeon’s cockpit', b: [-11.3, 'ORL', 0.9], y: 176, x: -8 },
+    cable: { g: 'below', t: 'Cable tier', b: [7.85, 'ORL', 1.28], y: -48, x: -18 },
+    hold: { g: 'below', t: 'Hold', b: [5.6, 'HOLD', 0.5], y: 178, x: 2 },
+    mag: { g: 'below', t: 'Magazine', b: [18.2, 'HOLD', 0.65], y: 167, x: 1 },
+  }
+  const ctl = new OrbitControls(camera, renderer.domElement)
+  Object.assign(ctl, {
+    enableDamping: true,
+    dampingFactor: 0.07,
+    minDistance: 6,
+    maxDistance: 900,
+    maxPolarAngle: 1.72,
+    zoomSpeed: 0.8,
+    enablePan: true,
+  })
+  const pollPad = controller()
+  const keys = new Set(),
+    raw = new THREE.Raycaster(),
+    fp = {
+      p: V(0, 0, 0),
+      y: 0,
+      x: 0,
+      on: false,
+      deck: null,
+      perch: false,
+      locked: false,
+      climb: null,
+      helm: false,
+      jump: false,
+      jx: 0,
+      jy: 0,
+      soft: false,
+      ex: 0,
+      ey: 0,
+    },
+    walker = new Walker(passages, solid),
+    off = V(0, 0, 0)
+  let fly = null,
+    press = null
+  const app = (window.victory = {
+    surfaceStats: ship.surfaceStats,
+    skyStats: Clouds.budget,
+    S,
+    walker,
+    sim,
+    snd,
+    ship,
+    fx,
+    views,
+    camera,
+    ctl,
+    fp,
+    renderer,
+    scene,
+    lamps: true,
+    paused: false,
+    drift: !calm,
+    sun,
+    go(k) {
+      const v = views[k]
+      cur = k
+      for (const q in views) views[q].b?.setAttribute('aria-current', q === k)
+      fly = null
+      if (v.b && Array.isArray(v.b)) return
+      app.grip?.release()
+      fp.trip = null
+      fp.top = null
+      aimed = null
+      fp.climb = null
+      fp.helm = false
+      $('#rescue').hidden = !v.bd
+      if (v.bd) {
+        fp.on = true
+        ctl.enabled = false
+        const [x, d, z] = v.bd
+        fp.perch = k === 'sprit' || !!v.detail
+        if (v.detail) {
+          fp.p.set(x, d, z)
+          fp.deck = v.detail
+        } else if (fp.perch) {
+          fp.p.set(x, d + 1.5, z)
+          fp.deck = 'TOP'
+        } else {
+          walker.crouch = false
+          walker.put(
+            x,
+            d === 'HOLD' ? J.decks.HOLD + 0.3 : typeof d === 'string' ? deckY(x, J.decks[d], z) + 0.05 : d,
+            z
+          )
+          sync()
+        }
+        fp.y = v.y * D
+        fp.x = v.x * D
+        camera.fov = 65 * (innerWidth < innerHeight ? 1.25 : 1)
+        size()
+        mode()
+      } else {
+        fp.on = false
+        if (fp.soft) unlock()
+        if (document.pointerLockElement) document.exitPointerLock()
+        mode()
+        size()
+        ctl.enabled = true
+        camera.fov = v.f * (innerWidth < innerHeight ? 1.5 : 1)
+        const R = new THREE.Matrix4().makeRotationY(sim.yaw),
+          o = V(sim.x, 0, sim.z)
+        off.set(...v.q).applyMatrix4(R)
+        ctl.target.copy(off).add(o)
+        camera.position
+          .set(...v.p)
+          .applyMatrix4(R)
+          .add(o)
+        ui?.hint(
+          'Drag to look, scroll to close in. Click a sail, a gun or the bell to work it. Q and E steer.'
+        )
+      }
+      camera.updateProjectionMatrix()
+    },
+    walk() {
+      if (fp.on) return app.go('quarter')
+      $('#tabs [aria-expanded=true]')?.click()
+      app.go('qd')
+      $('#view').focus({ preventScroll: true })
+      lock()
+    },
+    use() {
+      if (grip.held) {
+        grip.release()
+        aimed = null
+        return
+      }
+      if (fp.trip) return
+      if (fp.helm) {
+        fp.helm = false
+        return
+      }
+      if (fp.climb) return
+      const r = el.getBoundingClientRect()
+      cast({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })?.f?.()
+    },
+    climb(m, s, down) {
+      const x = m.x - 2.4,
+        deck = m.name === 'mizzen' ? 'POOP' : 'QD'
+      const C = shroudPath(m, s, app.hb(x, deck), deckY(x, J.decks[deck]), walker.p)
+      const L = C.getLength()
+      fp.climb = {
+        landing: (...a) => walker.landing(...a),
+        P: C.points,
+        C,
+        L,
+        d: down ? L : 0,
+        m,
+        s,
+        up: !down,
+        eye: walker.eye,
+      }
+      if (!down) {
+        fp.x = 0.69
+        fp.y = (-s * Math.PI) / 2
+      }
+      snd.rope()
+    },
+    turn(d) {
+      const a = Math.floor(sim.wheel * 11)
+      sim.helmsman = false
+      sim.wheel = THREE.MathUtils.clamp(sim.wheel + d, -1, 1)
+      if (Math.floor(sim.wheel * 11) !== a) snd.tick()
+      ui.steady()
+    },
+    toggleSail(n) {
+      const s = ship.sails[n]
+      s.want = s.want > 0.5 ? 0 : 1
+      ui.pick(n)
+      snd.rope()
+      ui.say(`${s.want ? 'Set' : 'Furl'} the ${sailName(n).toLowerCase()}`)
+    },
+    ports(o) {
+      if (!o) for (const g of ship.guns) g.queued = false
+      sim.portsWant = o ? 1 : 0
+      ui.press('#b-ports', o)
+      for (let i = 0; i < 14; i++)
+        setTimeout(() => snd.thump(0.12 + Math.random() * 0.12), i * 90 + Math.random() * 60)
+    },
+    bell() {
+      snd.bell(2)
+      bellV = 5.5
+    },
+    capstan() {
+      capW = capW > 0 ? 0 : 7
+      ui.say(capW ? 'Heave round' : 'Avast heaving')
+    },
+    fire(g) {
+      if (g.rec > 0) return
+      if ('LGDMGDUGD'.includes(g.deck) && sim.ports < 0.98) {
+        if (!sim.portsWant) app.ports(true)
+        g.queued = true
+        return
+      }
+      g.rec = 1
+      const M = new THREE.Matrix4().multiplyMatrices(ship.root.matrixWorld, g.live),
+        k = g.k === 'gun' ? 2.95 + g.shift : 1.6,
+        p = V(k, 0, 0).applyMatrix4(M),
+        d = V(1, 0, 0).transformDirection(M),
+        pan = p
+          .clone()
+          .sub(camera.position)
+          .normalize()
+          .dot(V(1, 0, 0).applyQuaternion(camera.quaternion)),
+        ds = p.distanceTo(camera.position)
+      fx.muzzle(p, d, V(sim.u * Math.cos(sim.yaw), 0, -sim.u * Math.sin(sim.yaw)), wv)
+      snd.gun(ds, pan, g.k === 'gun' ? 1 : 1.25)
+      sim.recoilHeel -= g.side * 0.00055
+      flash = Math.max(flash, 1)
+      shake = Math.max(shake, Math.min(1, 9 / (ds + 4)))
+      const r = 190 + Math.random() * 190
+      setTimeout(
+        () => {
+          const q = p.clone().addScaledVector(d, r)
+          q.y = height(q.x, q.z, sim.t)
+          fx.splash(q)
+          snd.splash(q.distanceTo(camera.position), pan)
+        },
+        (r / 170) * 1000
+      )
+    },
+    broadside(side) {
+      const L = ship.guns.filter((g) => g.side === side).sort((a, b) => b.m.elements[12] - a.m.elements[12])
+      ui.say(side > 0 ? 'Starboard battery, fire' : 'Port battery, fire')
+      const w = sim.ports < 0.98 ? 1700 : 0
+      if (w) app.ports(true)
+      L.forEach((g, i) => setTimeout(() => app.fire(g), w + i * 62 + Math.random() * 130))
+    },
+    cut(side, o, l) {
+      U.side.value = side
+      U.off.value = o
+      U.level.value = [-1.95, 0.45, 2.75, 4.95, 7.1, 9.3, 11.6, 99][l]
+      W.cut.value = l < 3 && !side ? 1 : side
+      const rig = l > 5
+      ship.rig.visible = rig
+      ship.flags.ensign.visible = ship.flags.admiral.visible =
+        rig && $('#b-flags').getAttribute('aria-pressed') === 'true'
+      W.sail.value = rig ? 1 : 0
+      app.cutOn = side !== 0 || l < 7
+    },
+    weather(w) {
+      const ch = w.wind * 0.5144 !== spec.U || w.swell !== spec.swell || w.dir !== app.wd
+      sim.windKn = w.wind
+      app.wd = w.dir
+      sim.windDir = (77 - (w.dir + 180)) * -D
+      spec.U = w.wind * 0.5144
+      spec.dir = sim.windDir
+      spec.swell = w.swell
+      if (ch) spDirty = performance.now() + 60
+      const relight = app.w?.time !== w.time || app.w?.cloud !== w.cloud
+      stormLight.value =
+        THREE.MathUtils.smoothstep(w.wind, 31, 38) * THREE.MathUtils.smoothstep(w.cloud, 1.65, 2)
+      app.w = w
+      const el = 42 * Math.sin(((w.time / 60 - 6.35) / 11.2) * Math.PI) - 1
+      const h = (w.time / 60 - 6.35) / 11.2,
+        e2 = h > 0 && h < 1 ? el : Math.max(-20, -1 - 90 * Math.min(Math.abs(h), Math.abs(h - 1)))
+      app.sunEl = Math.min(e2, 41)
+      const moon = setSun(app.sunEl, w.cloud, (13 + 180 * THREE.MathUtils.clamp(h, 0, 1)) * D)
+      if (Clouds.renderer && relight) Clouds.relight = true
+      expoWant = Math.min(5.2, 1.06 * Math.pow(0.62 / Math.max(0.001, light), 0.62))
+      if (relight) exposure = expoWant
+      W.foamAmt.value = 0.55 + w.wind * 0.03
+      app.moon = moon
+    },
+    quality(q) {
+      const auto = q === -1
+      if (auto) q = 2
+      if (q === app.q && auto === meter.m.auto) return
+      if (!ocean) {
+        ocean = makeOcean()
+        scene.add(ocean)
+      }
+      if (q !== app.q) {
+        sun.shadow.mapSize.setScalar([1024, 2048, 4096][q])
+        sun.shadow.needsUpdate = true
+        contact.resolutionScale = [0.56, 0.71, 0.84][q]
+        app.q = q
+      }
+      meter.select(q, auto)
+    },
+  })
+  for (const v of Object.values(views))
+    if (Array.isArray(v.b)) {
+      v.bd = v.b
+      v.b = null
+    }
+  let mode = () => {},
+    cur = 'quarter',
+    ui = null,
+    bellV = 0,
+    bellA = 0,
+    capW = 0,
+    flash = 0,
+    shake = 0,
+    spDirty = 0
+  const wv = V(0, 0, 0)
+  const size = () => {
+    meter.fit()
+    camera.aspect = innerWidth / Math.max(innerHeight, 1)
+    const pn =
+      innerWidth > 900 && !fp.on && !$('#ui').hidden && document.querySelector('.panel:not([hidden])')
+    if (pn) camera.setViewOffset(innerWidth, innerHeight, 174, 0, innerWidth, innerHeight)
+    else camera.clearViewOffset()
+    camera.updateProjectionMatrix()
+  }
+  app.size = size
+  addEventListener('resize', size)
+  const meter = telemetry(renderer, size)
+  app.metrics = meter.m
+  app.metrics.halfFloat =
+    renderer.getOutputBufferType() === THREE.HalfFloatType && sp.getTexture().type === THREE.HalfFloatType
+  const selector = $('#s-q')
+  const control = rendererMenu(selector)
+  selector.add(new Option('Auto', '-1'), 0)
+  selector.value = '-1'
+  app.quality(-1)
+  const hbOf = (app.hb = (x, d) => {
+    const y = d === 'HOLD' ? -5.4 : deckY(x, ship.J.decks[d]) + 0.6,
+      i = Math.round(((x + 33) / 64) * 255),
+      j = Math.round(((y + 8) / 20) * 63)
+    return hbA[Math.max(0, Math.min(63, j)) * 256 + Math.max(0, Math.min(255, i))]
+  })
+  const medicinePress = ship.yard.press
+  walker.press = medicinePress
+  walker.furniture = ship.passage
+  const grip = (app.grip = hands(ship, walker, camera, snd))
+  // things that can be touched
+  const picks = [],
+    box = (at, s, o) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(...s))
+      m.position.copy(at)
+      m.updateMatrix()
+      m.matrixAutoUpdate = false
+      picks.push({ m, ...o })
+    },
+    J = ship.J
+  box(V(...J.wheel), [1.5, 2.2, 2.5], {
+    t: 'Ship’s wheel. Drag to steer',
+    wheel: 1,
+    r: 30,
+    f: () => {
+      if (fp.on) {
+        fp.helm = true
+        sim.helmsman = false
+        ui.steady()
+      }
+    },
+  })
+  box(V(J.bell[0], J.bell[1] - 0.3, J.bell[2]), [0.8, 0.9, 0.8], {
+    t: 'Ship’s bell',
+    f: () => app.bell(),
+    r: 130,
+  })
+  for (const [x, n] of [
+    [J.capstans.main, 'Main'],
+    [J.capstans.fore, 'Fore'],
+  ])
+    box(V(x, deckY(x, J.decks.MGD) + 0.8, 0), [3, 1.6, 3], {
+      t: n + ' capstan',
+      f: () => app.capstan(),
+      r: 25,
+    })
+  for (const g of ship.guns) {
+    picks.push({ t: `Fire this gun`, f: () => app.fire(g), r: 150, g })
+  }
+  for (const m of J.masts)
+    for (const s of [-1, 1]) {
+      const dk = m.name === 'mizzen' ? 'POOP' : 'QD',
+        x = m.x - 2.4,
+        n = m.name
+      box(V(x, deckY(x, J.decks[dk]) + 1.7, s * (hbOf(x, dk) - 0.25)), [2.6, 3.4, 0.9], {
+        t: `Climb the ${n} shrouds`,
+        f: () => app.climb(m, s),
+        r: 3,
+        walk: 1,
+      })
+      box(V(m.x - 1.6, m.top + 0.7, s * 1.9), [1.6, 1.5, 0.8], {
+        t: 'Climb down to the deck',
+        f: () => app.climb(m, s, true),
+        r: 3,
+        walk: 1,
+      })
+    }
+  const cast = (e) => {
+    const r = renderer.domElement.getBoundingClientRect()
+    raw.setFromCamera(
+      { x: ((e.clientX - r.left) / r.width) * 2 - 1, y: 1 - ((e.clientY - r.top) / r.height) * 2 },
+      camera
+    )
+    const inv = ship.root.matrixWorld.clone().invert(),
+      ray = raw.ray.clone().applyMatrix4(inv)
+    let best = null,
+      bd = 1e9
+    const h = V(0, 0, 0)
+    if (fp.on && !fp.climb && !fp.trip && !fp.helm) {
+      if (!grip.held) {
+        const hit = ship.passage.pick(ray, medicinePress.pick(ray))
+        if (hit.distance < 2.05 && !blocked(ray, hit.distance - 0.1))
+          return {
+            ...hit,
+            f: () => {
+              hit.f()
+              snd.creak(0.55)
+              snd.thump(0.09)
+            },
+          }
+      }
+      const item = grip.pick(ray)
+      if (item) return item
+    }
+    for (const p of picks) {
+      if (p.walk && !fp.on) continue
+      if (p.g) {
+        const g = p.g,
+          short = g.k === 'carronade'
+        const localRay = ray.clone().applyMatrix4(g.live.clone().invert())
+        const bounds = new THREE.Box3(V(-0.36, -1.11, -0.59), V(1.53, 0.33, 0.59))
+        const tube = new THREE.Box3(V(1.53, -0.24, -0.24), V(short ? 1.58 : 2.94 + g.shift, 0.24, 0.24))
+        if (!fp.on && g.side * ray.direction.z > 0) continue
+        for (const b of [bounds, tube])
+          if (localRay.intersectBox(b, h)) {
+            h.applyMatrix4(g.live)
+            if ((U.side.value && U.side.value * h.z > U.off.value) || h.y - sheer(h.x) > U.level.value)
+              continue
+            const d = h.distanceTo(ray.origin)
+            if (d < Math.min(bd, fp.on ? 3.2 : p.r) && (!fp.on || !blocked(ray, d - 0.55))) {
+              best = p
+              bd = d
+            }
+          }
+        continue
+      }
+      const bb = (p.bb ??= new THREE.Box3().setFromObject(p.m))
+      if (ray.intersectBox(bb, h)) {
+        const d = h.distanceTo(ray.origin)
+        if (d < Math.min(bd, fp.on && !fp.perch ? 3.2 : p.r)) {
+          if (fp.on && !fp.perch && !p.walk && blocked(ray, d - (p.wheel ? 0.02 : 0.55))) continue
+          bd = d
+          best = p
+        }
+      }
+    }
+    if (ship.rig.visible)
+      for (const n in ship.sails) {
+        const s = ship.sails[n],
+          c = (s.cc ??=
+            s.type === 'square'
+              ? ((o) => {
+                  const u = V(...s.u),
+                    a = V(...s.o)
+                  return [
+                    a.clone().addScaledVector(u, s.hw),
+                    a.clone().addScaledVector(u, -s.hw),
+                    V(...s.s),
+                    V(...s.p),
+                  ]
+                })()
+              : s.type === 'gaff'
+                ? [V(...s.tack), V(...s.throat), V(...s.peak), V(...s.clew)]
+                : [V(...s.tack), V(...s.head), V(...s.clew), V(...s.clew)]),
+          k = Math.max(0.12, s.set),
+          q = c.map((v, i) => {
+            const w = v.clone()
+            if (s.type === 'square' && i > 1) w.lerp(c[3 - i], 1 - k)
+            return w.applyMatrix4(bones[s.b])
+          })
+        for (const [a, b, d] of [
+          [0, 1, 2],
+          [0, 2, 3],
+        ])
+          if (ray.intersectTriangle(q[a], q[b], q[d], false, h)) {
+            const x = h.distanceTo(ray.origin)
+            if (x < bd && x < 500 && !(fp.on && fp.deck && fp.p.x < -17)) {
+              bd = x
+              best = {
+                t: `${sailName(n)}. Click to ${s.want > 0.5 ? 'furl' : 'set'}`,
+                f: () => app.toggleSail(n),
+              }
+            }
+          }
+      }
+    if (fp.on && !fp.perch && !fp.climb && !fp.trip) {
+      const step = stairs.choose(walker.p, fp.y)
+      if (step)
+        return {
+          t: step.t,
+          f: () => {
+            fp.trip = stairs.begin(walker.p, step)
+            walker.crouch = false
+            aimed = null
+          },
+        }
+    }
+    if (fp.on && fp.deck && fp.deck !== 'POOP' && best && !best.wheel && !best.g && bd > 22 && inside > 0.4)
+      best = null
+    return best
+  }
+  const blocked = (ray, d) => {
+    for (let q = 0.06; q < d; q += 0.052)
+      if (
+        walker.at(
+          ray.origin.x + ray.direction.x * q,
+          ray.origin.y + ray.direction.y * q,
+          ray.origin.z + ray.direction.z * q
+        )
+      )
+        return true
+    return false
+  }
+  // on foot: the mouse is held while looking, and let go with Escape
+  let aimed = null,
+    stepAt = 0
+  const el = renderer.domElement
+  let lx = 0,
+    ly = 0
+  const lock = () => {
+      if (matchMedia('(pointer:coarse)').matches || !el.requestPointerLock) return
+      Promise.resolve(el.requestPointerLock({ unadjustedMovement: true })).catch(() =>
+        Promise.resolve(el.requestPointerLock()).catch(() => {
+          if (fp.on) {
+            fp.locked = fp.soft = true
+            press = null
+            ui?.tip(null)
+            mode()
+          }
+        })
+      )
+    },
+    unlock = () => {
+      fp.locked = fp.soft = false
+      fp.ex = fp.ey = 0
+      keys.clear()
+      mode()
+    } // where the browser will not hold the mouse, follow it freely and keep turning at the edges
+  document.addEventListener('pointerlockchange', () => {
+    fp.locked = document.pointerLockElement === el
+    fp.soft = false
+    fp.ex = fp.ey = 0
+    if (!fp.locked) keys.clear()
+    press = null
+    ui?.tip(null)
+    mode()
+  })
+  mode = () => {
+    document.body.dataset.walk = !fp.on ? 'off' : fp.locked ? 'locked' : 'free'
+    $('#walk').hidden = !fp.on
+    $('#b-walk').setAttribute('aria-pressed', fp.on)
+    if (fp.on) ui?.hint('')
+    $('#w-free').hidden = fp.locked || matchMedia('(pointer:coarse)').matches
+  }
+  $('#b-walk').onclick = () => app.walk()
+  $('#w-look').onclick = () => lock()
+  $('#w-leave').onclick = () => app.go('quarter')
+  $('#prompt').onclick = () => {
+    app.use()
+    el.focus({ preventScroll: true })
+  }
+  {
+    const s = $('#stick'),
+      k = s.firstElementChild
+    let id = null
+    const mv = (e) => {
+        if (e.pointerId !== id) return
+        const r = s.getBoundingClientRect(),
+          x = ((e.clientX - r.left) / r.width) * 2 - 1,
+          y = ((e.clientY - r.top) / r.height) * 2 - 1,
+          l = Math.max(1, Math.hypot(x, y))
+        fp.jx = x / l
+        fp.jy = -y / l
+        k.style.transform = `translate(${fp.jx * 34}px,${-fp.jy * 34}px)`
+      },
+      end = () => {
+        id = null
+        fp.jx = fp.jy = 0
+        k.style.transform = ''
+      }
+    s.onpointerdown = (e) => {
+      id = e.pointerId
+      s.setPointerCapture(id)
+      mv(e)
+    }
+    s.onpointermove = mv
+    s.onpointerup = s.onpointercancel = end
+  }
+  el.addEventListener(
+    'wheel',
+    (e) => {
+      if (grip.held) {
+        e.preventDefault()
+        grip.zoom(e.deltaY)
+      }
+    },
+    { passive: false }
+  )
+  el.addEventListener('pointerdown', (e) => {
+    if (grip.held && e.button === 0 && e.pointerType === 'mouse') {
+      grip.release(true)
+      aimed = null
+      return
+    }
+    if (fp.locked) {
+      app.use()
+      return
+    }
+    press = { x: e.clientX, y: e.clientY, h: cast(e) }
+    lx = e.clientX
+    ly = e.clientY
+    el.setPointerCapture(e.pointerId)
+    app.drift = false
+    $('#c-drift').checked = false
+    if (press.h?.wheel) ctl.enabled = false
+  })
+  el.addEventListener('pointermove', (e) => {
+    if (fp.locked) {
+      if (fp.soft) {
+        const X = (e.clientX / innerWidth) * 2 - 1,
+          Y = (e.clientY / innerHeight) * 2 - 1,
+          g = (v) => (Math.sign(v) * Math.max(0, Math.abs(v) - 0.72)) / 0.28
+        fp.ex = g(X)
+        fp.ey = g(Y)
+      }
+      fp.y -= THREE.MathUtils.clamp(e.movementX, -150, 150) * 0.0021
+      fp.x = THREE.MathUtils.clamp(fp.x - THREE.MathUtils.clamp(e.movementY, -150, 150) * 0.0021, -1.45, 1.5)
+      return
+    }
+    if (press) {
+      const dx = e.clientX - lx,
+        dy = e.clientY - ly
+      lx = e.clientX
+      ly = e.clientY
+      if (press.h?.wheel) app.turn(dx / 420)
+      else if (fp.on) {
+        fp.y += dx * 0.0032
+        fp.x = THREE.MathUtils.clamp(fp.x + dy * 0.0032, -1.35, 1.45)
+      }
+      ui?.tip(null)
+    } else if (e.pointerType === 'mouse' && ui) {
+      const h = cast(e)
+      ui.tip(h?.t, e.clientX, e.clientY)
+      el.style.cursor = h ? 'pointer' : 'grab'
+    }
+  })
+  const up = (e) => {
+    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5) {
+      if (fp.on && e.pointerType === 'mouse') lock()
+      else press.h?.f?.()
+      ui?.tip(null)
+    }
+    press = null
+    ctl.enabled = !fp.on
+  }
+  el.addEventListener('pointerup', up)
+  el.addEventListener('pointercancel', () => {
+    press = null
+    ctl.enabled = !fp.on
+  })
+  el.addEventListener('pointerleave', () => {
+    fp.ex = fp.ey = 0
+    ui?.tip(null)
+  })
+  addEventListener('keydown', (e) => {
+    if (document.getElementById('plate')?.open) return
+    if (
+      e.target.matches?.('input,select,textarea') ||
+      (e.target.matches?.('button,#wheel') &&
+        !(fp.on && /^[rxt]$/i.test(e.key)) &&
+        !/^[wasdqe]$/i.test(e.key)) ||
+      (e.target instanceof Node && $('#ui').contains(e.target) && /^Arrow/.test(e.key)) ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey
+    )
+      return
+    if (e.key.length === 1 && e.key !== ' ' && $('#letterKeys')?.checked === false) return
+    const k = e.key.toLowerCase()
+    keys.add(k)
+    if (e.repeat || !ui) return
+    if (k === 'escape' && fp.soft) return unlock()
+    if (k === 'u') return $('#rescue').click()
+    if (k === 'g') return $('#filter').click()
+    if (fp.trip) return
+    if (fp.on && k === 't') {
+      grip.held?.turn?.()
+      return
+    }
+    if (fp.on && k === 'x') {
+      grip.reset()
+      aimed = null
+      return
+    }
+    if (fp.on && k === ' ') {
+      e.preventDefault()
+      fp.jump = true
+    } else if (fp.on && k === 'e') app.use()
+    else if (fp.on && k === 'c') walker.crouch = !walker.crouch
+    else if (k === 'v') app.walk()
+    else if (k === 'b') app.bell()
+    else if (k === 'f') app.broadside(1)
+    else if (k === 'h') ($('#ui').hidden ? $('#b-show') : $('#b-hide')).click()
+  })
+  addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()))
+  addEventListener('blur', () => keys.clear())
+  setWeather(squall ? 'squall' : 'fair')
+  const initialWeather = readWeather()
+  spec.U = initialWeather.wind * 0.5144
+  app.weather(initialWeather)
+  rebuild()
+  spDirty = 0
+  sim.course('full')
+  for (const n in ship.sails) ship.sails[n].set = 1
+  for (let i = 0; i < 240; i++) sim.step(1 / 30)
+  sim.hold = sim.yaw
+  app.go('portrait')
+  st(82, 'Watching the sky')
+  Clouds.init(renderer)
+  walker.guns = ship.guns
+  const stairs = (app.stairs = companionways(walker, J, deckY))
+  const deckAt = (x, y) => {
+      if (y > 13.5) return 'TOP'
+      for (const k of ['POOP', 'QD', 'UGD', 'MGD', 'LGD', 'ORL'])
+        if (!(k === 'POOP' && x > -16.3) && y > deckY(x, J.decks[k]) - 0.75) return k
+      return 'HOLD'
+    },
+    sync = () => {
+      fp.p.copy(walker.p)
+      fp.deck = deckAt(fp.p.x, fp.p.y)
+    }
+  $('#rescue').onclick = () => {
+    keys.clear()
+    app.grip?.release()
+    if (!fp.on) return
+    const start = fp.climb?.C.points[0] ?? fp.trip?.start ?? fp.p
+    if (!walker.recover(start)) {
+      app.go('qd')
+      return
+    }
+    fp.climb = fp.top = fp.trip = aimed = null
+    fp.perch = fp.helm = fp.jump = false
+    fp.jx = fp.jy = 0
+    fp.x = -0.12
+    sync()
+    ui?.say('Back on clear planking')
+  }
+  let seen = 0,
+    prev = performance.now(),
+    prevShip = V(sim.x, 0, sim.z),
+    frames = 0
+  const extraCanvas = studding(ship, bones)
+  $('#studding').onchange = (e) => {
+    sim.studding = e.target.checked
+  }
+  const squallFX = tempest(THREE, scene, camera, calm)
+  const plate = atlas(app, sky, fx, () => ocean)
+  const photo = photoMode(app, post, optics, control, profile.temporal)
+  const frame = () => {
+    if (photo.active) {
+      keys.clear()
+      photo.render()
+      prev = performance.now()
+      return
+    }
+    const now = performance.now(),
+      elapsed = now - prev
+    meter.begin(frames)
+    let dt = Math.min((now - prev) / 1000, 0.1)
+    prev = now
+    if (app.fixed) dt = app.fixed
+    const run = app.paused ? 0 : dt
+    if (spDirty && now > spDirty) {
+      rebuild()
+      spDirty = 0
+    }
+    if (run) {
+      if (!fp.on) {
+        if (keys.has('q')) app.turn(-run * 0.42)
+        if (keys.has('e')) app.turn(run * 0.42)
+      }
+      const n = Math.ceil(run / 0.034)
+      for (let i = 0; i < n; i++) sim.step(run / n)
+    }
+    sim.pose(run)
+    extraCanvas(sim.studding === true)
+    ship.lightwork.step(run, ship.root)
+    if (run && sim.ports >= 0.98)
+      for (const g of ship.guns)
+        if (g.queued) {
+          g.queued = false
+          app.fire(g)
+        }
+    // Card north starts on -Z. Bow is +X. Match the heading readout.
+    const north = northAngle(sim.yaw)
+    const diff = north - ship.card.rotation.y
+    ship.card.rotation.y += Math.atan2(Math.sin(diff), Math.cos(diff)) * (1 - Math.exp(-run * 6))
+    for (const compass of ship.weather.cards) compass.rotation.y = ship.card.rotation.y
+    W.time.value = sim.t
+    T.value = sim.t
+    W.speed.value = Math.max(0, sim.u)
+    W.ship.value.copy(ship.root.matrixWorld)
+    W.shipInv.value.copy(ship.root.matrixWorld).invert()
+    {
+      const a = sim.windDir - 0.25,
+        v = 5 + sim.windKn * 0.5144 * 1.1
+      Clouds.step(run, Math.cos(a) * v, Math.sin(a) * v, sim.x, sim.z)
+      if (Clouds.settled !== seen) {
+        seen = Clouds.settled
+        envDirty = true
+      }
+    }
+    U.ports.value = sim.ports
+    U.flick.value = 0.9 + 0.07 * Math.sin(sim.t * 9.1) + 0.05 * Math.sin(sim.t * 23.7)
+    U.lamps.value +=
+      ((app.lamps ? (app.cutOn && !fp.on ? 1.62 : 1) : 0) - U.lamps.value) * Math.min(1, dt * 4)
+    if (!app.paused) {
+      bellA += bellV * dt
+      bellV -= (bellA * 26 + bellV * 0.9) * dt
+      ship.parts.bell.rotation.z = bellA * 0.5
+      ship.parts.capMain.rotation.y += capW * 0.09 * dt
+      ship.parts.capFore.rotation.y += capW * 0.09 * dt
+      if (capW > 0 && Math.floor(sim.t * 5) !== Math.floor((sim.t - dt) * 5)) snd.tick()
+    }
+    // colours stream down the apparent wind
+    const a = sim.app,
+      fa = -Math.atan2(a.z, a.x)
+    ship.flags.ensign.position.copy(V(...J.flags.ensign)).applyMatrix4(bones[ship.B.driver])
+    for (const f of ['ensign', 'admiral']) {
+      const aft = Math.PI + sim.sheet
+      const diff = Math.atan2(Math.sin(fa - aft), Math.cos(fa - aft))
+      ship.flags[f].rotation.y = f === 'ensign' ? aft + THREE.MathUtils.clamp(diff, -0.27, 0.27) : fa
+      ship.flagU[f].value.set(
+        THREE.MathUtils.clamp(1 - a.v / 5.5, 0, f === 'ensign' ? 0.28 : 0.58),
+        THREE.MathUtils.clamp(a.v / 6, 0.3, 1.4)
+      )
+    }
+    wv.set(Math.cos(sim.windDir), 0, Math.sin(sim.windDir)).multiplyScalar(sim.windKn * 0.5144 * 0.8)
+    if (run) {
+      const sp_ = sim.u
+      if (sp_ > 1 && !(fp.on && inside > 0.5) && !app.cutOn && Math.random() < sp_ * dt * 9)
+        for (const s of [-1, 1]) {
+          const p = V(27.4 - Math.random() * 5, 0.5, s * (1.2 + Math.random() * 3.6)).applyMatrix4(
+              ship.root.matrixWorld
+            ),
+            q = V(-1, 0, s).applyAxisAngle(V(0, 1, 0), sim.yaw)
+          p.y = height(p.x, p.z, sim.t) + 0.4
+          fx.spray(
+            p,
+            V(
+              q.x * sp_ * 0.55,
+              1.0 + Math.random() * sp_ * 0.55 + Math.max(0, -(sim.pv ?? 0)) * 60,
+              q.z * sp_ * 0.55
+            ),
+            0.22 + Math.random() * 0.4,
+            0.9 + Math.random() * 0.6,
+            0.3
+          )
+        }
+      fx.update(run, camera.position, ship.root.position)
+    }
+    if (fp.on && (fp.deck === 'ORL' || fp.deck === 'HOLD')) fx.mesh.visible = false
+    // camera
+    const moved = V(sim.x - prevShip.x, 0, sim.z - prevShip.z)
+    prevShip.set(sim.x, 0, sim.z)
+    const pad = pollPad(
+      ui &&
+        document.hasFocus() &&
+        !document.querySelector('dialog[open]') &&
+        !document.activeElement?.matches('input,select,textarea')
+    )
+    if (pad.walk && !plate.active) app.walk()
+    if (fp.on) {
+      if (pad.jump) fp.jump = true
+      if (pad.duck) walker.crouch = !walker.crouch
+      if (pad.rescue) $('#rescue').click()
+      else if (pad.action && !fp.trip) app.use()
+      const K = (...k) => (k.some((q) => keys.has(q)) ? 1 : 0),
+        f = THREE.MathUtils.clamp(K('w', 'arrowup') - K('s', 'arrowdown') + fp.jy + pad.forward, -1, 1),
+        s = THREE.MathUtils.clamp(K('d') - K('a') + fp.jx + pad.side, -1, 1)
+      fp.y += ((K('arrowleft') - K('arrowright')) * 1.7 - pad.yaw * 2.1 - fp.ex * 2.2) * dt
+      fp.x = THREE.MathUtils.clamp(
+        fp.x + (K('pageup') - K('pagedown') - pad.pitch - fp.ey) * 1.4 * dt,
+        -1.45,
+        1.5
+      )
+      let y = fp.p.y
+      const dx = Math.cos(fp.y) * f + Math.sin(fp.y) * s,
+        dz = -Math.sin(fp.y) * f + Math.cos(fp.y) * s
+      if (!fp.trip && !fp.perch && !fp.climb && !fp.helm) {
+        const next = stairs.approach(walker.p, dx, dz)
+        if (next) {
+          fp.trip = stairs.begin(walker.p, next)
+          if (fp.trip) {
+            fp.trip.walk = true
+            walker.crouch = false
+            aimed = null
+          }
+        }
+        if (f < 0.1) fp.releaseRig = false
+        if (!fp.trip && !fp.releaseRig && !walker.air && f > 0.18 && Math.abs(dz) > 0.55)
+          for (const m of J.masts) {
+            const side = Math.sign(dz),
+              x = m.x - 2.4,
+              d = m.name === 'mizzen' ? 'POOP' : 'QD'
+            if (
+              Math.abs(walker.p.x - x) < 1.48 &&
+              Math.abs(walker.p.y - deckY(x, J.decks[d])) < 0.58 &&
+              walker.p.z * side > hbOf(x, d) - 2.05
+            ) {
+              app.climb(m, side)
+              break
+            }
+          }
+      }
+      if (fp.trip) {
+        const trip = fp.trip,
+          last = trip.u
+        const pace = THREE.MathUtils.clamp(dx * Math.sign(trip.to.x - trip.start.x) * 1.26, -1.26, 1.26)
+        if (stairs.step(trip, dt * pace, dz * dt * 1.15)) fp.trip = null
+        if (Math.floor(trip.u * 9) !== Math.floor(last * 9)) snd.step(0.7, inside)
+        sync()
+        y = fp.p.y + walker.eye
+        fp.jump = false
+      } else if (fp.climb) {
+        const c = fp.climb,
+          d0 = c.d
+        const standing = !!c.platform
+        if (fp.jump) jumpFromRig(c, fp.p, calm)
+        fp.jump = false
+        fp.p.copy(moveRig(c, f, s, dt, keys.has('shift') ? 5 : 3.15, fp.y))
+        if (Math.floor(d0 / 0.62) !== Math.floor(c.d / 0.62)) snd.creak(0.5)
+        y =
+          fp.p.y +
+          THREE.MathUtils.lerp(c.eye, c.platform ? 1.57 : 1.45, THREE.MathUtils.smoothstep(c.d, 0, 2))
+        fp.deck = fp.p.y > 13.5 ? 'TOP' : c.m.name === 'mizzen' ? 'POOP' : 'QD'
+        if (!standing && c.platform) fp.x = -0.16
+        if (c.done || (c.d === 0 && f < 0 && !c.drop)) {
+          fp.releaseRig = true
+          const a = c.C.points[0]
+          if (!walker.put(c.done ? a.x : c.m.x - 2.4 + (c.grip ?? 0), a.y, a.z) && !walker.put(a.x, a.y, a.z))
+            app.go('qd')
+          fp.x = -0.08
+          snd.step(1, 0)
+          fp.climb = null
+          sync()
+          y = fp.p.y + walker.eye
+        }
+      } else if (!fp.perch) {
+        if (!walker.air && walker.gun(walker.p.x, walker.p.y, walker.p.z, 1.34)) walker.evade()
+        if (fp.helm) {
+          if (s) app.turn(run * s * 0.42)
+          if (f) fp.helm = false
+        }
+        const run_ = (pad.run || keys.has('shift')) && !walker.crouch,
+          v = fp.helm ? 0 : walker.crouch ? 1 : run_ ? 4.15 : 2.36,
+          l = Math.max(1, Math.hypot(f, s)),
+          c = Math.cos(fp.y),
+          q = Math.sin(fp.y),
+          n = Math.max(1, Math.ceil(dt / 0.02))
+        for (let i = 0; i < n; i++)
+          walker.step(dt / n, ((c * f + q * s) / l) * v, ((-q * f + c * s) / l) * v, fp.jump && !i)
+        fp.jump = false
+        sync()
+        const st = run_ ? 1.05 : 0.74
+        if (walker.dist - stepAt > st || walker.dist < stepAt) {
+          stepAt = walker.dist
+          snd.step(run_ ? 1 : 0.6, inside)
+        }
+        if (walker.landed) {
+          snd.step(1.2, inside)
+          walker.landed = 0
+        }
+        y = fp.p.y + walker.eye + (calm ? 0 : Math.sin((walker.dist / st) * Math.PI * 2) * 0.016)
+      }
+      camera.position.set(fp.p.x, y, fp.p.z).applyMatrix4(ship.root.matrixWorld)
+      const e = new THREE.Quaternion().setFromEuler(new THREE.Euler(fp.x, fp.y - Math.PI / 2, 0, 'YXZ')),
+        qs = ship.root.quaternion.clone()
+      if (!calm) qs.slerp(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, sim.yaw, 0)), 0.46)
+      camera.quaternion.copy(qs.multiply(e))
+    } else if (!plate.active) {
+      camera.position.add(moved)
+      ctl.target.add(moved)
+      if (app.drift && !app.paused && $('#load').hidden) {
+        const o = camera.position
+          .clone()
+          .sub(ctl.target)
+          .applyAxisAngle(V(0, 1, 0), dt * 0.018)
+        camera.position.copy(ctl.target).add(o)
+      }
+      ctl.update()
+      const l = camera.position.clone().applyMatrix4(W.shipInv.value),
+        hy = height(camera.position.x, camera.position.z, sim.t) + 1.1
+      if (camera.position.y < hy && !W.cut.value) camera.position.y = hy
+    }
+    if (fp.on) camera.updateMatrixWorld()
+    if (run) {
+      medicinePress.tick(run, walker, ship.desk.props)
+      ship.passage.tick(run, walker, ship.desk.props)
+      grip.step(run, keys)
+    }
+    if (fp.on && ui) {
+      if (frames % 2 === 0 || grip.held) {
+        const r = el.getBoundingClientRect()
+        aimed =
+          fp.trip || fp.climb || fp.helm
+            ? null
+            : cast({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })
+      }
+      const t = fp.climb
+          ? rigHint(fp.climb)
+          : fp.trip
+            ? 'Walk forward or back on the stairs'
+            : fp.helm
+              ? 'A and D turn the wheel. Walk away to let go'
+              : aimed?.t?.replace('. Click to', ':').replace('. Drag to steer', ': take the helm'),
+        P = $('#prompt')
+      if (P.dataset.t !== (t ?? '')) {
+        P.dataset.t = t ?? ''
+        P.hidden = !t
+        P.lastElementChild.textContent = t ?? ''
+        P.firstElementChild.hidden = !!fp.trip || fp.helm || !!fp.climb
+      }
+    }
+    if (shake > 0.01 && !calm) {
+      camera.position.x += (Math.random() - 0.5) * shake * 0.09
+      camera.position.y += (Math.random() - 0.5) * shake * 0.09
+      shake *= Math.exp(-dt * 6)
+    }
+    flash *= Math.exp(-dt * 12)
+    if (fp.on) {
+      const target = (keys.has('z') ? 27 : 65) * (innerWidth < innerHeight ? 1.25 : 1)
+      if (Math.abs(camera.fov - target) > 0.01) {
+        camera.fov += (target - camera.fov) * (1 - Math.exp(-dt * 16))
+        camera.updateProjectionMatrix()
+      }
+    }
+    plate.frame()
+    W.section.value = plate.active ? 1 : 0
+    squallFX(dt, app.w, app.paused || plate.active || (fp.on && !['QD', 'POOP', 'TOP'].includes(fp.deck)))
+    camera.updateMatrixWorld()
+    sky.position.copy(camera.position)
+    W.rs.value = THREE.MathUtils.clamp(camera.position.y * 0.22, 0.6, 60) / 6
+    U.pxk.value = (2 * Math.tan((camera.fov * D) / 2)) / renderer.domElement.height
+    const under =
+      fp.on &&
+      fp.deck &&
+      !['POOP', 'TOP'].includes(fp.deck) &&
+      (fp.deck !== 'QD' || fp.p.x < -17) &&
+      !(fp.deck === 'UGD' && fp.p.x > 0.6 && fp.p.x < 12.4)
+    inside += ((under ? 1 : fp.on && fp.deck === 'UGD' ? 0.4 : 0) - inside) * Math.min(1, dt * 2.2)
+    const deepD = under && ['ORL', 'HOLD'].includes(fp.deck) ? 1 : 0,
+      cutE = app.cutOn && !fp.on ? 1.25 : 1
+    exposure = exposure ? exposure * Math.pow(expoWant / exposure, 1 - Math.exp(-dt * 3.2)) : expoWant // the eye takes a moment to settle
+    renderer.toneMappingExposure = exposure * cutE * (1 + inside * (S.day.value * (0.98 + deepD * 1.18)))
+    sun.color.copy(S.sunCol.value)
+    sun.intensity = 1
+    sun.position.copy(ship.root.position).addScaledVector(S.light.value, 160)
+    sun.position.y += 9
+    sun.target.position.copy(ship.root.position)
+    // Cover both ends of the hull even when looking down a long gun deck.
+    sun.target.position.y += 9
+    meter.m.shadow = snap(
+      run,
+      [U.side.value, U.off.value, U.level.value].join('/'),
+      ship.flags.ensign.visible
+    )
+    sun.target.updateMatrixWorld()
+    if (envDirty && (!env || (Clouds.settled === Clouds.fresh && now - envT > 120))) {
+      env = pm.fromScene(envScene, 0, 1, 30000, { renderTarget: env ?? null })
+      scene.environment = env.texture
+      scene.environmentIntensity = 1
+      envDirty = false
+      envT = now
+    }
+    ship.rig.userData.sortBlocks(camera)
+    ship.yard.step(camera)
+    ship.passage.step(camera, app.cutOn)
+    const localEye = camera.position.clone().applyMatrix4(W.shipInv.value)
+    ship.desk.focus(localEye, camera)
+    meter.m.refined = ship.detail(localEye, app.q)
+    const interior = under && !app.cutOn
+    // There are no sea-facing ports below the lower battery. Omit
+    // the displaced surface there, even when a crest passes eye height.
+    if (!plate.active) ocean.visible = !(fp.on && deepD && !app.cutOn)
+    W.inboard.value = interior && Math.abs(localEye.z) < 7.76 ? 1 : 0
+    ocean.density(interior ? Math.min(app.q, deepD ? 0 : 1) : app.q)
+    meter.m.seaLevel = ocean.level
+    meter.m.waves = compute(renderer, ship.root.position, run)
+    optics.tick(
+      [
+        cur,
+        plate.section,
+        app.w.time,
+        app.w.cloud,
+        camera.aspect,
+        renderer.domElement.width,
+        renderer.domElement.height,
+        U.level.value,
+        U.side.value,
+        U.off.value,
+        app.q,
+      ].join('|')
+    )
+    post.render()
+    snd.update(run, {
+      wind: sim.app.v,
+      wx: sim.app.x,
+      wz: sim.app.z,
+      canvas:
+        Object.values(sim.ship.sails).reduce((v, a) => v + a.set, 0) /
+        Math.max(1, Object.keys(sim.ship.sails).length),
+      listener: camera.position.clone().applyMatrix4(W.shipInv.value),
+      right: V(1, 0, 0)
+        .applyQuaternion(camera.quaternion)
+        .applyQuaternion(ship.root.quaternion.clone().invert()),
+      gust: sim.gust,
+      speed: Math.max(0, sim.u),
+      luff: sim.luff,
+      sea: spec.swell * 0.5 + spec.U * 0.06,
+      inside,
+      rollRate: sim.rv ?? 0,
+      day: S.day.value,
+    })
+    if (ui && frames % 3 === 0) ui.frame()
+    frames++
+    meter.end(now, frames, elapsed, app.paused)
+  }
+  st(88, 'Waiting on the wind')
+  app.frame = frame
+  frame()
+  await renderer.backend.device.queue.onSubmittedWorkDone()
+  st(100, 'Ready to sail')
+  renderer.setAnimationLoop(frame)
+  $('#load').classList.add('ready')
+  $('#bar').hidden = true
+  $('#go').hidden = $('#gofine').hidden = false
+  $('#go').focus()
+  $('#go').onclick = () => {
+    soundSettings(snd, $('#p-view'))
+    try {
+      snd.start()
+    } catch {
+      $('#b-mute').disabled = true
+      $('#b-mute').textContent = 'Sound unavailable'
+      console.warn('Sound unavailable')
+    }
+    $('#load').classList.add('off')
+    setTimeout(() => ($('#load').hidden = true), 1200)
+    $('#ui').hidden = false
+    ui = app.ui = new UI(app)
+    size()
+    $('#tabs [aria-expanded=true]')?.click()
+    app.go('portrait')
+    $('#view').focus({ preventScroll: true })
+    ui.say('Course east, wind on the quarter')
+  }
+}
+boot().catch((e) => {
+  console.error(e)
+  fail('The ship could not be loaded: ' + e.message)
+})

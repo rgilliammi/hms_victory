@@ -1,0 +1,1686 @@
+import { leafCenter, leafWidth } from './cabinFit.js'
+import { hatches, buildGrate } from './hatches.js'
+import { curtains } from './applied.js'
+import yardData from './materials/yard.json'
+import linen from './materials/cloth.json'
+import { wool, patterns } from './woolD.js'
+import { fittings } from './walk.js'
+// Dimensions in ship coordinates.
+import * as T from 'three/webgpu'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { texture, uv } from 'three/tsl'
+import { workshop } from './battery.js'
+import { components, replaceParts } from './components.js'
+import { S } from './sky.js'
+const V = (...v) => new T.Vector3(...v)
+const pitch = [0.018, 0.016, 0.015],
+  iron = [0.039, 0.034, 0.026],
+  oak = [0.24, 0.126, 0.056],
+  bronze = [0.45, 0.241, 0.068],
+  dark = [0.061, 0.023, 0.011]
+const bone = [0.62, 0.575, 0.45],
+  rope = [0.49, 0.378, 0.225],
+  chalk = [0.456, 0.549, 0.546],
+  blue = [0.022, 0.035, 0.054],
+  white = [0.72, 0.685, 0.582]
+export function survey({ body, node, M, J, deckY, cutMask, U }) {
+  const { part, finish } = workshop(),
+    stats = { pillars: 0, messes: 0, buckets: 0, chairs: 0 },
+    labels = []
+  let sky = 0.055
+  const add = (g, c, type = 'wood') =>
+    part(type, g, c, type === 'metal' ? 0.34 : 0.47, type === 'metal' ? 0.64 : 0, sky)
+  const box = (x, y, z, w, h, d, c = dark, t) => add(new T.BoxGeometry(w, h, d).translate(x, y, z), c, t)
+  const rod = (a, b, r, c, t = 'wood', n = 14) => {
+    const v = V(...b).sub(V(...a))
+    const g = new T.CylinderGeometry(r, r, v.length(), n).applyQuaternion(
+      new T.Quaternion().setFromUnitVectors(V(0, 1, 0), v.normalize())
+    )
+    add(g.translate(...a.map((x, i) => (x + b[i]) / 2)), c, t)
+  }
+  const ring = (x, y, z, r, th, c = bronze, rot = 0) =>
+    add(new T.TorusGeometry(r, th, 9, 32).rotateY(rot).translate(x, y, z), c, 'metal')
+  const lathe = (x, y, z, profile, c, t = 'wood', n = 32) =>
+    add(
+      new T.LatheGeometry(
+        profile.map(([r, h]) => new T.Vector2(r, h)),
+        n
+      ).translate(x, y, z),
+      c,
+      t
+    )
+  function attach(g, m, shadow = true) {
+    const o = new T.Mesh(g, m)
+    o.castShadow = shadow
+    o.receiveShadow = true
+    o.userData.decorative = true
+    body.add(o)
+  }
+  stats.grates = []
+  stats.coamingsRemoved = 0
+  for (const o of node.Static_outside.children) {
+    if (!o.geometry.index || ![M.grating, M.wood].includes(o.material)) continue
+    const g = o.geometry
+    replaceParts(g, components(g), (b) => {
+      const [x, y, z] = b.mid
+      const spec = hatches.find(([cx, deck, w, d]) => {
+        const pad = o.material === M.wood ? 0.24 : 0
+        return (
+          Math.abs(x - cx) < 0.005 &&
+          Math.abs(z) < 0.005 &&
+          Math.abs(y - deckY(x, deck)) < 0.24 &&
+          Math.abs(b.size[0] - w - pad) < 0.005 &&
+          Math.abs(b.size[2] - d - pad) < 0.005
+        )
+      })
+      if (!spec) return false
+      if (o.material === M.grating) stats.grates.push(buildGrate(spec, deckY, box))
+      else stats.coamingsRemoved++
+      return true
+    })
+  }
+  const inside = node.Static_inside.children
+  const near = (a, b) => Math.abs(a - b) < 0.004
+  // Fit a turned shaft between the existing beam and the stepped foot.
+  const painted = inside.find((o) => o.material === M.paint).geometry
+  const trim = components(painted, (r, g) => near(r, 0.721) && near(g, 0.548))
+  replaceParts(painted, trim, (b) => {
+    const [x, y, z] = b.mid,
+      [w, h, d] = b.size
+    if (Math.abs(z) > 0.015 || w < 0.202 || w > 0.24 || h < 1.5 || h > 2.5 || d > 0.24) return false
+    const base = b.lo[1]
+    const c = y < 0 ? blue : dark
+    box(x, base + 0.16, 0, 0.205, 0.32, 0.205, c)
+    box(x, base + 0.028, 0, 0.22, 0.056, 0.22, pitch)
+    box(x, base + h - 0.117, 0, 0.21, 0.25, 0.21, c)
+    box(x, base + h - 0.023, 0, 0.252, 0.05, 0.252, pitch)
+    lathe(
+      x,
+      base,
+      0,
+      [
+        [0.094, 0.306],
+        [0.102, 0.32],
+        [0.102, 0.345],
+        [0.083, 0.37],
+        [0.088, 0.385],
+        [0.089, 0.406],
+        [0.079, 0.425],
+        [0.09, h * 0.49],
+        [0.074, h - 0.372],
+        [0.094, h - 0.36],
+        [0.094, h - 0.332],
+        [0.077, h - 0.32],
+        [0.077, h - 0.284],
+        [0.106, h - 0.267],
+        [0.11, h - 0.236],
+      ],
+      c
+    )
+    // The exported shaft stops 300 mm below the nominal deck whether a beam crosses it or not.
+    const ceiling = base + h + 0.3
+    box(x, ceiling - 0.148, 0, 0.193, 0.308, 0.193, c)
+    box(x, ceiling - 0.064, 0, 0.39, 0.134, 0.245, c)
+    box(x, ceiling - 0.13, 0, 0.3, 0.031, 0.22, pitch)
+    stats.pillars++
+    return true
+  })
+  // Match existing tables, including the slight deck camber at the gun ports.
+  for (const o of inside)
+    if (o.material === M.deck) {
+      for (const b of components(o.geometry)) {
+        const [w, h, d] = b.size,
+          [x, y, z] = b.mid
+        if (!near(w, 0.62) || !near(d, 2) || !near(h, 0.04) || Math.abs(z) < 2.5) continue
+        const top = y < 3 ? 2.9 : 5.1
+        for (const s of [-1, 1]) {
+          const q = z + s * 0.89
+          for (const side of [-1, 1]) {
+            const end = deckY(x, top, q) - 0.04
+            rod([x + side * 0.258, y - 0.034, q], [x + side * 0.09, end, q], 0.011, rope, 'cloth')
+            box(x + side * 0.256, y - 0.015, q, 0.043, 0.032, 0.052, iron, 'metal')
+          }
+          box(x, y - 0.044, q, 0.62, 0.049, 0.077, oak)
+        }
+        for (const side of [-1, 1]) box(x + side * 0.308, y - 0.008, z, 0.012, 0.036, 2.0, oak)
+        stats.messes++
+      }
+    }
+  // Rows of black leather buckets on iron hooks with a painted crown and royal cypher.
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 256
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = ctx.strokeStyle = '#e3bc67'
+  ctx.font = 'italic bold 98px Georgia'
+  ctx.textAlign = 'center'
+  ctx.fillText('GR', 128, 205)
+  ctx.lineWidth = 6
+  ctx.beginPath()
+  ctx.moveTo(84, 84)
+  ctx.lineTo(65, 36)
+  ctx.quadraticCurveTo(108, 25, 103, 65)
+  ctx.lineTo(128, 23)
+  ctx.lineTo(153, 65)
+  ctx.quadraticCurveTo(148, 25, 191, 36)
+  ctx.lineTo(172, 84)
+  ctx.closePath()
+  ctx.stroke()
+  ctx.fillRect(82, 91, 92, 6)
+  ctx.fillRect(125, 3, 6, 22)
+  ctx.fillRect(117, 9, 22, 5)
+  const map = new T.CanvasTexture(canvas)
+  map.colorSpace = T.SRGBColorSpace
+  map.anisotropy = 8
+  function bucket(x, y, z, across = false) {
+    lathe(
+      x,
+      y,
+      z,
+      [
+        [0, 0],
+        [0.097, 0],
+        [0.102, 0.014],
+        [0.098, 0.026],
+        [0.131, 0.249],
+        [0.137, 0.253],
+        [0.137, 0.272],
+        [0.123, 0.272],
+        [0.117, 0.241],
+        [0.088, 0.027],
+        [0, 0.027],
+      ],
+      pitch,
+      'paint',
+      48
+    )
+    for (const s of [-1, 1]) {
+      rod([x, y + 0.413, z], [x + s * 0.123, y + 0.235, z], 0.011, iron)
+      rod([x + s * 0.115, y + 0.243, z], [x + s * 0.143, y + 0.243, z], 0.009, bronze, 'metal')
+      ring(x + s * 0.126, y + 0.245, z, 0.019, 0.004, bronze, Math.PI / 2)
+      const g = new T.CylinderGeometry(0.128, 0.109, 0.155, 16, 1, true, s < 0 ? Math.PI - 0.68 : -0.68, 1.36)
+      if (across) g.rotateY(Math.PI / 2)
+      labels.push(g.translate(x, y + 0.143, z))
+    }
+    ring(x, y + 0.426, z, 0.024, 0.005, iron, Math.PI / 2)
+    for (const [h, r] of [
+      [0.021, 0.101],
+      [0.237, 0.13],
+      [0.264, 0.136],
+    ])
+      add(
+        new T.TorusGeometry(r, 0.003, 6, 44).rotateX(Math.PI / 2).translate(x, y + h, z),
+        [0.075, 0.046, 0.026],
+        'paint'
+      )
+    for (let i = 0; i < 12; i++) {
+      const a = (i * Math.PI) / 6
+      add(
+        new T.IcosahedronGeometry(0.004, 0).translate(
+          x + 0.101 * Math.cos(a),
+          y + 0.019,
+          z + 0.101 * Math.sin(a)
+        ),
+        bronze,
+        'metal'
+      )
+    }
+    stats.buckets++
+  }
+  function rack(x0, x1, y, z, spacing) {
+    rod([x0, y(x0), z], [x1, y(x1), z], 0.023, iron, 'metal')
+    for (const x of [x0 + 0.06, x1 - 0.06]) rod([x, y(x), z], [x, y(x) + 0.331, z], 0.011, iron, 'metal')
+    for (let x = x0 + 0.32; x < x1 - 0.2; x += spacing) bucket(x, y(x) - 0.434, z)
+  }
+  fittings(deckY, () => {}, rack)
+  // 06-06 and the Hisgett wheel study. Keep the stair openings free.
+  const frontPaint = node.Static_outside.children.find((o) => o.material === M.paint).geometry
+  const oldPails = components(frontPaint).filter(
+    (b) => Math.abs(b.mid[0] + 16.38) < 0.01 && b.faces.length === 140 && Math.abs(b.size[0] - 0.26) < 0.01
+  )
+  replaceParts(frontPaint, oldPails, () => true)
+  sky = 0.89
+  rod([-16.351, 10.733, -3.25], [-16.351, 10.733, 3.25], 0.022, iron, 'metal')
+  for (let i = -7; i <= 7; i++) {
+    const z = i * 0.421
+    rod([-16.6, 10.733, z + 0.21], [-16.35, 10.733, z + 0.21], 0.014, iron, 'metal')
+    bucket(-16.35, 10.3, z, true)
+  }
+  sky = 0.055
+  const mark = new T.MeshBasicNodeMaterial({ side: T.DoubleSide })
+  const ink = texture(map, uv())
+  mark.maskNode = cutMask().and(ink.a.greaterThan(0.45))
+  mark.colorNode = ink.rgb.mul(S.day.mul(0.27).add(U.lamps.mul(0.135)).add(0.003))
+  attach(mergeGeometries(labels), mark, false)
+  // Dark coamings and knotted diamond netting. Leave the ladder ends open.
+  function rail(a, b, level, z, net = true) {
+    const y = (x) => deckY(x, level, z)
+    const n = Math.ceil((b - a) / 0.156),
+      dx = (b - a) / n
+    const v = (i, j) => [a + dx * i, y(a + dx * i) + 0.105 + j * 0.13066, z]
+    for (const x of [a, b]) {
+      lathe(
+        x,
+        y(x),
+        z,
+        [
+          [0.048, 0],
+          [0.048, 0.11],
+          [0.032, 0.14],
+          [0.032, 0.79],
+          [0.049, 0.81],
+          [0.049, 0.84],
+          [0.04, 0.853],
+          [0.04, 0.922],
+          [0.024, 0.943],
+          [0, 0.946],
+        ],
+        pitch,
+        'metal',
+        14
+      )
+      ring(x, y(x) + 0.882, z, 0.042, 0.008, pitch, Math.PI / 2)
+    }
+    rod(v(0, 0), v(n, 0), 0.014, rope, 'cloth')
+    rod(v(0, 6), v(n, 6), 0.023, rope, 'cloth')
+    if (net)
+      for (let i = 0; i < n; i++)
+        for (let j = 0; j < 6; j++) {
+          const k = (i + j) % 2
+          rod(v(i, j + k), v(i + 1, j + 1 - k), 0.007, rope, 'cloth', 7)
+          if (k === 0 && i > 0 && j > 0)
+            add(new T.SphereGeometry(0.013, 7, 5).translate(...v(i, j)), [0.383, 0.276, 0.157], 'cloth')
+        }
+  }
+  fittings(
+    deckY,
+    (a, b, d, z) => {
+      sky = d > 7 ? 0.85 : 0.045
+      rail(a, b, d, z)
+    },
+    () => {}
+  )
+  for (const s of [-1, 1]) {
+    for (const level of [2.9, 0.62]) {
+      for (const [a, b, z] of [
+        [-9.36, -7.15, 1.095],
+        [4.04, 7.12, 1.31],
+      ]) {
+        const count = Math.floor((b - a) / 0.184)
+        for (let i = 0; i < count; i++) {
+          const x = a + ((i + 0.5) * (b - a)) / count,
+            y = deckY(x, level, z)
+          box(x, y + 0.042, s * z, (b - a) / count + 0.002, 0.094, 0.16, dark)
+          add(
+            new T.SphereGeometry(0.074, 24, 16).translate(x, y + 0.134, s * z),
+            [0.032, 0.032, 0.034],
+            'metal'
+          )
+        }
+      }
+    }
+  }
+  // Dining furniture, turned chair splats and the two fielded sideboards.
+  sky = 0.064
+  const timber = inside.find((o) => o.material === M.wood).geometry
+  const seats = []
+  for (const [cx, step, n, z, level] of [
+    [-22.9, 0.7, 5, 1.05, 5.1],
+    [-26.2, 0.8, 6, 0.98, 2.9],
+  ]) {
+    for (let i = 0; i < n; i++)
+      for (const s of [-1, 1]) {
+        const x = cx + i * step,
+          y = deckY(x, level, z)
+        seats.push([x, y, s * z])
+        const pos = (h) => s * (z + 0.2 + 0.117 * (h - 0.44))
+        for (const u of [-0.13, -0.065, 0, 0.065, 0.13]) {
+          const X = x + u
+          rod([X, y + 0.461, pos(0.461)], [X, y + 0.926, pos(0.926)], 0.011, dark)
+          for (const h of [0.53, 0.837])
+            lathe(
+              X,
+              y + h,
+              pos(h),
+              [
+                [0.012, -0.038],
+                [0.018, -0.023],
+                [0.019, 0.002],
+                [0.013, 0.024],
+              ],
+              dark,
+              'wood',
+              10
+            )
+        }
+        box(x, y + 0.49, pos(0.49), 0.425, 0.044, 0.031, dark)
+        for (const q of [-1, 1]) {
+          box(x + q * 0.201, y + 0.414, s * z, 0.036, 0.059, 0.425, dark)
+          rod([x + 0.2 * q, y + 0.17, s * z - 0.2], [x + 0.2 * q, y + 0.17, s * z + 0.2], 0.013, dark)
+        }
+        for (const a of [-0.2, 0.2])
+          for (const b of [-0.2, 0.2]) {
+            const X = x + a,
+              Z = s * z + b,
+              h = deckY(X, level, Z)
+            lathe(
+              X,
+              h,
+              Z,
+              [
+                [0.021, -0.005],
+                [0.026, 0.003],
+                [0.026, 0.016],
+                [0.024, 0.019],
+                [0.024, 0.041],
+                [0.028, 0.048],
+                [0.023, 0.061],
+                [0.017, 0.063],
+              ],
+              dark
+            )
+          }
+        // Recessed top rail and individual brass pins.
+        box(x, y + 0.913, pos(0.913), 0.413, 0.042, 0.028, dark)
+        for (const q of [-1, 1])
+          rod(
+            [x + q * 0.16, y + 0.913, pos(0.913)],
+            [x + q * 0.16, y + 0.913, pos(0.913) + s * 0.019],
+            0.007,
+            bronze,
+            'metal'
+          )
+        stats.chairs++
+      }
+  }
+  replaceParts(
+    timber,
+    components(timber, (r, g) => near(r, 0.4243) && near(g, 0.2408)),
+    (b) => {
+      const [x, y, z] = b.mid
+      return (
+        near(b.size[0], 0.42) &&
+        near(b.size[1], 0.07) &&
+        seats.some(
+          ([a, h, c]) => near(x, a) && Math.abs(z - c) < 0.29 && (near(y - h, 0.62) || near(y - h, 0.78))
+        )
+      )
+    }
+  )
+  for (const s of [-1, 1]) {
+    const y = deckY(-23.6, 5.1, 2.8)
+    for (let i = -1; i < 2; i++) {
+      const z = s * 2.8 + i * 0.417
+      for (const [h, H] of [
+        [0.36, 0.564],
+        [0.766, 0.167],
+      ]) {
+        box(-23.315, y + h, z, 0.025, H, 0.39, dark)
+        box(-23.298, y + h, z, 0.021, H - 0.055, 0.34, [0.168, 0.038, 0.012])
+        const a = h === 0.36 ? y + 0.55 : y + h
+        ring(-23.263, a, z, 0.027, 0.004, bronze, Math.PI / 2)
+        rod([-23.3, a + 0.025, z], [-23.26, a + 0.025, z], 0.008, bronze, 'metal')
+      }
+    }
+  }
+  // Linen falls, with a curved hem and stitched border.
+  for (const s of [-1, 1]) {
+    const y = deckY(-21.5, 5.1) + 0.78
+    const g = new T.PlaneGeometry(leafWidth - 0.042, 0.22, 100, 8),
+      p = g.attributes.position
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i),
+        d = 0.11 - p.getY(i)
+      p.setXYZ(
+        i,
+        x + leafCenter,
+        y - d + Math.sin(x * 9) * d * 0.035,
+        s * (0.697 + 0.008 * Math.sin(41 * x) + d * 0.033)
+      )
+    }
+    g.computeVertexNormals()
+    add(g, white, 'cloth')
+    box(leafCenter, y, s * 0.672, leafWidth - 0.042, 0.011, 0.081, white, 'cloth')
+  }
+  // Fit the Blender cloth bake to the original attachment points.
+  const fabric = inside.find((o) => o.material === M.cloth).geometry
+  const textiles = components(fabric)
+  const selectSize = ([a, b, c], w, h, d) => near(a, w) && near(b, h) && near(c, d)
+  function patch(n, m, fn) {
+    const geo = new T.PlaneGeometry(1, 1, n, m),
+      p = geo.attributes.position
+    for (let j = 0; j <= m; j++)
+      for (let i = 0; i <= n; i++) p.setXYZ(j * (n + 1) + i, ...fn(i / n, j / m, j * (n + 1) + i))
+    geo.computeVertexNormals()
+    return geo
+  }
+  function bind(points, r, c, t = 'cloth') {
+    const g = new T.TubeGeometry(
+      new T.CatmullRomCurve3(points.map((p) => V(...p))),
+      Math.max(8, points.length * 2),
+      r,
+      7,
+      false
+    )
+    add(g, c, t)
+  }
+  const sewing = [0.383, 0.276, 0.157]
+  const slingBodies = textiles.filter((b) => near(b.size[0], 1.944) && near(b.size[2], 0.66))
+  const berths = textiles.filter((b) => selectSize(b.size, 1.9, 0.34, 0.72))
+  const remove = new Set([...slingBodies, ...berths])
+  for (const b of slingBodies) {
+    const [x, y, z] = b.mid,
+      full = b.size[1] > 0.305
+    const blanket = textiles.find(
+      (q) =>
+        near(q.size[0], 1.62) &&
+        near(q.mid[0], x) &&
+        Math.abs(q.mid[2] - z) < 0.06 &&
+        Math.abs(q.mid[1] - y) < 0.1
+    )
+    if (blanket) remove.add(blanket)
+    const [n, m, pts] = linen.cot
+    const level = b.hi[1] - (full ? 0.1 : 0.05)
+    const surface = (i, j, blank = false) => {
+      const [a, d, h] = pts[j * (n + 1) + i]
+      return [
+        x + a,
+        level +
+          h * (full ? 1 : 0.85) +
+          (blank ? 0.011 + 0.077 * Math.sin((j / m) * Math.PI) * Math.sin((i / n) * Math.PI) : 0),
+        z + d * (blank ? 0.91 : 1),
+      ]
+    }
+    add(
+      patch(n, m, (u, v, k) => surface(k % (n + 1), Math.floor(k / (n + 1)))),
+      bone,
+      'cloth'
+    )
+    if (blanket) {
+      const wrap = (i, j) => {
+        const p = surface(i, j, true)
+        const edge = Math.min(j, m - j, i - 2, n - 2 - i)
+        p[1] -= 0.012 * Math.max(0, 1 - edge)
+        p[1] += 0.009 * Math.sin(0.83 * i + 0.36 * j) * Math.sin((Math.PI * j) / m)
+        return p
+      }
+      add(
+        patch(n - 4, m, (u, v, k) => wrap((k % (n - 3)) + 2, Math.floor(k / (n - 3)))),
+        [blanket.r ** 2, blanket.g ** 2, blanket.b ** 2],
+        'cloth'
+      )
+      for (const i of [3, 4, n - 4, n - 3])
+        bind(
+          Array.from({ length: m + 1 }, (_, j) => wrap(i, j)),
+          0.004,
+          sewing
+        )
+    }
+    for (const j of [0, m])
+      bind(
+        Array.from({ length: n + 1 }, (_, i) => surface(i, j)),
+        0.006,
+        sewing
+      )
+    for (const s of [-1, 1]) {
+      const X = x + s * 1.35,
+        loop = level + 0.33
+      ring(X, loop, z, 0.024, 0.005, iron)
+      rod([X, loop + 0.018, z], [X, deckY(X, y > 3 ? 5.1 : 2.9, z) - 0.036, z], 0.012, rope, 'cloth')
+      for (let j = 2; j < m; j += 4)
+        rod(surface(s < 0 ? 0 : n, j), [X, loop - 0.014, z], 0.0038, rope, 'cloth', 6)
+    }
+  }
+  for (const b of berths) {
+    const [x, y, z] = b.mid
+    const linen = textiles.find(
+      (q) => near(q.size[0], 1.843) && near(x, q.mid[0]) && near(z, q.mid[2]) && near(q.mid[1], y + 0.18)
+    )
+    const pillow = textiles.find(
+      (q) =>
+        near(q.size[0], 0.34) && near(q.mid[0], x + 0.722) && near(z, q.mid[2]) && near(q.mid[1], y + 0.23)
+    )
+    if (linen) remove.add(linen)
+    if (pillow) remove.add(pillow)
+    const quilt =
+      x < -20
+        ? [0.415, 0.197, 0.101]
+        : x < -15
+          ? [0.279, 0.028, 0.018]
+          : linen
+            ? [linen.r ** 2, linen.g ** 2, linen.b ** 2]
+            : bone
+    const lift = (t) => 0.061 * t * t - 0.059
+    const ticking = [0.574, 0.471, 0.329]
+    const top = (u, v) => [
+      x + u * 1.888 - 0.944,
+      y +
+        0.211 +
+        lift(2 * u - 1) -
+        0.031 * (2 * v - 1) ** 4 +
+        0.006 * Math.sin(41 * u + 7 * v) * Math.sin(13 * v) -
+        0.0035 * Math.cos(61 * u - 9 * v) * Math.sin(12 * v) +
+        0.006 * Math.sin(23 * v + u) * Math.sin(11 * u),
+      z + 0.688 * (v - 0.5),
+    ]
+    add(patch(74, 36, top), quilt, 'cloth')
+    for (const s of [-1, 1]) {
+      const [cols, rows, linen] = yardData.linen
+      const panel = (i) => {
+        const [along, fold, drop] = linen[i]
+        return [x + along, y + 0.183 + drop, z + s * (0.36 + fold)]
+      }
+      add(
+        patch(cols, rows, (_, v, i) => panel(i)),
+        ticking,
+        'cloth'
+      )
+      for (const j of [0, rows - 1])
+        bind(
+          Array.from({ length: cols + 1 }, (_, i) => panel(j * (cols + 1) + i)),
+          0.004,
+          sewing
+        )
+      add(
+        patch(40, 4, (u, v) => {
+          const [a, h, d] = top(u, s < 0 ? 0 : 1)
+          return [a, h + 0.012 * Math.sin(v * Math.PI) - 0.054 * v, d + s * 0.014 * v]
+        }),
+        quilt,
+        'cloth'
+      )
+      for (const v of [0.07, 0.93])
+        bind(
+          Array.from({ length: 19 }, (_, i) => [
+            x + s * 0.961,
+            y + 0.254 - v * 0.421,
+            z + 0.72 * (i / 18 - 0.5),
+          ]),
+          0.0023,
+          sewing
+        )
+      const X = x + s * 0.95
+      add(
+        patch(12, 8, (u, v) => [
+          X + s * 0.008 * Math.sin(Math.PI * v),
+          y + 0.254 - v * 0.421,
+          z + 0.72 * (u - 0.5),
+        ]),
+        bone,
+        'cloth'
+      )
+      rod([X, y + 0.259, z - 0.386], [X, y + 0.259, z + 0.386], 0.018, oak, 'wood', 20)
+      for (let j = -3; j <= 3; j++) {
+        const Z = z + 0.102 * j
+        ring(X + s * 0.01, y + 0.219, Z, 0.012, 0.003, bronze, Math.PI / 2)
+        rod([X + s * 0.015, y + 0.219, Z], [X + s * 0.12, y + 1.15, z], 0.0055, rope, 'cloth', 7)
+      }
+      ring(X + s * 0.12, y + 1.15, z, 0.025, 0.006, iron)
+      const ceiling = [0.62, 2.9, 5.1, 7.25, 9.45]
+        .map((h) => deckY(X + s * 0.12, h, z))
+        .find((h) => h > y + 1.16)
+      if (ceiling) rod([X + s * 0.12, y + 1.17, z], [X + s * 0.12, ceiling - 0.025, z], 0.012, rope, 'cloth')
+    }
+    add(
+      patch(26, 6, (u, v) => [
+        x + 1.9 * (u - 0.5),
+        y - 0.167 + lift(2 * u - 1) - 0.014 * Math.sin(Math.PI * v),
+        z + 0.68 * (v - 0.5),
+      ]),
+      ticking,
+      'cloth'
+    )
+    for (const v of [0.045, 0.955])
+      bind(
+        Array.from({ length: 51 }, (_, i) => top(i / 50, v)),
+        0.0024,
+        sewing
+      )
+    for (const u of [0.054, 0.069])
+      bind(
+        Array.from({ length: 23 }, (_, i) => top(u, i / 22)),
+        0.0024,
+        sewing
+      )
+    const pad = new T.SphereGeometry(1, 48, 32),
+      p = pad.attributes.position
+    const puff = (t) => Math.sign(t) * Math.abs(t) ** 0.56
+    for (let i = 0; i < p.count; i++) {
+      const a = puff(p.getX(i)),
+        d = puff(p.getZ(i))
+      p.setXYZ(
+        i,
+        x + 0.71 + 0.19 * a,
+        y + 0.248 + 0.068 * puff(p.getY(i)) + 0.023 * a + 0.005 * Math.sin(d * 18 + a * 4),
+        z + 0.281 * d
+      )
+    }
+    pad.computeVertexNormals()
+    add(pad, white, 'cloth')
+  }
+  // Dress a single deforming garment rather than placing fixed trim in world space.
+  const hardware = inside.find((o) => o.material === M.gold).geometry
+  const goldParts = components(hardware),
+    retired = new Set()
+  stats.coats = 0
+  stats.buttons = 0
+  stats.marineCoats = 0
+  for (const mid of wool) {
+    const b = textiles.find((o) => o.mid.every((v, i) => near(v, mid[i])))
+    if (!b) continue
+    const high = b.hi[1],
+      along = b.size[2] > b.size[0] ? 2 : 0,
+      across = 2 - along
+    const nearby = (o) =>
+      Math.abs(o.mid[along] - mid[along]) < 0.38 &&
+      Math.abs(o.mid[across] - mid[across]) < 0.22 &&
+      o.mid[1] > high - 0.71 &&
+      o.mid[1] < high + 0.05
+    const arms = textiles.filter((o) => nearby(o) && o.size[1] > 0.55 && o.size[1] < 0.61 && near(o.r, b.r))
+    if (arms.length !== 2) continue
+    const chair = b.size[along] > 0.55
+    const dir = (chair ? -1 : 1) * Math.sign(arms[0].mid[across] + arms[1].mid[across] - mid[across] * 2) || 1
+    const collar = textiles.find((o) => nearby(o) && near(o.size[0], 0.17) && near(o.size[1], 0.05))
+    const anchor = collar?.mid ?? mid
+    const center = anchor[along],
+      back = anchor[across],
+      dye = b.r > b.b ? [b.r ** 2, b.g ** 2, b.b ** 2] : [0.036, 0.061, 0.136]
+    if (b.r > b.b) stats.marineCoats++
+    const facing = b.r > b.b ? blue : dye.map((c) => c * 0.64)
+    const world = (x, y, z) =>
+      along === 0 ? [center + x, y, back + dir * z] : [back + dir * z, y, center + x]
+    remove.add(b)
+    for (const arm of arms) remove.add(arm)
+    if (collar) remove.add(collar)
+    for (const piece of [...textiles, ...goldParts]) {
+      if (!nearby(piece)) continue
+      const [w, h, d] = piece.size
+      const cuff = near(h, 0.112) && Math.abs(w - 0.13) < 0.013 && Math.abs(d - 0.13) < 0.013
+      const trim = piece.r > 0.87 && piece.r < 0.89 && Math.max(w, h, d) < 0.13 && h < 0.08
+      if (trim || cuff) (trim || piece.r > 0.87 ? retired : remove).add(piece)
+    }
+    // The seated pattern returns over the top rail and hangs behind the splats.
+    // Use the imported collar centre to register each cut of cloth.
+    const top = collar ? anchor[1] - (chair ? 0.097 : 0.005) : high - (chair ? 0.092 : 0)
+    const palette = { cloth: dye, facing, stud: bronze, lace: [0.58, 0.339, 0.083] }
+    let dress
+    for (const [kind, xyz, index] of patterns[Number(chair)]) {
+      const g = new T.BufferGeometry()
+      const points = new Float32Array(xyz.length)
+      for (let i = 0; i < xyz.length; i += 3) {
+        points.set(world(xyz[i], top + xyz[i + 1], xyz[i + 2]), i)
+      }
+      g.setAttribute('position', new T.BufferAttribute(points, 3))
+      g.setIndex(index)
+      // The cabin rows face opposite ways, so a reflected cut needs its
+      // winding reversed. The index buffer is private to this garment.
+      if ((along === 0 ? dir : -dir) < 0) {
+        const f = g.index.array
+        for (let i = 0; i < f.length; i += 3) {
+          const start = f[i]
+          f[i] = f[i + 1]
+          f[i + 1] = start
+        }
+      }
+      g.computeVertexNormals()
+      if (!dress) dress = g
+      add(g, palette[kind], kind === 'stud' ? 'metal' : 'cloth')
+    }
+    // Probe the finished front from outside. Every button and braid shares that surface.
+    const probe = new T.Mesh(dress, new T.MeshBasicMaterial({ side: T.DoubleSide }))
+    const ray = new T.Raycaster()
+    const surface = (x, drop, lift) => {
+      const y = top - drop
+      ray.set(V(...world(x, y, 0.5)), V().setComponent(across, -dir))
+      const hit = ray.intersectObject(probe, false)[0]
+      if (!hit) return null
+      return hit.point.setComponent(across, hit.point.getComponent(across) + dir * lift).toArray()
+    }
+    if (!chair) {
+      // The hanging loop actually wraps the end of the peg. Cabin screens
+      // have no original pegs, so extend a hardwood pin from the partition.
+      if (Math.abs(back) > 2.5) rod(world(0, top + 0.02, -0.125), world(0, top + 0.049, 0.004), 0.012, oak)
+      bind(
+        [world(-0.031, top - 0.005, 0), world(0, top + 0.059, -0.014), world(0.031, top - 0.005, 0)],
+        0.006,
+        dye
+      )
+    }
+    for (const side of [-1, 1]) {
+      const marine = b.r > b.b
+      const lapel = (u, v, lift) => {
+        const x = 0.006 + 0.018 * (1 - v) + 0.012 * Math.sin(Math.PI * v) + (0.082 - 0.033 * v) * u
+        return surface(side * x, 0.096 + 0.298 * v + 0.025 * u * (1 - v), lift)
+      }
+      add(
+        patch(8, 36, (u, v) => lapel(u, v, 0.003)),
+        facing,
+        'cloth'
+      )
+      bind(
+        Array.from({ length: 37 }, (_, i) => lapel(1, i / 36, 0.004)),
+        0.0016,
+        marine ? bone : bronze
+      )
+      const count = marine ? 8 : 9
+      for (let j = 0; j < count; j++) {
+        const v = marine ? 0.065 + Math.floor(j / 2) * 0.258 + (j % 2) * 0.093 : 0.05 + j * 0.112
+        bind(
+          Array.from({ length: 6 }, (_, i) => lapel(0.11 + i * 0.144, v, 0.005)),
+          marine ? 0.0027 : 0.0015,
+          marine ? bone : dye
+        )
+        const pos = lapel(0.72, v, 0.007)
+        if (!pos) throw new Error('Detached lapel button')
+        const button = new T.SphereGeometry(0.009, 12, 8).scale(1, 1, 0.61)
+        if (along === 2) button.rotateY(Math.PI / 2)
+        add(button.translate(...pos), bronze, 'metal')
+        stats.buttons++
+      }
+    }
+    probe.material.dispose()
+    stats.coats++
+  }
+  replaceParts(hardware, goldParts, (o) => retired.has(o))
+  stats.hammocks = slingBodies.length
+  stats.cots = berths.length
+
+  replaceParts(fabric, textiles, (b) => remove.has(b))
+
+  // Reconcile the two sets of mess props in the source export.
+  const tables = []
+  for (const o of inside)
+    if (o.material === M.deck)
+      for (const b of components(o.geometry))
+        if (selectSize(b.size, 0.62, 0.04, 2) && Math.abs(b.mid[2]) > 2.5) tables.push(b)
+  const onMess = (b) =>
+    tables.find(
+      (t) =>
+        Math.abs(t.mid[0] - b.mid[0]) < 0.32 &&
+        Math.abs(t.mid[2] - b.mid[2]) < 1 &&
+        Math.abs(b.lo[1] - t.hi[1]) < 0.013
+    )
+  let settings = 0
+  for (const o of inside) {
+    if (![M.wood, M.metal, M.paint].includes(o.material)) continue
+    const g = o.geometry
+    replaceParts(g, components(g), (b) => {
+      const [x, y, z] = b.mid,
+        [w, h, d] = b.size
+      if (h > 0.21 || w > 0.3 || !onMess(b)) return false
+      if (selectSize(b.size, 0.28, 0.2, 0.28) || selectSize(b.size, 0.1, 0.13, 0.1)) return true
+      if (!selectSize(b.size, 0.22, 0.02, 0.209)) return false
+      const table = onMess(b),
+        offset = (z - table.mid[2]) * Math.sign(z)
+      // Leave the middle for the cloth and candle and the after end for the cups.
+      if (offset < -0.58 || offset > 0.62) {
+        const Y = table.hi[1] + 0.0004
+        const Z = table.mid[2] + Math.sign(z) * (offset < 0 ? -0.659 : 0.732)
+        const X = table.mid[0] + 0.126
+        const pewter = [0.226, 0.219, 0.187]
+        if (offset < 0) {
+          lathe(
+            X,
+            Y,
+            Z,
+            [
+              [0, 0],
+              [0.058, 0],
+              [0.061, 0.006],
+              [0.076, 0.009],
+              [0.105, 0.021],
+              [0.109, 0.024],
+              [0.108, 0.028],
+              [0.098, 0.027],
+              [0.077, 0.017],
+              [0.068, 0.012],
+              [0, 0.012],
+            ],
+            pewter,
+            'metal',
+            48
+          )
+          lathe(
+            X,
+            Y,
+            Z,
+            [
+              [0.095, 0.025],
+              [0.097, 0.0268],
+              [0.099, 0.025],
+            ],
+            [0.112, 0.103, 0.079],
+            'metal',
+            48
+          )
+          const A = X - 0.171
+          add(
+            new T.SphereGeometry(1, 20, 10).scale(0.024, 0.005, 0.037).translate(A, Y + 0.006, Z - 0.054),
+            pewter,
+            'metal'
+          )
+          rod([A, Y + 0.008, Z - 0.031], [A - 0.018, Y + 0.006, Z + 0.105], 0.006, pewter, 'metal')
+        } else {
+          lathe(
+            X,
+            Y,
+            Z,
+            [
+              [0, 0],
+              [0.055, 0],
+              [0.056, 0.009],
+              [0.092, 0.044],
+              [0.105, 0.068],
+              [0.104, 0.074],
+              [0.094, 0.074],
+              [0.082, 0.049],
+              [0.045, 0.013],
+              [0, 0.013],
+            ],
+            oak,
+            'wood',
+            40
+          )
+          lathe(
+            X,
+            Y,
+            Z,
+            [
+              [0.103, 0.066],
+              [0.106, 0.068],
+              [0.106, 0.071],
+              [0.103, 0.073],
+            ],
+            dark,
+            'wood',
+            40
+          )
+        }
+        settings++
+      }
+      return true
+    })
+  }
+  stats.placeSettings = settings
+
+  // Inventory the loose gear by footprint. A few stations in the export
+  // have a second pail in the same spot, sometimes inside a canvas sack.
+  const shot = [],
+    pails = []
+  const obstacles = textiles.filter(
+    (b) => b.size[1] > 0.39 && b.size[1] < 0.72 && b.size[0] > 0.25 && b.size[0] < 0.6
+  )
+  for (const o of inside)
+    if ([M.paint, M.metal, M.wood].includes(o.material)) {
+      const g = o.geometry
+      replaceParts(g, components(g), (b) => {
+        const [x, y, z] = b.mid,
+          [w, h, d] = b.size
+        if (
+          o.material === M.wood &&
+          near(h, 0.18) &&
+          near(z, 0) &&
+          [1.16, 1.48, 1.4].some((v) => near(v, w)) &&
+          near(b.r, 0.49)
+        ) {
+          const r = w * 0.5
+          lathe(
+            x,
+            y,
+            z,
+            [
+              [r * 0.68, -0.123],
+              [r - 0.012, -0.123],
+              [r, -0.09],
+              [r, 0.043],
+              [r - 0.004, 0.061],
+              [r - 0.024, 0.081],
+              [r - 0.049, 0.09],
+              [r * 0.58, 0.09],
+            ],
+            oak,
+            'wood',
+            80
+          )
+          for (let i = 0; i < 12; i++) {
+            const a = (i * Math.PI) / 6,
+              A = x + (r - 0.069) * Math.cos(a),
+              B = z + (r - 0.069) * Math.sin(a)
+            rod([A, y + 0.089, B], [A, y + 0.094, B], 0.014, dark, 'wood', 14)
+          }
+          return true
+        }
+        if (Math.abs(z) < 2.8 || y < 0.42 || y > 7.3) return false
+        if (near(b.r, 0.1732) && selectSize(b.size, 0.156, 0.156, 0.156)) {
+          shot.push(b)
+          return true
+        }
+        if (near(b.r, 0.2236) && near(h, 0.28) && w > 0.243 && w < 0.276 && d > 0.24 && d < 0.277) {
+          pails.push(b)
+          return true
+        }
+        if (near(b.r, 0.1414) && near(h, 0.135) && Math.max(w, d) > 0.18 && Math.max(w, d) < 0.29) {
+          return true
+        }
+        return false
+      })
+    }
+  const used = []
+  const overlaps = (a, b, r) => Math.abs(a[1] - b[1]) < 0.36 && Math.hypot(a[0] - b[0], a[2] - b[2]) < r
+  const gearFloor = (x, y, z) =>
+    [0.62, 2.9, 5.1, 7.25]
+      .map((h) => deckY(x, h, z))
+      .reduce((a, b) => (Math.abs(a - y) < Math.abs(b - y) ? a : b))
+  for (const b of shot) {
+    const [x, y, z] = b.mid,
+      base = gearFloor(x, y - 0.12, z)
+    if (obstacles.some((q) => overlaps(b.mid, q.mid, 0.253))) continue
+    box(x, base + 0.021, z, 0.168, 0.054, 0.157, dark)
+    add(new T.SphereGeometry(0.078, 20, 14).translate(x, base + 0.116, z), [0.029, 0.028, 0.026], 'metal')
+  }
+  for (const b of pails) {
+    const [x, h, z] = b.mid,
+      y = gearFloor(x, h - 0.14, z)
+    if (
+      used.some((p) => overlaps(p, b.mid, 0.285)) ||
+      obstacles.some((q) => overlaps(b.mid, q.mid, 0.326)) ||
+      shot.some((q) => overlaps(b.mid, q.mid, 0.218))
+    )
+      continue
+    used.push(b.mid)
+    lathe(
+      x,
+      y,
+      z,
+      [
+        [0, 0],
+        [0.103, 0],
+        [0.105, 0.014],
+        [0.13, 0.267],
+        [0.132, 0.274],
+        [0.13, 0.28],
+        [0.12, 0.28],
+        [0.094, 0.017],
+        [0, 0.017],
+      ],
+      [0.052, 0.023, 0.012],
+      'paint',
+      40
+    )
+    for (const [h, r] of [
+      [0.02, 0.107],
+      [0.253, 0.13],
+    ])
+      lathe(
+        x,
+        y,
+        z,
+        [
+          [r - 0.006, h - 0.011],
+          [r + 0.002, h - 0.009],
+          [r + 0.002, h + 0.009],
+          [r - 0.004, h + 0.011],
+        ],
+        pitch,
+        'metal',
+        40
+      )
+    const a = 1.15 * x
+    bind(
+      Array.from({ length: 17 }, (_, i) => {
+        const t = (i * Math.PI) / 16
+        return [
+          x + 0.132 * Math.cos(t) * Math.cos(a),
+          y + 0.253 + 0.153 * Math.sin(t),
+          z + 0.132 * Math.cos(t) * Math.sin(a),
+        ]
+      }),
+      0.008,
+      pitch,
+      'paint'
+    )
+    for (const s of [-1, 1])
+      add(
+        new T.SphereGeometry(0.013, 10, 8).translate(
+          x + s * 0.132 * Math.cos(a),
+          y + 0.253,
+          z + s * 0.132 * Math.sin(a)
+        ),
+        bronze,
+        'metal'
+      )
+  }
+  stats.pails = used.length
+  stats.conflictingPails = pails.length - used.length
+  stats.roundShot = shot.length
+
+  // Cot curtains are exported from the editable Blender cloth rig.
+  curtains({ add, rod, ring, lathe, deckY, stats })
+  // Orlop cockpit. Finish the bulkheads around the existing cubicles.
+  sky = 0.021
+  for (const s of [-1, 1]) {
+    const z = s * 2.54
+    for (let i = 0; i < 8; i++) {
+      const x = -19.875 + i * 1.05,
+        y = deckY(x, -1.75, z)
+      for (const h of [0.13, 1.12, 1.83])
+        box(x, y + h, z, 1.045, 0.054, 0.059, [0.341, 0.416, 0.446], 'paint')
+      if (i % 2 === 0) {
+        box(x, y + 1.39, z, 0.58, 0.515, 0.062, [0.279, 0.343, 0.376], 'paint')
+        // Cockpit lights. House the bars in rebated rails with brass fastenings.
+        for (const sign of [-1, 1]) {
+          box(x, y + 1.39 + 0.224 * sign, z - s * 0.055, 0.567, 0.032, 0.039, [0.341, 0.416, 0.446], 'paint')
+          for (const q of [-1, 1])
+            rod(
+              [x + q * 0.251, y + 1.39 + 0.224 * sign, z - s * 0.07],
+              [x + q * 0.251, y + 1.39 + 0.224 * sign, z - s * 0.08],
+              0.009,
+              bronze,
+              'metal'
+            )
+        }
+        box(x, y + 1.39, z - s * 0.037, 0.512, 0.444, 0.02, pitch)
+        // Carved dividers are seated into the rail rebates in carving.js.
+      }
+    }
+    for (let i = 0; i <= 4; i++) {
+      const x = -20.4 + i * 2.1,
+        y = deckY(x, -1.75, z)
+      box(x, y + 1.04, z, 0.125, 2.09, 0.125, [0.311, 0.374, 0.396], 'paint')
+      for (const h of [0.14, 1.87]) box(x, y + h, z, 0.163, 0.088, 0.163, [0.352, 0.419, 0.451], 'paint')
+    }
+  }
+  // Shingle ballast follows the triangulated bed. Fixed seed for stable close views.
+  const stones = new T.DodecahedronGeometry(1, 0),
+    rock = workshop()
+  rock.part('paint', stones, [0.371, 0.302, 0.239], 0.93, 0, 0.025)
+  const geo = rock.finish()[0][1],
+    locations = []
+  let seed = 1765
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  for (const o of inside) {
+    const { position: p } = o.geometry.attributes,
+      idx = o.geometry.index.array
+    for (let j = 0; j < idx.length; j += 3) {
+      const a = idx[j],
+        b = idx[j + 1],
+        c = idx[j + 2]
+      if ([a, b, c].some((i) => Math.abs(p.getY(i) + 6.13) > 0.21) || Math.abs(p.getX(a) - p.getX(b)) > 0.48)
+        continue
+      const A = V().fromBufferAttribute(p, a),
+        B = V().fromBufferAttribute(p, b).sub(A),
+        C = V().fromBufferAttribute(p, c).sub(A)
+      const area = Math.abs(B.x * C.z - C.x * B.z) * 0.5
+      if (area < 0.014 || area > 0.145) continue
+      for (let k = 0; k < area * 89; k++) {
+        let u = rand(),
+          v = rand()
+        if (u + v > 1) {
+          u = 1 - u
+          v = 1 - v
+        }
+        locations.push(A.clone().addScaledVector(B, u).addScaledVector(C, v))
+      }
+    }
+  }
+  if (locations.length) {
+    const n = locations.length,
+      light = new Float32Array(n * 2)
+    geo.setAttribute('iLight', new T.InstancedBufferAttribute(light, 2))
+    const im = new T.InstancedMesh(geo, M.paintI, n)
+    const t = new T.Object3D()
+    locations.forEach((p, i) => {
+      const r = 0.045 + 0.043 * rand()
+      t.position.copy(p)
+      t.rotation.set(rand() * 0.26, rand() * 6.28, rand() * 0.25)
+      t.scale.set(r, r * 0.47, r * 0.8)
+      t.updateMatrix()
+      im.setMatrixAt(i, t.matrix)
+      light[i * 2] = 0.45 + rand() * 0.55
+    })
+    // Spatially coherent bins instead of a single ship-length bounding sphere.
+    const groups = new Map()
+    locations.forEach((p, i) => {
+      const k = Math.floor(p.x / 3.6)
+      if (!groups.has(k)) groups.set(k, [])
+      groups.get(k).push(i)
+    })
+    const matrix = new T.Matrix4()
+    for (const batch of groups.values()) {
+      const g = geo.clone(),
+        o = new T.InstancedMesh(g, M.paintI, batch.length)
+      const weights = new T.InstancedBufferAttribute(new Float32Array(batch.length * 2), 2)
+      g.setAttribute('iLight', weights)
+      batch.forEach((i, j) => {
+        im.getMatrixAt(i, matrix)
+        o.setMatrixAt(j, matrix)
+        weights.setXY(j, light[i * 2], light[i * 2 + 1])
+      })
+      o.name = 'Shingle'
+      o.receiveShadow = true
+      o.userData.shingle = o.userData.decorative = true
+      o.computeBoundingSphere()
+      body.add(o)
+    }
+  }
+  stats.stones = locations.length
+  // Round the original mast partners without covering up the new iron eyes.
+  for (const o of node.Static_outside.children) {
+    const g = o.geometry
+    if (!g.index || !g.attributes.color) continue
+    replaceParts(
+      g,
+      components(g, (r, g) => near(r, 0.3162) && near(g, 0.3)),
+      (b) => {
+        const [x, y, z] = b.mid,
+          [w, h, d] = b.size
+        if (!near(h, 0.34) || Math.abs(z) > 0.005 || ![1.06, 1.545, 1.435].some((a) => near(a, w)))
+          return false
+        sky = 0.86
+        const r = w * 0.5
+        lathe(
+          x,
+          y,
+          z,
+          [
+            [r * 0.61, -0.16],
+            [r - 0.014, -0.16],
+            [r, -0.13],
+            [r, 0.025],
+            [r - 0.016, 0.045],
+            [r * 0.73, 0.109],
+            [r * 0.66, 0.11],
+          ],
+          pitch,
+          'paint',
+          80
+        )
+        return true
+      }
+    )
+  }
+  // Roll the dressings around an exposed linen core. Seat the tools directly on the cloth.
+  sky = 0.048
+  const Y0 = -0.8007
+  for (const o of inside)
+    if ([M.metal, M.paint, M.cloth].includes(o.material)) {
+      const g = o.geometry
+      replaceParts(g, components(g), (b) => {
+        const [x, y, z] = b.mid,
+          [w, h, d] = b.size
+        if (y < -0.82 || y > -0.7 || x < -15.6 || x > -14.2 || Math.abs(z) > 0.4) return false
+        if (near(w, 0.07) && near(h, 0.07) && near(z, 0.28)) {
+          lathe(
+            x,
+            Y0,
+            z,
+            [
+              [0, 0],
+              [0.032, 0],
+              [0.035, 0.003],
+              [0.035, 0.067],
+              [0.032, 0.07],
+              [0.008, 0.07],
+              [0.008, 0.06],
+              [0, 0.06],
+            ],
+            white,
+            'cloth',
+            40
+          )
+          const coil = []
+          for (let i = 0; i < 72; i++) {
+            const a = i * 0.36,
+              r = 0.009 + 0.000336 * i
+            coil.push([x + r * Math.cos(a), Y0 + 0.0702, z + r * Math.sin(a)])
+          }
+          bind(coil, 0.00062, sewing)
+          return true
+        }
+        if (near(x, -15.5) && near(z, 0.15) && near(w, 0.26)) {
+          lathe(
+            x,
+            Y0,
+            z,
+            [
+              [0, 0],
+              [0.064, 0],
+              [0.068, 0.007],
+              [0.106, 0.023],
+              [0.125, 0.055],
+              [0.131, 0.069],
+              [0.128, 0.074],
+              [0.122, 0.074],
+              [0.118, 0.06],
+              [0.1, 0.027],
+              [0.05, 0.01],
+              [0, 0.01],
+            ],
+            [0.281, 0.276, 0.231],
+            'metal',
+            56
+          )
+          return true
+        }
+        if (near(x, -15.5) && near(z, 0.15) && near(w, 0.229)) {
+          add(
+            new T.CylinderGeometry(0.114, 0.112, 0.003, 56).translate(x, Y0 + 0.053, z),
+            [0.067, 0.004, 0.002],
+            'paint'
+          )
+          return true
+        }
+        return near(w, 0.016) && near(h, 0.014) && near(d, 0.221) && near(z, -0.01)
+      })
+    }
+  // Mast coat, iron eyes, timber partners, skylight and helm cabinet.
+  sky = 0.86
+  const y = deckY(-19.6, 9.45)
+  lathe(
+    -19.6,
+    y,
+    0,
+    [
+      [0.515, -0.04],
+      [0.513, 0.043],
+      [0.456, 0.085],
+      [0.378, 0.117],
+      [0.359, 0.44],
+      [0.365, 0.47],
+      [0.32, 0.48],
+    ],
+    pitch,
+    'paint',
+    48
+  )
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4
+    ring(-19.6 + 0.466 * Math.cos(a), y + 0.107, 0.466 * Math.sin(a), 0.048, 0.011, iron, -a)
+    const X = -19.6 + 0.467 * Math.cos(a),
+      Z = 0.467 * Math.sin(a)
+    rod([X, y + 0.036, Z], [X, y + 0.076, Z], 0.017, iron, 'metal', 20)
+  }
+  for (const h of [0.126, 0.414]) {
+    lathe(
+      -19.6,
+      y + h,
+      0,
+      [
+        [0.357, -0.018],
+        [0.371, -0.013],
+        [0.371, 0.014],
+        [0.358, 0.019],
+      ],
+      iron,
+      'metal',
+      64
+    )
+    for (let i = 0; i < 16; i++) {
+      const a = (i * Math.PI) / 8
+      add(
+        new T.SphereGeometry(0.008, 10, 8).translate(-19.6 + 0.372 * Math.cos(a), y + h, 0.372 * Math.sin(a)),
+        bronze,
+        'metal'
+      )
+    }
+  }
+  for (const h of [0.53, 1.21, 1.92])
+    lathe(
+      -19.6 - 0.0419 * h,
+      y + h,
+      0,
+      [
+        [0.32, 0],
+        [0.356, 0.003],
+        [0.356, 0.052],
+        [0.32, 0.055],
+      ],
+      bone,
+      'paint',
+      40
+    )
+  const roof = deckY(-24.5, 9.45)
+  for (const s of [-1, 1]) {
+    for (const h of [0.082, 0.525]) box(-24.5, roof + h, s * 1.011, 3.05, 0.06, 0.047, pitch)
+    for (let i = -3; i <= 3; i++) box(-24.5 + i * 0.47, roof + 0.302, s * 1.012, 0.042, 0.41, 0.04, pitch)
+    for (let i = 1; i <= 3; i++)
+      box(-24.5, roof + 1.149 - i * 0.132, s * i * 0.245, 2.94, 0.022, 0.022, bronze, 'metal')
+    for (const q of [-1, 1]) {
+      const x = -24.5 + q * 1.463
+      rod([x, roof + 0.572, s * 1.017], [x, roof + 1.128, 0], 0.036, dark)
+    }
+  }
+  box(-24.5, roof + 1.132, 0, 3.03, 0.079, 0.095, dark)
+  const X = J.wheel[0] + 2,
+    H = deckY(X - 2, 7.25)
+  for (const s of [-1, 1]) {
+    for (const q of [-1, 0, 1]) {
+      const z = q * 0.552
+      box(X + s * 0.307, H + 0.653, z, 0.026, 1.018, 0.501, dark)
+      box(X + s * 0.324, H + 0.653, z, 0.016, 0.941, 0.438, [0.166, 0.046, 0.014])
+      box(X + s * 0.338, H + 0.852, z, 0.022, 0.285, 0.356, pitch)
+      for (let j = -3; j <= 3; j++) box(X + s * 0.352, H + 0.85 + j * 0.036, z, 0.024, 0.015, 0.349, oak)
+      ring(X + s * 0.36, H + 0.52, z, 0.035, 0.006, bronze, Math.PI / 2)
+      rod([X + s * 0.332, H + 0.554, z], [X + s * 0.361, H + 0.554, z], 0.009, bronze, 'metal')
+    }
+    for (const q of [-1, 1]) box(X + 0.29 * q, H + 0.593, s * 0.843, 0.057, 1.181, 0.051, bronze, 'metal')
+  }
+  // Complete the gate posts and fit an ogee handrail to the existing hatch edges.
+  for (const level of [5.1, 2.9, 0.62, -1.75]) {
+    for (const [a, b] of level === 5.1
+      ? [[-9.37, -7.13]]
+      : [
+          [-9.37, -7.13],
+          [12.83, 14.97],
+        ]) {
+      for (const s of [-1, 1]) {
+        const z = s * 0.97
+        for (const x of [a, b]) {
+          const y = deckY(x, level, z)
+          box(x, y + 0.124, z, 0.097, 0.248, 0.097, dark)
+          lathe(
+            x,
+            y,
+            z,
+            [
+              [0.047, 0.235],
+              [0.062, 0.251],
+              [0.064, 0.27],
+              [0.043, 0.29],
+              [0.044, 0.68],
+              [0.056, 0.713],
+              [0.051, 0.742],
+              [0.041, 0.758],
+            ],
+            dark
+          )
+          add(new T.SphereGeometry(0.059, 16, 10).translate(x, y + 0.956, z), dark)
+        }
+        rod([a, deckY(a, level, z) + 0.918, z], [b, deckY(b, level, z) + 0.918, z], 0.036, dark, 'wood', 12)
+      }
+    }
+  }
+  // A shaft and a woollen sponge stowed on two cleats over each upper deck station.
+  sky = 0.06
+  for (const p of J.lids) {
+    const [x, , z] = p.h,
+      s = Math.sign(z)
+    if (p.t !== 'UGD' || x < -13 || x > -0.8) continue
+    const Z = z - s * 0.92
+    const h = (t) => deckY(t, 7.25, Z) - 0.423
+    for (const d of [-0.88, 0.88]) {
+      const y = h(x + d)
+      box(x + d, y + 0.164, Z, 0.036, 0.437, 0.029, iron, 'metal')
+      box(x + d, y - 0.047, Z, 0.036, 0.022, 0.32, iron, 'metal')
+    }
+    for (const q of [-0.083, 0.083]) {
+      rod([x - 1.37, h(x - 1.37), Z + q], [x + 1.38, h(x + 1.38), Z + q], 0.029, oak)
+      rod(
+        [x + 1.13, h(x + 1.13), Z + q],
+        [x + 1.41, h(x + 1.41), Z + q],
+        0.073,
+        q > 0 ? bone : dark,
+        q > 0 ? 'cloth' : 'wood',
+        16
+      )
+    }
+  }
+  // Gathered red curtains above the after lights in the officers’ mess.
+  for (const o of inside)
+    if (o.material === M.pane) {
+      const panes = components(o.geometry)
+      for (const p of panes) {
+        const [x, y, z] = p.mid,
+          [w, h, d] = p.size
+        if (x > -28 || h < 0.67 || d < 0.44 || y < 3.5 || y > 6.72) continue
+        const pos = o.geometry.attributes.position
+        let rise = 0,
+          den = 0
+        for (const j of p.faces) {
+          const i = o.geometry.index.array[j]
+          rise += (pos.getX(i) - x) * (pos.getZ(i) - z)
+          den += (pos.getZ(i) - z) ** 2
+        }
+        const sway = rise / Math.max(den, 0.001),
+          g = new T.PlaneGeometry(1, 1, 36, 10),
+          a = g.attributes.position
+        for (let i = 0; i < a.count; i++) {
+          const u = a.getX(i),
+            v = 0.5 - a.getY(i),
+            q = u * d * 1.42
+          a.setXYZ(
+            i,
+            x + 0.16 + sway * q + 0.026 * Math.sin(u * 49 + v),
+            y + h / 2 - 0.079 - v * (0.185 + 0.123 * Math.cos(u * 3.14)),
+            z + q
+          )
+        }
+        g.computeVertexNormals()
+        add(g, [0.315, 0.019, 0.012], 'cloth')
+        rod(
+          [x + 0.156 - sway * d * 0.71, y + h / 2 - 0.073, z - d * 0.71],
+          [x + 0.156 + sway * d * 0.71, y + h / 2 - 0.073, z + d * 0.71],
+          0.018,
+          bronze,
+          'metal'
+        )
+        stats.swags = (stats.swags || 0) + 1
+      }
+    }
+  // Fielded panels below the stern lights. Fit to the forward face of each raked panel.
+  stats.fields = 0
+  for (const b of components(painted, (r, g) => near(r, 0.7874) && near(g, 0.755))) {
+    if (
+      b.mid[0] > -29 ||
+      b.size[2] < 0.85 ||
+      b.size[2] > 1.35 ||
+      b.faces.length !== 12 ||
+      ![5.698, 7.789, 9.895].some((y) => Math.abs(b.mid[1] - y) < 0.065)
+    )
+      continue
+    const pt = (i) => V().fromBufferAttribute(painted.attributes.position, painted.index.getX(i))
+    const points = []
+    for (const j of b.faces) {
+      const a = pt(j),
+        d = pt(j + 1),
+        e = pt(j + 2)
+      if (d.clone().sub(a).cross(e.clone().sub(a)).normalize().x > 0.8) points.push(a, d, e)
+    }
+    const corners = [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ].map(([z, y]) => points.find((v) => (v.z - b.mid[2]) * z > 0 && (v.y - b.mid[1]) * y > 0))
+    if (corners.some((v) => !v)) continue
+    for (const [u, v, r, c] of [
+      [0.09, 0.194, 0.018, chalk],
+      [0.106, 0.23, 0.007, white],
+    ]) {
+      const pts = [
+        [u, v],
+        [1 - u, v],
+        [1 - u, 1 - v],
+        [u, 1 - v],
+      ].map(([s, t]) =>
+        corners[0]
+          .clone()
+          .lerp(corners[1], s)
+          .lerp(corners[3].clone().lerp(corners[2], s), t)
+          .add(V(0.005, 0, 0))
+      )
+      pts.forEach((a, i) => rod(a.toArray(), pts[(i + 1) % 4].toArray(), r, c, 'paint'))
+    }
+    stats.fields++
+  }
+
+  // Beaded mouldings on the lower fields of the glazed dining partition.
+  const panels = components(painted, (r, g) => near(r, 0.7874) && near(g, 0.755))
+  for (const p of panels) {
+    const [x, y, z] = p.mid,
+      [w, h, d] = p.size
+    if (x > -18 || y < 5.9 || y > 10 || !near(w, 0.07) || d < 0.55 || d > 1.21 || !near(h, 0.9)) continue
+    for (const s of [-1, 1])
+      for (const q of [-1, 1]) {
+        box(x + s * 0.041, y + q * 0.309, z, 0.022, 0.033, d - 0.206, chalk, 'paint')
+        box(x + s * 0.041, y, z + q * (d / 2 - 0.118), 0.022, 0.622, 0.034, chalk, 'paint')
+      }
+    stats.panels = (stats.panels || 0) + 1
+  }
+  // Copper-bound instrument chests in the cockpit.
+  for (const a of [-0.5, 0.5])
+    for (const s of [-1, 1]) {
+      const x = -18.4 + a,
+        y = deckY(-18.4, -1.75),
+        z = s * 0.85
+      for (const q of [-1, 1]) {
+        box(x + q * 0.359, y + 0.46, z, 0.032, 0.008, 0.491, iron, 'metal')
+        box(x + q * 0.359, y + 0.212, z + s * 0.226, 0.034, 0.377, 0.012, iron, 'metal')
+      }
+      box(x, y + 0.368, z + s * 0.249, 0.076, 0.116, 0.012, bronze, 'metal')
+      ring(x, y + 0.346, z + s * 0.265, 0.029, 0.005, iron)
+      for (const q of [-1, 1]) {
+        for (const h of [0.065, 0.21, 0.373])
+          rod(
+            [x + q * 0.359, y + h, z + s * 0.229],
+            [x + q * 0.359, y + h, z + s * 0.24],
+            0.009,
+            bronze,
+            'metal'
+          )
+        rod(
+          [x + q * 0.017, y + 0.385, z + s * 0.259],
+          [x + q * 0.017, y + 0.385, z + s * 0.247],
+          0.007,
+          iron,
+          'metal'
+        )
+      }
+    }
+  // Planked operating table with pegged corner joints and a foot stretcher.
+  const dy = deckY(-14.8, -1.75)
+  for (const s of [-1, 1]) {
+    box(-14.8, dy + 0.596, s * 0.373, 2.034, 0.071, 0.06, oak)
+    box(-14.8, dy + 0.176, s * 0.36, 2.023, 0.063, 0.04, oak)
+    for (const q of [-1, 1]) {
+      const x = -14.8 + q * 0.989
+      box(x, dy + 0.348, s * 0.36, 0.086, 0.712, 0.085, oak)
+      rod([x, dy + 0.59, s * 0.397], [x, dy + 0.59, s * 0.409], 0.012, dark)
+    }
+  }
+  // The support in the hold has a square casing and a rope hung from a peg.
+  sky = 0.014
+  const post = 0.4
+  box(post, -4.135, 0, 0.278, 4.14, 0.278, oak)
+  for (const h of [-5.86, -3.05, -2.24]) box(post, h, 0, 0.313, 0.057, 0.313, iron, 'metal')
+  rod([post + 0.11, -4.06, 0], [post + 0.337, -4.018, 0], 0.03, dark)
+  for (let i = 0; i < 6; i++) {
+    const g = new T.TorusGeometry(0.185, 0.017, 7, 40)
+      .scale(1, 1.82, 1)
+      .rotateY(Math.PI / 2)
+      .rotateX(0.115 * Math.sin(i * 3.3))
+    add(g.translate(post + 0.17 + i * 0.027, -4.349, 0.015 * Math.cos(i)), rope, 'cloth')
+  }
+  // The cream upper spars rise from tarred leather mast coats.
+  for (const [x, r] of [
+    [-3.1, 0.5],
+    [21.3, 0.467],
+  ]) {
+    const deck = deckY(x, 7.25)
+    lathe(
+      x,
+      deck,
+      0,
+      [
+        [r + 0.154, -0.036],
+        [r + 0.159, 0.035],
+        [r + 0.103, 0.089],
+        [r + 0.034, 0.127],
+        [r + 0.018, 0.44],
+        [r + 0.024, 0.475],
+        [r - 0.019, 0.49],
+      ],
+      pitch,
+      'paint',
+      48
+    )
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4
+      ring(x + (r + 0.129) * Math.cos(a), deck + 0.096, (r + 0.129) * Math.sin(a), 0.055, 0.012, iron, -a)
+    }
+  }
+  // Dark fife rails at the foot of the mizzen, with polished pins.
+  for (const o of node.Static_outside.children)
+    if (o.material === M.wood) {
+      const { position: p, color: c } = o.geometry.attributes
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i),
+          h = p.getY(i) - y,
+          z = Math.abs(p.getZ(i))
+        if (
+          Math.min(Math.abs(x + 20.9), Math.abs(x + 18.5)) < 0.151 &&
+          z <= 1.36 &&
+          h > -0.05 &&
+          h < 1.233 &&
+          near(c.getX(i), 0.49)
+        )
+          c.setXYZ(i, 0.145, 0.139, 0.134)
+      }
+      c.needsUpdate = true
+    }
+  // Weather deck ironwork. Dark bibbs, fife rails and eye bolts alongside the mizzen.
+  sky = 0.92
+  for (const dx of [-1.3, 1.1]) {
+    const X = -19.6 + dx
+    for (const q of [-1, 1]) {
+      box(X, y + 1.218, q * 0.9, 0.302, 0.094, 0.302, pitch)
+      box(X, y + 1.28, q * 0.9, 0.249, 0.044, 0.249, iron)
+      box(X, y + 0.11, q * 0.9, 0.314, 0.152, 0.314, pitch)
+      for (const s of [-1, 1])
+        rod([X + 0.137 * s, y + 0.95, q * 0.9], [X + 0.159 * s, y + 0.95, q * 0.9], 0.029, iron, 'metal')
+    }
+  }
+  for (const s of [-1, 1]) {
+    const a = -14.99,
+      b = -16.51,
+      z = s * 3.9
+    for (const q of [-1, 1]) {
+      const Z = z + q * 0.412,
+        h = deckY(a, 7.25, z),
+        H = deckY(b, 9.45, z)
+      rod([a, h, Z], [a, h + 0.817, Z], 0.039, dark)
+      rod([b, H - 0.08, Z], [b, H + 0.817, Z], 0.04, dark)
+      rod([a, h + 0.81, Z], [b, H + 0.81, Z], 0.041, dark)
+      for (const [x, t] of [
+        [a, h],
+        [b, H],
+      ])
+        add(new T.SphereGeometry(0.056, 12, 10).translate(x, t + 0.829, Z), bronze, 'metal')
+    }
+  }
+
+  // Bracket cheeks under the helm cabinet top and a raised brass foot rail.
+  for (const q of [-1, 1]) {
+    for (const side of [-1, 1]) {
+      const a = X + 0.254 * q,
+        b = 0.777 * side,
+        h = deckY(a, 7.25, b)
+      box(a, (H + h) / 2 + 0.021, b, 0.109, H - h + 0.053, 0.128, dark)
+      box(a, h + 0.011, b, 0.141, 0.04, 0.145, bronze, 'metal')
+      rod([a, h + 0.063, b], [a + q * 0.061, h + 0.063, b], 0.014, bronze, 'metal')
+    }
+    box(X + q * 0.313, H + 0.11, 0, 0.058, 0.064, 1.701, dark)
+    for (const s of [-1, 1]) {
+      rod(
+        [X + q * 0.313, H + 0.118, s * 0.704],
+        [X + q * 0.376, H + 0.118, s * 0.704],
+        0.018,
+        bronze,
+        'metal'
+      )
+      box(X + q * 0.306, H + 1.158, s * 0.775, 0.074, 0.08, 0.091, dark)
+    }
+    rod([X + q * 0.373, H + 0.118, -0.716], [X + q * 0.373, H + 0.118, 0.716], 0.017, bronze, 'metal')
+  }
+  for (const [type, g] of finish()) attach(g, M[type])
+  return stats
+}

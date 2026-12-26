@@ -1,0 +1,25 @@
+name: Viewer bug
+description: Report a rendering, navigation, sound or startup problem
+labels: [bug]
+body:
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: Include the deck, landmark, viewing direction and weather if applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened and what did you expect?
+      description: For visual defects include a viewer screenshot. Remove personal paths and private information.
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: OS, browser version, device or GPU and renderer
+      placeholder: Windows 11, Chrome, integrated graphics, render=aboard
+    validations:
+      required: true

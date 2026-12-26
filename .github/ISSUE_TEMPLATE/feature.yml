@@ -1,0 +1,15 @@
+name: Improvement or historical correction
+description: Suggest a change to the simulation, ship or controls
+labels: [enhancement]
+body:
+  - type: textarea
+    id: change
+    attributes:
+      label: What should change and why?
+      description: For historical corrections include collection links, dates and any uncertainty. Only attach material you can redistribute.
+    validations:
+      required: true
+  - type: textarea
+    id: verify
+    attributes:
+      label: How could we verify the result?

@@ -1,0 +1,43 @@
+name: Merge verified dependency updates
+on:
+  workflow_run:
+    workflows: [Viewer checks]
+    types: [completed]
+permissions: {}
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    steps:
+      # No checkout, artifacts, cache, or interpolation of PR data in privileged code.
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const run = context.payload.workflow_run
+            if (run.path !== '.github/workflows/checks.yml') return
+            const repo = context.repo
+            const {data: jobs} = await github.rest.actions.listJobsForWorkflowRun({
+              ...repo, run_id:run.id, filter:'latest'
+            })
+            if (!jobs.jobs.some(j => j.name === 'Viewer CI' && j.conclusion === 'success')) return
+            const {data: prs} = await github.rest.pulls.list({
+              ...repo, state:'open', head:repo.owner + ':' + run.head_branch,
+              base:context.payload.repository.default_branch
+            })
+            if (prs.length !== 1) return
+            const pr = prs[0]
+            if (pr.user.login !== 'dependabot[bot]' || pr.draft ||
+                pr.head.repo?.id !== context.payload.repository.id ||
+                pr.head.sha !== run.head_sha || pr.head.ref !== run.head_branch) return
+            const {data} = await github.rest.pulls.merge({
+              ...repo, pull_number:pr.number, sha:run.head_sha, merge_method:'squash'
+            })
+            if (!data.merged) core.setFailed(data.message)

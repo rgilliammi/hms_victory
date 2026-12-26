@@ -1,0 +1,289 @@
+// Local production smoke test. The browser only visits the ephemeral loopback server.
+import { strict as assert } from 'node:assert'
+import { checkFrame } from './frame.mjs'
+import { preview } from 'vite'
+import { chromium } from 'playwright-core'
+
+const modes = process.argv.slice(2)
+if (!modes.length) modes.push('aboard', 'model')
+const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+let browser
+try {
+  const origin = 'http://127.0.0.1:' + server.httpServer.address().port
+  browser = await chromium.launch({
+    channel: 'chrome',
+    headless: true,
+    args: ['--enable-unsafe-swiftshader', '--enable-unsafe-webgpu', '--disable-background-networking'],
+  })
+  for (const mode of modes) {
+    assert(['model', 'aboard', 'standard', 'squall', 'cinema', 'temporal', 'reflection'].includes(mode))
+    const portable = mode === 'aboard'
+    const page = await browser.newPage({
+      viewport: portable ? { width: 390, height: 844 } : { width: 1280, height: 720 },
+      hasTouch: portable,
+    })
+    const errors = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('response', (r) => {
+      if (r.status() >= 400) errors.push(r.status() + ' ' + r.url())
+    })
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text().slice(0, 250))
+    })
+    page.setDefaultTimeout(120000)
+    try {
+      await page.goto(origin + '/?render=' + mode)
+      if (mode === 'model') {
+        await page.locator('#astern').click()
+        await page.locator('#broad').click()
+      } else {
+        await page.locator('#go').click()
+        await page.waitForFunction(
+          () => {
+            const s = window.aboard?.sound ?? window.victory?.snd
+            return s?.ctx?.state === 'running' && s.L.wind.g.gain.value > 0.01 && s.report && s.L.hull
+          },
+          undefined,
+          { timeout: 30000 }
+        )
+        const audioReading = await page.evaluate(async () => {
+          const sound = window.aboard?.sound ?? window.victory.snd
+          const meter = sound.ctx.createAnalyser()
+          meter.fftSize = 4096
+          sound.bus.wind.connect(meter)
+          const rms = async () => {
+            await new Promise((resolve) => setTimeout(resolve, 650))
+            const x = new Float32Array(meter.fftSize)
+            meter.getFloatTimeDomainData(x)
+            return Math.sqrt(x.reduce((sum, q) => sum + q * q, 0) / x.length)
+          }
+          const before = await rms()
+          sound.level('wind', 0)
+          const quiet = await rms()
+          sound.level('wind', 1)
+          const after = await rms()
+          sound.bus.wind.disconnect(meter)
+          const captions = document.querySelector('.soundCaption')
+          const toggle = document.querySelector('#mixCaption')
+          toggle.click()
+          sound.bell(1)
+          const text = captions.textContent
+          toggle.click()
+          return { before, quiet, after, text }
+        })
+        assert(
+          audioReading.before > 0.0001 && audioReading.after > 0.0001 && audioReading.quiet < 0.00001,
+          JSON.stringify(audioReading)
+        )
+        assert.match(audioReading.text, /bell/)
+        console.log('Wind bus RMS and caption', audioReading)
+        if (portable) {
+          await page.waitForFunction(() => window.aboard?.frameStats.triangles > 0)
+          assert.equal(
+            await page.evaluate(
+              () => window.aboard.scene.children.filter((o) => o.name === 'Compass card').length
+            ),
+            3
+          )
+          for (const place of ['QD', 'gangway', 'cabin', 'MGD']) {
+            await page.locator('#where').click()
+            await page.locator('[data-stop="' + place + '"]').click()
+            await page.waitForFunction((place) => window.aboard.nav.stop === place, place)
+            // Read the actual draw buffer. DOM screenshots may only see the splash or HUD.
+            const tiles = await page.evaluate(async () => {
+              await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+              const { renderer, scene, camera } = window.aboard
+              renderer.render(scene, camera)
+              const c = document.createElement('canvas')
+              c.width = 3
+              c.height = 4
+              const ctx = c.getContext('2d')
+              ctx.imageSmoothingQuality = 'high'
+              ctx.drawImage(renderer.domElement, 0, 0, 3, 4)
+              const data = ctx.getImageData(0, 0, 3, 4).data
+              return Array.from({ length: 12 }, (_, i) =>
+                Math.round((data[4 * i] + 2 * data[4 * i + 1] + data[4 * i + 2]) / 4)
+              )
+            })
+            console.log(place, JSON.stringify(tiles))
+            try {
+              checkFrame(place, tiles)
+            } catch (error) {
+              if (process.env.CI) await page.screenshot({ path: 'regression-' + place + '.png' })
+              throw error
+            }
+          }
+          await page.locator('#systems').click()
+        } else {
+          const hide = await page.locator('#b-hide').boundingBox()
+          await page.locator('#b-hide').click()
+          assert.deepEqual(await page.locator('#b-show').boundingBox(), hide)
+          await page.locator('#b-show').click()
+          assert.equal(await page.locator('#board button').count(), 14)
+          if (mode === 'standard') {
+            assert(await page.locator('#rescue').isHidden())
+            await page.locator('[aria-controls="p-sails"]').click()
+            await page.locator('#studding').check()
+            await page.waitForFunction(
+              () =>
+                window.victory.ship.rig.children.filter((o) => o.visible && o.name.includes('studding sail'))
+                  .length === 4
+            )
+            await page.locator('#studding').uncheck()
+            await page.locator('[aria-controls="p-ship"]').click()
+            await page.locator('#atlas').click()
+            for (const [index, count] of [8, 6, 6, 6].entries()) {
+              await page.locator('#plate nav button').nth(index).click()
+              await page.waitForFunction(
+                (n) => document.querySelectorAll('#plate circle').length === n,
+                count
+              )
+              assert.equal(await page.locator('#plate section button').count(), count)
+            }
+            await page.locator('#plate section button').first().click()
+            await page.waitForFunction(() => document.querySelectorAll('#plate circle').length === 1)
+            await page.keyboard.press('Escape')
+            await page.waitForFunction(() => !window.victory.cutOn && !window.victory.paused)
+            const report = await page.evaluate(async () => {
+              const a = window.victory,
+                original = a.w
+              const step = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+              a.weather({ ...original, time: 300 })
+              await step()
+              const night = a.S.disc.value === 0 && a.S.day.value === 0
+              a.weather({ ...original, wind: 24, dir: 50 })
+              await step()
+              const day = a.S.disc.value === 1 && Number.isFinite(a.renderer.toneMappingExposure)
+              a.weather(original)
+              const cards = [a.ship.card, ...a.ship.weather.cards]
+              const aligned = cards.every(
+                (c) => Math.abs(Math.sin(c.rotation.y + a.sim.yaw + (13 * Math.PI) / 180)) < 0.02
+              )
+              const g = a.ship.guns.find((g) => g.side === 1)
+              a.fire(g)
+              const sparks = a.fx.P.some((q) => q.k === 2 && q.g > 0),
+                flash = a.fx.P.some((q) => q.heat > 0 && q.k === 0)
+              return { night, day, aligned, sparks, flash }
+            })
+            assert.deepEqual(report, { night: true, day: true, aligned: true, sparks: true, flash: true })
+          }
+
+          assert.equal(await page.locator('#lens').inputValue(), mode)
+          for (const place of ['beam', 'gangway', 'cabin', 'mgd']) {
+            await page.evaluate((k) => {
+              window.victory.go(k)
+            }, place)
+            await page.evaluate(
+              () =>
+                new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+            )
+            assert.equal(await page.evaluate(() => window.victory.fp.on), place !== 'beam')
+          }
+        }
+        // Check the assembled model after procedural replacements and before photo capture.
+        // Count all pieces of each assembly so a moved seal, lens or backing cannot silently disappear.
+        if (!portable) {
+          const cables = await page.evaluate(() =>
+            window.victory.ship.body.children
+              .filter((o) => o.userData.cableGrid)
+              .map((o) => {
+                const { n, k } = o.userData.cableGrid
+                const count = o.geometry.index.count
+                const bounds = o.geometry.boundingBox
+                return {
+                  joined: bounds.max.x > 25 && bounds.min.y < -1.4,
+                  closed:
+                    count === 6 * (n * k + k - 2) || count === 3 * Math.ceil(n / 2) * k + 6 * (k / 2 - 2),
+                }
+              })
+          )
+          assert.equal(cables.length, 4)
+          assert.equal(cables.filter((c) => c.joined).length, 2)
+          assert(cables.every((c) => c.closed))
+          const fit = await page.evaluate(() => {
+            const { pillars, coats, buttons, grates, coamingsRemoved, cabinFit } =
+              window.victory.ship.measured
+            return { pillars, coats, buttons, grates: grates.length, coamingsRemoved, cabinFit }
+          })
+          assert.deepEqual(fit, {
+            pillars: 43,
+            coats: 19,
+            buttons: 342 - 2 * (await page.evaluate(() => window.victory.ship.measured.marineCoats)),
+            grates: 7,
+            coamingsRemoved: 7,
+            cabinFit: { frame: 3, telescope: 6, letters: 4, table: 3 },
+          })
+        }
+        const stayed = await page.evaluate(async () => {
+          const w = (window.aboard?.game ?? window.victory).walker
+          const start = { ...w.p }
+          w.p.z = 30
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+          const valid = w.outside() && w.p.z === 30
+          Object.assign(w.p, start)
+          return valid
+        })
+        assert(stayed, 'Unexpected automatic teleport')
+        const toggle = portable ? '#mobileFilter' : '#filter'
+        if (portable && !(await page.locator(toggle).isVisible())) await page.locator('#systems').click()
+        await page.locator(toggle).click()
+        assert.equal(await page.locator(toggle).getAttribute('aria-pressed'), 'false')
+        await page.locator(toggle).click()
+        const rescue = portable ? '#mobileRescue' : '#rescue'
+        const before = await page.evaluate(() => {
+          const w = (window.aboard?.game ?? window.victory).walker
+          return { ...w.p }
+        })
+        await page.locator(rescue).click()
+        const safe = await page.evaluate((start) => {
+          const w = (window.aboard?.game ?? window.victory).walker
+          const { x, y, z } = w.p
+          return (
+            w.free(x, y, z, 1.34) &&
+            Math.hypot(x - start.x, z - start.z) > 0.05 &&
+            Math.abs(y - start.y) < 0.5
+          )
+        }, before)
+        assert(safe, 'Rescue did not move to nearby walkable ground')
+        if (portable) {
+          await page.locator('#systems').click()
+          await page.locator('#photoOpen').click()
+        } else await page.keyboard.press('k')
+        const panel = page.locator('#photo')
+        await panel.waitFor()
+        assert.equal(await panel.locator('[name=samples] option').count(), 2)
+        await panel.locator('[name=edge]').selectOption(portable ? '1024' : '1920')
+        const frozen = await page.evaluate(() => window.aboard?.game.sim.t ?? window.victory.sim.t)
+        await page.locator('#exportPhoto').click()
+        await page.locator('#photoDownload').waitFor()
+        const result = await page.evaluate(async () => {
+          const blob = await (await fetch(document.querySelector('#photoDownload').href)).blob()
+          const bitmap = await createImageBitmap(blob)
+          const edge = Math.max(bitmap.width, bitmap.height)
+          bitmap.close()
+          return [blob.type, edge, window.aboard?.game.sim.t ?? window.victory.sim.t]
+        })
+        assert.deepEqual(result, ['image/png', portable ? 1024 : 1920, frozen])
+        await page.locator('#leavePhoto').click()
+        await page.waitForFunction((t) => (window.aboard?.game.sim.t ?? window.victory.sim.t) > t, frozen)
+      }
+      assert.deepEqual(errors, [])
+      console.log('Browser passed', mode)
+    } catch (e) {
+      console.error(
+        mode,
+        errors,
+        await page
+          .locator('#loadmsg')
+          .textContent()
+          .catch(() => null)
+      )
+      throw e
+    } finally {
+      await page.close()
+    }
+  }
+} finally {
+  await browser?.close()
+  await server.close()
+}

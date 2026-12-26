@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HMS Victory · At sea, October 1805</title>
+<meta name="description" content="Sail HMS Victory: work her canvas, helm, guns and decks in a live Atlantic swell."><meta name="theme-color" content="#0d1a22">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M15 3v19M15 5c7 4 9 9 9 15H15M13 8c-5 4-6 8-6 12h6M4 24h24l-4 5H8z' stroke='%23c79a4b' fill='none' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="HMS Victory under sail. Drag to look around, scroll to move closer. Everything on board can also be worked from the panels."></canvas>
+<div id="load"><div class="painting" aria-hidden="true"></div><div class="card"><h1>HMS Victory</h1><p>104 guns. Off Cape Trafalgar, October 1805.</p><progress id="bar" max="100" value="2" aria-label="Loading the ship"></progress><p id="loadmsg">Fitting out</p><button id="go" type="button" hidden>Come aboard</button><p class="fine" id="gofine" hidden>Sound starts when you do.</p></div></div>
+<main id="ui" hidden>
+  <header id="log"><h1>HMS Victory</h1><dl><div><dt>Speed</dt><dd id="o-spd">0.0 kn</dd></div><div><dt>Heading</dt><dd id="o-hdg">077°</dd></div><div><dt>Wind</dt><dd id="o-wnd">13 kn</dd></div><div><dt>Heel</dt><dd id="o-heel">2°</dd></div></dl></header>
+  <nav id="tabs" aria-label="Panels">
+    <button type="button" aria-expanded="true" aria-controls="p-sails">Sails</button><button type="button" aria-expanded="false" aria-controls="p-ship">Ship</button><button type="button" aria-expanded="false" aria-controls="p-weather">Weather</button><button type="button" aria-expanded="false" aria-controls="p-view">Go to</button>
+    <button type="button" id="b-walk" aria-pressed="false">Walk the ship</button>
+    <span class="gap"></span><button type="button" id="rescue" hidden>I'm stuck</button><button type="button" id="filter" aria-pressed="true">Filter on</button><button type="button" id="b-mute" aria-pressed="false">Mute</button><button type="button" id="b-hide">Hide controls</button>
+  </nav>
+  <section id="p-sails" class="panel" aria-labelledby="h1s"><h2 id="h1s">Sails</h2>
+    <div class="row orders" id="orders"><button type="button" data-o="full">Make all sail</button><button type="button" data-o="battle">Battle sail</button><button type="button" data-o="tops">Topsails</button><button type="button" data-o="none">Furl all</button></div>
+    <label class="chk"><input type="checkbox" id="studding"> Studding sails · light following winds</label>
+    <div id="board" role="group" aria-label="Choose a sail"></div>
+    <div class="ctl"><label for="s-set"><span id="n-set">Main topsail</span><output id="v-set">Set</output></label><input type="range" id="s-set" min="0" max="100" value="100"></div>
+    <label class="chk"><input type="checkbox" id="c-auto" checked> Crew trims the yards to the wind</label>
+    <div class="ctl"><label for="s-fore">Fore yards<output id="v-fore"></output></label><input type="range" id="s-fore" min="-46" max="46" value="20"></div>
+    <div class="ctl"><label for="s-main">Main yards<output id="v-main"></output></label><input type="range" id="s-main" min="-46" max="46" value="20"></div>
+    <div class="ctl"><label for="s-mizzen">Mizzen yards<output id="v-mizzen"></output></label><input type="range" id="s-mizzen" min="-46" max="46" value="20"></div>
+    <div class="ctl"><label for="s-sheet">Driver boom<output id="v-sheet"></output></label><input type="range" id="s-sheet" min="-66" max="66" value="20"></div>
+  </section>
+  <section id="p-ship" class="panel" aria-labelledby="h2s" hidden><h2 id="h2s">Ship</h2>
+    <div class="row"><button type="button" id="b-stbd">Fire starboard broadside</button><button type="button" id="b-port">Fire port broadside</button></div>
+    <div class="row"><button type="button" id="b-ports" aria-pressed="true">Open gunports</button><button type="button" id="b-bell">Strike the bell</button><button type="button" id="b-cap">Heave the capstan</button><button type="button" id="b-lamps" aria-pressed="true">Lanterns</button><button type="button" id="b-flags" aria-pressed="true">Colours</button></div>
+    <h3>Open her up</h3>
+    <button id="atlas" type="button">Explore labelled cutaway</button>
+    <fieldset class="seg" id="cutside"><legend>Cut away</legend><label><input type="radio" name="cut" value="0" checked>Whole</label><label><input type="radio" name="cut" value="1">Starboard side</label><label><input type="radio" name="cut" value="-1">Port side</label></fieldset>
+    <div class="ctl"><label for="s-off">Depth of cut<output id="v-off">Centreline</output></label><input type="range" id="s-off" min="0" max="80" value="2"></div>
+    <div class="ctl"><label for="s-lvl">Lift off the decks<output id="v-lvl">All in place</output></label><input type="range" id="s-lvl" min="0" max="7" step="1" value="7"></div>
+  </section>
+  <section id="p-weather" class="panel" aria-labelledby="h3s" hidden><h2 id="h3s">Weather</h2>
+    <div class="ctl"><label for="s-wind">Wind<output id="v-wind"></output></label><input type="range" id="s-wind" min="2" max="38" value="13"></div>
+    <div class="ctl"><label for="s-wdir">Wind from<output id="v-wdir"></output></label><input type="range" id="s-wdir" min="0" max="359" value="292"></div>
+    <div class="ctl"><label for="s-swell">Swell<output id="v-swell"></output></label><input type="range" id="s-swell" min="0" max="40" value="10"></div>
+    <div class="ctl"><label for="s-time">Time of day<output id="v-time"></output></label><input type="range" id="s-time" min="0" max="1439" value="840"></div>
+    <div class="ctl"><label for="s-cloud">Cloud<output id="v-cloud"></output></label><input type="range" id="s-cloud" min="0" max="20" value="10"></div>
+    <div class="row"><button type="button" data-w="fair">Fair breeze</button><button type="button" data-w="gold">Evening light</button><button type="button" data-w="gale">Rising gale</button><button type="button" data-w="storm">Storm</button><button type="button" data-w="night">Moonlight</button></div>
+  </section>
+  <section id="p-view" class="panel" aria-labelledby="h4s" hidden><h2 id="h4s">Go to</h2><h3>From the sea</h3><div class="row" id="v-sea"></div><h3>On deck and aloft</h3><div class="row" id="v-deck"></div><h3>Close inspection</h3><div class="row" id="v-details"></div><h3>Below</h3><div class="row" id="v-below"></div>
+    <label class="chk"><input type="checkbox" id="c-drift"> Slowly circle the ship</label>
+    <div class="ctl"><label for="s-vol">Sound<output id="v-vol">80%</output></label><input type="range" id="s-vol" min="0" max="100" value="80"></div>
+    <div class="ctl"><label for="s-q">Detail</label><select id="s-q"><option value="2">High</option><option value="1">Medium</option><option value="0">Low</option></select></div>
+  </section>
+  <footer id="helm"><div id="dial" aria-hidden="true"></div>
+    <div id="wheelbox"><svg id="wheel" viewBox="-110 -110 220 220" role="slider" tabindex="0" aria-label="Ship's wheel" aria-valuemin="-32" aria-valuemax="32" aria-valuenow="0" aria-valuetext="Midships"></svg></div>
+    <div id="orders2"><button type="button" id="b-steady" aria-pressed="true">Hold course</button><button type="button" id="b-mid">Midships</button><p id="o-rud">Rudder midships</p></div></footer>
+  <p id="hint"></p><p id="say" role="status"></p>
+</main>
+<div id="walk" hidden><i id="cross" aria-hidden="true"></i><button type="button" id="prompt" hidden><kbd>E</kbd><span></span></button>
+  <div id="w-bar"><p id="w-free"><button type="button" id="w-look">Look with the mouse</button> or drag. Esc lets go again.</p><p id="w-keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk <kbd>Shift</kbd> run <kbd>Space</kbd> jump <kbd>C</kbd> crouch <kbd>Z</kbd> inspect <kbd>E</kbd> use / carry / drop <kbd>R</kbd> turn object <kbd>X</kbd> restore objects <kbd>V</kbd> leave</p><button type="button" id="w-leave">Leave the deck</button></div>
+  <div id="stick" aria-hidden="true"><i></i></div></div>
+<button type="button" id="b-show" hidden>Show controls</button><div id="tip" aria-hidden="true"></div>
+<script type="module" src="/src/entry.js"></script>
+</body>
+</html>
