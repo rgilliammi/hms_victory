@@ -88,6 +88,7 @@ if __name__ == '__main__':
         if any(f.is_symlink() or f.absolute()!=f.resolve() for f in root.rglob('*')):
             parser.error('Cannot serve linked files on LAN')
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.minimum_version = ssl.TLSVersion.TLSv1_2
         tls.load_cert_chain(options.cert, options.key)
         host = str(options.lan)
     elif options.cert or options.key:
