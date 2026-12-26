@@ -3,12 +3,18 @@
 HMS Victory is a web-based 3D viewer built with WebGPU for education and entertainment.
 Sail Nelson’s flagship, walk its decks and explore life aboard a Royal Navy ship in 1805.
 
-[![Viewer checks](https://github.com/rgilliammi/hms_victory/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/rgilliammi/hms_victory/actions/workflows/checks.yml) · [Download the alpha](https://github.com/rgilliammi/hms_victory/releases/tag/v0.1.0-alpha.1) · [Controls](#walk-the-ship) · [Gallery](#gallery) · [Contribute](CONTRIBUTING.md) · [Report a bug](https://github.com/rgilliammi/hms_victory/issues/new/choose)
+[![Viewer checks](https://github.com/rgilliammi/hms_victory/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/rgilliammi/hms_victory/actions/workflows/checks.yml) · [Download the alpha](https://github.com/rgilliammi/hms_victory/releases/tag/v0.1.0-alpha.1) · [3D models](models/README.md) · [Controls](#walk-the-ship) · [Gallery](#gallery) · [Contribute](CONTRIBUTING.md) · [Report a bug](https://github.com/rgilliammi/hms_victory/issues/new/choose)
 
 ![HMS Victory sailing at sunrise in a 22-knot wind, captured in the WebGPU viewer](docs/images/underway.gif)
 
 > [!WARNING]
 > **Early alpha · In development and mostly untested.** Expect visual glitches and incomplete features. Hardware, browser and headset coverage is limited. This reconstruction is interpretive.
+
+## Download 3D models
+
+Use the ship in your own project without installing the viewer. [Browse the model catalog](models/README.md) for previews, scale, formats and [license terms](LICENSE).
+
+[**Fitted ship · GLB**](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Fitted.glb) · [**Blender**](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Blender.zip) · [Decks and rigging](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Sections.zip) · [Individual props](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Props.zip) · [Lightweight GLB](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Exterior.glb) · [Apple USDZ](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory.usdz) · [Printable hull study](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Hull-study.stl)
 
 ## Quick start
 
