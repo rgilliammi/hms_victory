@@ -3,6 +3,9 @@ on:
   push:
     branches-ignore: ['dependabot/**']
   pull_request:
+  # Re-scan main with current CodeQL queries even during quiet weeks.
+  schedule:
+    - cron: '23 5 * * 3'
   workflow_dispatch:
   merge_group:
 permissions:
@@ -37,6 +40,18 @@ jobs:
       - name: Package and verify viewer license notices
         run: python -B ../tools/viewer_archives.py --build ../viewer-packages
       - run: npm test
+        if: runner.os != 'Linux'
+      - name: Measure Node test coverage
+        if: runner.os == 'Linux'
+        run: npm run coverage
+      - name: Save LCOV report
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: node-coverage
+          path: web/coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 14
       - run: python -B serve.py --check
       - run: node ../tools/check-merge.mjs
       - name: Walk the ship and inspect the miniature in Chrome
@@ -71,7 +86,7 @@ jobs:
           persist-credentials: false
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
-          languages: javascript-typescript,python
+          languages: javascript-typescript,python,actions
           build-mode: none
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1

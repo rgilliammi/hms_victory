@@ -8,7 +8,8 @@
     "build": "node ./node_modules/vite/bin/vite.js build",
     "format": "node ./node_modules/@biomejs/biome/bin/biome format --write .",
     "check": "node ./node_modules/@biomejs/biome/bin/biome check .",
-    "test": "node --test ../scripts/survey-channel.test.mjs && node qa/fit-test.mjs && node qa/settings-test.mjs && node qa/rigging-test.mjs && node qa/stairs-test.mjs && node qa/testwalk.mjs && node qa/tracking-test.mjs && node qa/mix-test.mjs && node qa/seams.mjs && node qa/depth.mjs test && node qa/frame-test.mjs",
+    "test": "node qa/suite.mjs",
+    "coverage": "node qa/suite.mjs --coverage",
     "inspect": "node qa/openings.mjs",
     "smoke": "node qa/browser.mjs"
   },

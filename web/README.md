@@ -24,6 +24,7 @@ npm run smoke
 ```
 
 - **Style**. Biome checks the viewer JavaScript, Vite configuration and Node tests. Run `npm run format` to format them. The generated cloth arrays in `src/woolD.js` and `src/canvasD.js` stay untouched.
+- **Coverage**. After building, run `npm run coverage` with Node 22.17+ to run the same tests and write `coverage/lcov.info` relative to `web`. The Linux CI job includes a per-file summary and a 14-day LCOV artifact. Percentages cover only the viewer modules and survey channel loaded by Node tests. Browser smoke tests, shaders and Python are outside these figures. Coverage is informational, with no percentage threshold.
 - **Simulation**. The tests cover renderer selection, photo limits, rigging clearance, both directions of every stair, routes across all decks and synthetic XR input. Build first so route tests see current collision assets.
 - **Browser**. Install Google Chrome for the smoke tests. Playwright Core uses a temporary profile on a local production preview. It checks the portable walkthrough, camera stops, exported PNG dimensions, manual rescue without automatic teleporting, and miniature controls. To exercise desktop modes on a WebGPU machine, use `npm run smoke -- standard cinema squall`. CI runs the portable and miniature checks on Windows and Ubuntu.
 - **Manual inspection**. Paste the expression from `check-contacts.js` into the desktop viewer console to measure nominal carriage contacts in millimetres. Negative values indicate penetration. Inspect the results against the visible planking.
