@@ -43,6 +43,7 @@
 /scripts/t_*.py
 /docs/images/*
 !/docs/images/under-sail.jpg
+!/docs/images/underway.gif
 !/docs/images/helm.jpg
 !/docs/images/quarterdeck.jpg
 !/docs/images/gun-deck.jpg

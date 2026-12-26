@@ -1,16 +1,30 @@
 # HMS Victory · 1805
 
-[![Viewer checks](https://github.com/rgilliammi/hms_victory/actions/workflows/checks.yml/badge.svg)](https://github.com/rgilliammi/hms_victory/actions/workflows/checks.yml) · [Report a bug](https://github.com/rgilliammi/hms_victory/issues/new/choose) · [Discussions](https://github.com/rgilliammi/hms_victory/discussions) · [Contribute](CONTRIBUTING.md)
+HMS Victory is a web-based 3D viewer built with WebGPU for education and entertainment.
+Sail Nelson’s flagship, walk its decks and explore life aboard a Royal Navy ship in 1805.
 
-[![HMS Victory with backlit sails and the sun low over the stern](docs/images/quarter.jpg)](docs/images/quarter.jpg)
+[![Viewer checks](https://github.com/rgilliammi/hms_victory/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/rgilliammi/hms_victory/actions/workflows/checks.yml) · [Download the alpha](https://github.com/rgilliammi/hms_victory/releases/tag/v0.1.0-alpha.1) · [Controls](#walk-the-ship) · [Gallery](#gallery) · [Contribute](CONTRIBUTING.md) · [Report a bug](https://github.com/rgilliammi/hms_victory/issues/new/choose)
 
-Take the helm off Cape Trafalgar, trim the yards and watch the ship heel as the wind changes. Then leave the wheel and follow the companionways from the poop deck to the hold.
+![HMS Victory sailing at sunrise in a 22-knot wind, captured in the WebGPU viewer](docs/images/underway.gif)
 
-This interactive reconstruction runs in a browser. The desktop viewer uses Three.js and WebGPU for the ocean, moving rig, volumetric sky and ship lighting. A WebGL 2 walkthrough brings the same deck layout to touch screens and compatible VR headsets.
+> [!WARNING]
+> **Early alpha · In development and mostly untested.** Expect visual glitches and incomplete features. Hardware, browser and headset coverage is limited. This reconstruction is interpretive.
+
+## Quick start
+
+Download the [desktop archive](https://github.com/rgilliammi/hms_victory/releases/tag/v0.1.0-alpha.1), extract it and install Python 3.10 or newer. The viewer is already built.
+
+| Platform | Start the viewer |
+| --- | --- |
+| Windows | Double-click `Sail_Victory.cmd` |
+| macOS or Linux | In the extracted folder run `sh ./Sail_Victory.sh` |
+| Android, iPhone, iPad or headset | Open an HTTPS deployment of the web archive. The portable viewer uses WebGL 2. |
+
+Use a WebGPU browser for the full simulation. Choose **Go to → Rendering** to switch views. [See renderer options](#choose-a-renderer) or [try WebXR](#webxr).
 
 ## Run locally
 
-Use Node.js 22.12 or later with npm on Windows or Linux. For the production launcher, also install Python 3.10 or later. From the repository root, run
+To build from source, install Node.js 22.12 or newer with npm. From the repository root run
 
 ```sh
 cd web
@@ -18,18 +32,9 @@ npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite. Use a browser with WebGPU for the desktop renderer or WebGL 2 for the portable viewer. The ship, collision data, textures and historical pages are included. Blender is only needed to change the authored geometry.
+Open the URL printed by Vite. For the desktop launchers, run `npm run build` in `web` first. See the [development guide](web/README.md) for setup and testing.
 
-For a production build, stop the development server and run `npm run build` from `web`. Return to the repository root with `cd ..`.
-
-| Platform | Launch | Check without opening a browser |
-| --- | --- | --- |
-| Windows PowerShell | `.\Sail_Victory.cmd` | `.\Sail_Victory.cmd --check` |
-| Linux | `sh ./Sail_Victory.sh` | `sh ./Sail_Victory.sh --check` |
-
-Both launchers serve `web/dist` on loopback and print the local URL. Windows uses `py -3` or `python`. Linux uses `python3`. Rebuild after editing source. Use separate working directories when switching between Windows and Linux or WSL. Install with `npm ci` on each system because native build packages differ. Quote paths containing spaces. For a short checkout path, use a directory near the drive root on Windows.
-
-## A tour in eight photographs
+## Gallery
 
 | **From above** | **At water level** |
 | --- | --- |
@@ -117,6 +122,8 @@ The model represents Victory around 1805. Dimensions and the 104-gun battery anc
 - [Contribution guide](CONTRIBUTING.md) and [third-party credits](THIRD_PARTY.md)
 
 ## Project health
+
+[Discussions](https://github.com/rgilliammi/hms_victory/discussions) · [Issue tracker](https://github.com/rgilliammi/hms_victory/issues) · [Releases](https://github.com/rgilliammi/hms_victory/releases)
 
 [Viewer CI](.github/workflows/checks.yml) checks paths, formatting, build, simulation and exporter on Windows, Linux and macOS. Chrome tests on Windows and Linux compare four portable viewpoints, check sound and exercise the miniature. The [maintainer guide](docs/MAINTAINERS.md) covers regression triage, dependency automation and publication. See the [security policy](.github/SECURITY.md) and [community expectations](.github/CODE_OF_CONDUCT.md).
 
