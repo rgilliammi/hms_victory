@@ -1,3 +1,5 @@
+import { diningSurface } from './cabinFit.js'
+import { finishes } from './finishes.js'
 import { compassFace } from './bearing.js'
 import * as T from 'three/webgpu'
 import {
@@ -140,6 +142,88 @@ export function details({ node, body, M, deckY, cutMask, U, time, lightwork }) {
         for (const s of [-1, 1]) box(x, y - 0.913 * r, z + s * 0.205, r * 2.18, 0.073, 0.087, oak, 0.007)
       }
     }
+  function cutlery(x, z) {
+    const side = Math.sign(z)
+    const silver = [0.606, 0.592, 0.541]
+    for (const tool of [-1, 1]) {
+      const u = x - side * tool * 0.162
+      const y = diningSurface + 0.008
+      const shaft = (profile, c, t = 'metal') => {
+        const g = new T.LatheGeometry(
+          profile.map(([r, h]) => new T.Vector2(r, h)),
+          12
+        )
+        g.rotateX(Math.PI * 0.5 * side).translate(u, y, z)
+        shop.part(t, g, c, t === 'wood' ? 0.34 : 0.22, t === 'wood' ? 0 : 0.83, 0.062)
+      }
+      if (tool === 1) {
+        shaft(
+          [
+            [0, 0.002],
+            [0.006, 0.005],
+            [0.008, 0.021],
+            [0.007, 0.046],
+            [0.008, 0.091],
+            [0.007, 0.098],
+            [0, 0.099],
+          ],
+          oak,
+          'wood'
+        )
+        shaft(
+          [
+            [0, -0.007],
+            [0.0065, -0.007],
+            [0.008, -0.004],
+            [0.008, 0.008],
+            [0, 0.008],
+          ],
+          brass
+        )
+        const outline = new T.Shape()
+        outline.moveTo(-0.006, 0)
+        outline.lineTo(-0.009, 0.106)
+        outline.quadraticCurveTo(-0.009, 0.128, 0.007, 0.114)
+        outline.lineTo(0.011, 0.009)
+        outline.lineTo(0.005, 0)
+        outline.closePath()
+        const blade = new T.ExtrudeGeometry(outline, {
+          depth: 0.0016,
+          bevelThickness: 0.0006,
+          bevelSize: 0.0006,
+          bevelSegments: 1,
+          curveSegments: 5,
+        })
+        metal(
+          blade
+            .rotateX((-side * Math.PI) / 2)
+            .rotateX(-side * 0.052)
+            .translate(u, y, z),
+          silver
+        )
+      } else {
+        shaft(
+          [
+            [0, -0.072],
+            [0.003, -0.065],
+            [0.0028, -0.032],
+            [0.004, 0.007],
+            [0.003, 0.04],
+            [0.006, 0.082],
+            [0.008, 0.096],
+            [0, 0.1],
+          ],
+          silver
+        )
+        metal(new T.BoxGeometry(0.018, 0.003, 0.008).translate(u, y, z - side * 0.061), silver)
+        for (const dir of [-1, 1]) {
+          const tine = new T.ConeGeometry(0.002, 0.052, 8)
+          metal(tine.rotateX((-side * Math.PI) / 2).translate(u + dir * 0.007, y, z - side * 0.087), silver)
+        }
+      }
+    }
+  }
+  const glaze = (geo, c) => shop.part('paint', geo, c, finishes.porcelain[0], 0, 0.068)
   // Replace the polygonal silver placeholders with raised porcelain, cobalt and gilt rims.
   const g = inside(M.metal)
   replaceParts(
@@ -150,15 +234,20 @@ export function details({ node, body, M, deckY, cutMask, U, time, lightwork }) {
       if (Math.abs(w - 0.25) > 0.003 || Math.abs(d - 0.25) > 0.003 || Math.abs(h - 0.018) > 0.003)
         return false
       const [x, , z] = b.mid,
-        y = b.lo[1]
-      paint(
+        mess = x < -20 && x > -23 && Math.abs(b.lo[1] - diningSurface) < 0.002,
+        y = mess ? diningSurface : b.lo[1]
+      if (mess) cutlery(x, z)
+      glaze(
         spindle(
           x,
           y,
           z,
           [
             [0, 0.001],
-            [0.066, 0.001],
+            [0.054, 0.003],
+            [0.056, 0],
+            [0.062, 0],
+            [0.063, 0.002],
             [0.071, 0.003],
             [0.083, 0.004],
             [0.109, 0.015],
@@ -172,11 +261,11 @@ export function details({ node, body, M, deckY, cutMask, U, time, lightwork }) {
           ],
           64
         ),
-        [0.64, 0.626, 0.54]
+        [0.84, 0.855, 0.805]
       )
-      ring(x, y + 0.0205, z, 0.119, 0.0012, blue)
+      glaze(new T.TorusGeometry(0.118, 0.0019, 6, 64).rotateX(Math.PI / 2).translate(x, y + 0.0204, z), blue)
       ring(x, y + 0.019, z, 0.124, 0.001, brass)
-      ring(x, y + 0.016, z, 0.099, 0.001, blue)
+      glaze(new T.TorusGeometry(0.099, 0.001, 6, 64).rotateX(Math.PI / 2).translate(x, y + 0.016, z), blue)
       for (let j = 0; j < 24; j++) {
         const a = (j * Math.PI) / 12
         paint(
@@ -248,15 +337,17 @@ export function details({ node, body, M, deckY, cutMask, U, time, lightwork }) {
   // Turned ivory grips, ferrules, scalpel edges and an open instrument tray.
   const sy = -0.8007
   for (let j = 0; j < 5; j++) {
-    const x = -14.45 + 0.05 * j,
-      z = 0.1
-    const L = 0.132 + 0.009 * j
+    const x = -14.58 + 0.068 * j,
+      z = [0.181, 0.162, 0.18, 0.178, 0.159][j]
+    const L = [0.189, 0.091, 0.153, 0.129, 0.115][j]
+    const width = [0.012, 0.005, 0.009, 0.003, 0.008][j]
+    const sweep = [-0.027, 0.002, 0.015, 0.022, -0.005][j]
     const outline = new T.Shape()
     outline.moveTo(-0.004, 0)
     outline.lineTo(0.004, 0)
-    outline.lineTo(0.004, L * 0.64)
-    outline.quadraticCurveTo(0.006, L * 0.92, -0.006, L)
-    outline.lineTo(-0.006, L * 0.72)
+    outline.lineTo(width, L * 0.28)
+    outline.quadraticCurveTo(width * 1.4, L * 0.78, sweep, L)
+    outline.quadraticCurveTo(-width * 1.2, L * 0.81, -width * 0.65, L * 0.32)
     outline.closePath()
     const blade = new T.ExtrudeGeometry(outline, {
       depth: 0.0018,
@@ -267,20 +358,31 @@ export function details({ node, body, M, deckY, cutMask, U, time, lightwork }) {
     metal(
       blade
         .rotateX(-Math.PI / 2)
-        .rotateZ(0.48)
-        .rotateX(-0.042)
+        .rotateZ(0.09)
+        .rotateX(-0.008 / L)
         .translate(x, sy + 0.009, z - 0.06),
-      [0.64, 0.605, 0.524]
+      [0.231, 0.226, 0.207]
     )
     paint(
-      new T.CylinderGeometry(0.011, 0.008, 0.069, 30).rotateX(-1.57).translate(x, sy + 0.01, z - 0.031),
+      new T.LatheGeometry(
+        [
+          [0, -0.046],
+          [0.009, -0.046],
+          [0.011, -0.041],
+          [0.0115, -0.032],
+          [0.0085, 0.006],
+          [0.009, 0.034],
+          [0, 0.034],
+        ].map(([r, h]) => new T.Vector2(r, h)),
+        18
+      )
+        .rotateX(-Math.PI / 2)
+        .translate(x, sy + 0.011, z - 0.031),
       j % 2 ? bone : iron
     )
     for (const k of [0, 1])
       metal(
-        new T.CylinderGeometry(0.0115, 0.0115, 0.004, 26)
-          .rotateX(1.57)
-          .translate(x, sy + 0.01, z - 0.011 - k * 0.046)
+        new T.CylinderGeometry(0.0115, 0.0115, 0.004, 26).rotateX(1.57).translate(x, sy + 0.01, z - k * 0.06)
       )
   }
   const cy = deckY(-13.5, -1.75, 0) + 0.91
@@ -328,10 +430,40 @@ export function details({ node, body, M, deckY, cutMask, U, time, lightwork }) {
         0.004,
         'paint'
       )
+  // The exposed hearth in front of the ash drawer has the same quarry
+  // tiles as the sides. Leave narrow joints down to the brick plinth.
+  for (let j = 0; j < 6; j++)
+    box(
+      18.111,
+      y + 0.184,
+      (j - 2.5) * 0.287,
+      0.446,
+      0.017,
+      0.281,
+      [0.182 + 0.015 * Math.sin(j * 4), 0.059, 0.03],
+      0.003,
+      'paint'
+    )
   const glow = new T.MeshBasicNodeMaterial()
   glow.maskNode = cutMask()
-  const f = positionGeometry.z.mul(39).add(time.mul(4))
-  glow.colorNode = vec3(1, 0.164, 0.012)
+  // Irregular dark fuel against the hot bed, independent of the pitch of the bars.
+  const u = positionGeometry.z,
+    v = positionGeometry.y.sub(y + 0.49)
+  const f = u.mul(39).add(time.mul(4))
+  const fissure = sin(u.mul(81).add(v.mul(113))).add(sin(v.mul(72).sub(u.mul(137))))
+  const clinker = sin(u.mul(65).add(v.mul(14)).add(fissure.mul(0.74)))
+    .mul(sin(v.mul(82).add(u.mul(16)).sub(fissure.mul(0.39))))
+    .add(sin(u.mul(99).sub(v.mul(42))).mul(0.33))
+    .add(sin(u.mul(17)).mul(0.44))
+    .add(
+      sin(u.mul(222).add(v.mul(145)))
+        .mul(sin(v.mul(191).sub(u.mul(81))))
+        .mul(0.41)
+    )
+    .sub(v.mul(7.5))
+  const coals = clinker.mul(0.63).add(0.34).clamp(0.013, 1)
+  glow.colorNode = vec3(1, coals.mul(coals).mul(0.175).add(0.025), 0.009)
+    .mul(coals.mul(coals))
     .mul(
       sin(f)
         .mul(0.36)
@@ -340,16 +472,9 @@ export function details({ node, body, M, deckY, cutMask, U, time, lightwork }) {
     )
     .mul(U.lamps)
   mesh(body, new T.BoxGeometry(0.026, 0.215, 0.96).translate(17.872, y + 0.49, 0), glow)
-  for (let j = -6; j <= 6; j++) box(17.9, y + 0.49, j * 0.082, 0.046, 0.255, 0.037, iron, 0.007, 'metal')
-  for (const h of [0.346, 0.631, 1.203]) box(17.899, y + h, 0, 0.061, 0.05, 1.42, iron, 0.008, 'metal')
+  for (let j = -6; j <= 6; j++) box(17.9, y + 0.49, j * 0.082, 0.024, 0.255, 0.028, iron, 0.006, 'metal')
+  for (const h of [0.346, 0.631, 1.203]) box(17.885, y + h, 0, 0.089, 0.05, 1.42, iron, 0.008, 'metal')
   for (const s of [-1, 1]) {
-    box(17.88, y + 0.981, s * 0.348, 0.039, 0.396, 0.628, iron, 0.015, 'metal')
-    for (const t of [-1, 1]) {
-      box(17.916, y + 0.974 + t * 0.149, s * 0.514, 0.024, 0.045, 0.253, copper, 0.005, 'metal')
-      metal(new T.SphereGeometry(0.016, 10, 7).translate(17.935, y + 0.974 + t * 0.149, s * 0.438))
-    }
-    metal(new T.TorusGeometry(0.071, 0.012, 10, 32).rotateY(1.57).translate(17.927, y + 0.959, s * 0.173))
-    metal(new T.SphereGeometry(0.026, 12, 9).translate(17.913, y + 1.028, s * 0.173))
     for (const q of [-1, 1]) {
       metal(
         new T.TorusGeometry(0.086, 0.012, 8, 32)
@@ -377,7 +502,10 @@ export function details({ node, body, M, deckY, cutMask, U, time, lightwork }) {
       [0.091, 0.016],
     ])
   )
+  ring(dx, H + 0.078, dz, 0.11, 0.0023, [0.146, 0.072, 0.017])
+  ring(dx, H + 0.103, dz, 0.1, 0.0028, [0.158, 0.087, 0.022])
   ring(dx, H + 0.108, dz, 0.096, 0.0025)
+  ring(dx, H + 0.107, dz, 0.091, 0.0015, [0.061, 0.038, 0.012])
   const card = dial(body, cutMask, dx, H + 0.105, dz, 0.092, 'rose', U)
   // Fixed lubber line on the forward edge of the case.
   paint(new T.BoxGeometry(0.022, 0.002, 0.003).translate(dx + 0.094, H + 0.112, dz), [0.42, 0.015, 0.008])

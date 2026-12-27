@@ -20,6 +20,23 @@ export function channels(F, node, M, add, stats) {
   }
   stats.stations = rows.length
   if (!rows.length) return
+  // Run-out clearance for the forecastle and quarterdeck batteries. These are
+  // paired shifts in metres by original channel X, including the adjoining
+  // stations needed to keep the upper strops apart. The bolts stay on the hull.
+  const fairlead = new Map([
+    [18.68, 0.065],
+    [17.88, -0.3],
+    [17.36, -0.3],
+    [15.94, 0.105],
+    [15.48, 0.105],
+    [14.67, 0.345],
+    [-5.48, 0.358],
+    [-7.87, 0.112],
+    [-8.07, 0.112],
+    [-8.93, 0.29],
+    [-19.4, -0.09],
+  ])
+  for (const a of rows) a.dx = fairlead.get(Math.round(a.lo.x * 100) / 100) ?? 0
   // Spread compressed neighbours along the channel, leaving the chainplate bolts in the hull.
   for (let pass = 0; pass < 6; pass++)
     for (const a of rows)

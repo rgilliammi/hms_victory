@@ -1,3 +1,4 @@
+import { finishes } from './finishes.js'
 import { fitLeaf } from './cabinFit.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import * as T from 'three/webgpu'
@@ -56,30 +57,139 @@ export function curtains({ add, rod, ring, lathe, deckY, stats }) {
   const sew = (points, r, color, segments = points.length) =>
     add(new T.TubeGeometry(new T.CatmullRomCurve3(points), Math.max(4, segments), r, 6), color, 'cloth')
   for (const [x, z, L, c] of [
-    [-16.9, 3.4, 5.1, [0.026, 0.059, 0.102]],
+    [-16.9, 3.4, 5.1, [0.022, 0.056, 0.065]],
     [-22, 3.2, 7.25, [0.248, 0.315, 0.215]],
   ]) {
     const top = deckY(x, L, z) + 1.714,
       green = L > 6,
       edge = green ? [0.42, 0.415, 0.269] : [0.45, 0.26, 0.078]
+    // The admiral's deep cloth tester has a piped scalloped edge.
+    // Keep the other cabin's varnished poles and embroidered linen exposed.
+    if (!green) {
+      const braid = [0.69, 0.375, 0.085]
+      const trim = (u, v) => {
+        const t = u * 2 - 1,
+          fall = 0.255 - 0.115 * Math.sqrt(Math.max(0, 1 - (t / 0.476) ** 2))
+        return [fall + 0.012 * Math.cos(t * 8), 0.007 * Math.sin(t * 36 + v) * v * (1 - t * t)]
+      }
+      const panel = (n, point) => {
+        const cloth = new T.PlaneGeometry(1, 1, n, 6)
+        const p = cloth.attributes.position
+        for (let j = 0; j <= 6; j++)
+          for (let i = 0; i <= n; i++) p.setXYZ(j * (n + 1) + i, ...point(i / n, j / 6))
+        cloth.computeVertexNormals()
+        add(cloth, c, 'cloth')
+        sew(
+          series(n, (u) => point(u, 1)),
+          0.0055,
+          braid
+        )
+        sew(
+          series(n, (u) => point(u, 0)),
+          0.0035,
+          braid
+        )
+      }
+      for (const side of [-1, 1]) {
+        const hem = (u, v) => {
+          const [drop, flutter] = trim(u, v)
+          return vec(x + 2.16 * (u - 0.5), top + 0.045 - v * drop, z + side * (0.545 + flutter))
+        }
+        panel(64, hem)
+        rod(
+          [x - 1.08, top + 0.044, z + side * 0.545],
+          [x + 1.08, top + 0.044, z + side * 0.545],
+          0.011,
+          dark,
+          'wood'
+        )
+        for (const q of [-1, 1]) {
+          const hanger = hem(0.5 + q * 0.202, 1)
+          const tip = hanger.clone().add(vec(0.015 * q, -0.234, 0.007 * side))
+          sew(
+            [
+              hanger,
+              hanger
+                .clone()
+                .lerp(tip, 0.45)
+                .add(vec(0.006, 0, 0.004)),
+              tip,
+            ],
+            0.0036,
+            braid,
+            8
+          )
+          lathe(
+            ...tip,
+            [
+              [0, -0.078],
+              [0.018, -0.078],
+              [0.019, -0.074],
+              [0.009, -0.028],
+              [0.007, -0.018],
+              [0.012, -0.01],
+              [0.012, 0.002],
+              [0, 0.011],
+            ],
+            braid,
+            'cloth',
+            14
+          )
+        }
+        const end = (u, v) =>
+          vec(
+            x + side * 1.08,
+            top + 0.045 - v * (trim(1, 1)[0] + 0.026 * Math.sin(Math.PI * u)),
+            z + 1.09 * (u - 0.5)
+          )
+        panel(28, end)
+        rod(
+          [x + side * 1.08, top + 0.044, z - 0.545],
+          [x + side * 1.08, top + 0.044, z + 0.545],
+          0.011,
+          dark,
+          'wood'
+        )
+        for (const q of [-1, 1])
+          rod(
+            [x + side * 0.985, top, z + q * 0.396],
+            [x + side * 0.985, top + 0.044, z + q * 0.545],
+            0.009,
+            dark,
+            'wood'
+          )
+      }
+      // A shallow sag keeps the canopy off the ring runners.
+      const crown = new T.PlaneGeometry(2.16, 1.09, 24, 12).rotateX(-Math.PI / 2).translate(x, top + 0.045, z)
+      const p = crown.attributes.position
+      for (let i = 0; i < p.count; i++)
+        p.setY(
+          i,
+          p.getY(i) - 0.03 * (1 - ((p.getX(i) - x) / 1.08) ** 2) * (1 - ((p.getZ(i) - z) / 0.545) ** 2)
+        )
+      crown.computeVertexNormals()
+      add(crown, c, 'cloth')
+    }
     for (const s of [-1, 1]) {
       const a = z + s * 0.396
-      rod([x - 1.118, top, a], [x + 1.118, top, a], 0.021, dark, 'wood', 28)
+      const reach = green ? 1.118 : 1.06
+      rod([x - reach, top, a], [x + reach, top, a], 0.021, dark, 'wood', 28)
       for (const q of [-1, 1]) {
         const X = x + q * 0.985
-        rod([X, top, a], [X, deckY(X, L === 5.1 ? 7.25 : 9.45, a) - 0.055, a], 0.009, cord, 'cloth')
+        rod([X, top, a], [X, deckY(X, L === 5.1 ? 7.25 : 9.45, a) - 0.024, a], 0.009, cord, 'cloth')
         rod([X, top, a], [X, top, z], 0.015, dark, 'wood', 20)
-        for (const [dx, r, w, tint] of [
-          [1.05, 0.029, 0.032, dark],
-          [1.076, 0.027, 0.012, brass],
-          [1.114, 0.042, 0.047, dark],
-          [1.153, 0.017, 0.014, brass],
-        ])
-          add(
-            new T.SphereGeometry(1, 24, 16).scale(w, r, r).translate(x + q * dx, top, a),
-            tint,
-            tint === dark ? 'wood' : 'metal'
-          )
+        if (green)
+          for (const [dx, r, w, tint] of [
+            [1.05, 0.029, 0.032, dark],
+            [1.076, 0.027, 0.012, brass],
+            [1.114, 0.042, 0.047, dark],
+            [1.153, 0.017, 0.014, brass],
+          ])
+            add(
+              new T.SphereGeometry(1, 24, 16).scale(w, r, r).translate(x + q * dx, top, a),
+              tint,
+              tint === dark ? 'wood' : 'metal'
+            )
         const { g, point, n, m } = surface(assets.drape, (u, d, h) => [
           x + q * (0.963 - u),
           top - 0.052 + h,
@@ -566,7 +676,7 @@ export function windowSeats(node, M, shop, stats, deckY) {
     }
     const r = 0.018,
       half = 0.5 * d
-    shop.part('paint', cushion.translate(x, y, z), hide, 0.448, 0, 0.074)
+    shop.part('paint', cushion.translate(x, y, z), hide, finishes.seatHide[0], 0, 0.074)
     const trim = hide.map((v) => v * 1.23 + 0.006)
     for (const side of [-1, 1]) {
       // Fit a welt around the rounded corner of each cushion.
@@ -610,6 +720,41 @@ export function windowSeats(node, M, shop, stats, deckY) {
       }
     }
     const H = y > 8 ? 7.25 : y > 6 ? 5.1 : 2.9
+    if (y < 6) {
+      // The middle tier is set forward of the stern by half a metre.
+      // Scribe the rear ledge and its upstand into the curved lower field.
+      const span = 1.137
+      for (const up of [false, true]) {
+        const shelf = new T.BoxGeometry(1, 1, span, 1, 1, 4)
+        const pos = shelf.attributes.position
+        for (let i = 0; i < pos.count; i++) {
+          const u = z + pos.getZ(i),
+            aft = -30.858 + 0.01636 * u * u
+          const forward = up ? aft + 0.066 : x - 0.211
+          const t = 5.337 - 0.00455 * u * u
+          pos.setXYZ(
+            i,
+            pos.getX(i) < 0 ? aft : forward,
+            pos.getY(i) < 0 ? t - (up ? 0.034 : 0.06) : up ? 5.46 - 0.002 * u * u : t,
+            u
+          )
+        }
+        shelf.computeVertexNormals()
+        shop.part('wood', shelf, [0.122, 0.042, 0.015], 0.46, 0, 0.095)
+      }
+    }
+    // Mount the drop ring on the existing drawer. Its front is 305 mm from the seat centre.
+    const brass = (geometry) => shop.part('metal', geometry, [0.61, 0.333, 0.082], 0.32, 0.78, 0.095)
+    const stud = frame(0.016, 0.03, 0)
+    brass(
+      new T.CylinderGeometry(0.024, 0.024, 0.009, 20).rotateZ(Math.PI / 2).translate(x + 0.308, stud.y, z)
+    )
+    brass(new T.SphereGeometry(0.014, 14, 10).translate(...stud))
+    brass(
+      new T.TorusGeometry(0.034, 0.0048, 8, 24)
+        .rotateY(Math.PI / 2)
+        .translate(stud.x + 0.006, stud.y - 0.034, z)
+    )
     // Shaped toe board closes the triangular gap caused by the rise aft.
     const skirt = new T.BoxGeometry(0.07, 0.092, d + 0.012)
     const pos = skirt.attributes.position
@@ -649,34 +794,37 @@ export function windowSeats(node, M, shop, stats, deckY) {
 // retain their own dynamic contact shadow and never leave a baked silhouette.
 export function shadowAtlas() {
   const c = document.createElement('canvas')
-  c.width = c.height = 768
+  c.width = 1152
+  c.height = 768
   const t = new T.CanvasTexture(c)
   t.flipY = false
   t.anisotropy = 4
   return t
 }
 
-export function cabinetShadows(node, M, deckY, texture, stats) {
+export function cabinetShadows(node, M, deckY, texture, stats, helm, rope, mop) {
   const canvas = texture.image,
-    size = canvas.width,
+    size = canvas.height,
     scale = size / 14
   const ctx = canvas.getContext('2d')
   ctx.fillStyle = 'black'
-  ctx.fillRect(0, 0, size, size)
+  ctx.fillRect(0, 0, canvas.width, size)
   const levels = [2.9, 5.1, 7.25],
     tints = ['#ff0000', '#00ff00', '#0000ff']
   const layers = levels.map(() => [new Path2D(), new Path2D(), new Path2D()])
-  const shapes = [1.25, 4.8, 14.6],
-    weights = [0.54, 0.35, 0.27]
+  // Additive layers must leave some reflected light below a wide
+  // object even where all three masks coincide.
+  const shapes = [0.94, 3.1, 9.6],
+    weights = [0.46, 0.24, 0.16]
   let count = 0
-  for (const mesh of node.Static_inside.children) {
+  for (const mesh of [...node.Static_inside.children, ...node.Static_outside.children]) {
     if (![M.paint, M.wood].includes(mesh.material)) continue
     const g = mesh.geometry,
       p = g.attributes.position
     for (const b of components(g)) {
       const [x, y, z] = b.mid,
         [w, h, d] = b.size
-      if (x < -32 || x > -18 || y < 3.4 || y > 10.6 || Math.abs(z) > 5.6 || h < 0.018 || w > 6 || d > 6)
+      if (x < -32 || x > -11 || y < 3.4 || y > 10.6 || Math.abs(z) > 5.6 || h < 0.018 || w > 6 || d > 6)
         continue
       const tier = levels.findIndex((f) => {
         const gap = b.lo[1] - deckY(x, f, z)
@@ -714,15 +862,36 @@ export function cabinetShadows(node, M, deckY, texture, stats) {
       }
     }
   }
+  // The rotating wheel and running rope are absent from the static
+  // timber batches. Project only the lower arcs and the swab on the deck.
+  const bearing = (x, z, w, d, layer) => {
+    for (let j = layer; j < 3; j++)
+      layers[2][j].rect((x + 32 - w / 2) * scale, (z + 7 - d / 2) * scale, w * scale, d * scale)
+  }
+  for (const side of [-1, 1]) {
+    bearing(helm[0] + side * 0.42, 0, 0.137, 0.88, 1)
+    bearing(helm[0] + side * 0.42, 0, 0.23, 1.48, 2)
+    bearing(helm[0] + side * 0.309, side * 0.18, 0.16, 0.16, 0)
+    for (const direction of [-1, 1]) bearing(helm[0] + 2 + side * 0.254, direction * 0.777, 0.141, 0.145, 0)
+  }
+  // The helm bulkhead ends at the two passage openings.
+  for (const z of [-2.69, 0, 2.69]) bearing(-16.89, z, 0.27, z === 0 ? 2.1 : 1.6, 0)
+  bearing(-16.55, 2.5, 0.146, 0.15, 0)
+  for (const i of mop) {
+    const path = layers[2][0]
+    path.moveTo((rope[i] + 32) * scale, (rope[i + 2] + 7) * scale)
+    path.lineTo((rope[i + 4] + 32) * scale, (rope[i + 6] + 7) * scale)
+  }
   const buffer = document.createElement('canvas')
-  buffer.width = buffer.height = size
+  buffer.width = canvas.width
+  buffer.height = size
   const pad = buffer.getContext('2d')
   ctx.globalCompositeOperation = 'lighter'
   for (let tier = 0; tier < 3; tier++)
     for (let i = 0; i < 3; i++) {
-      pad.clearRect(0, 0, size, size)
+      pad.clearRect(0, 0, canvas.width, size)
       pad.fillStyle = pad.strokeStyle = tints[tier]
-      pad.lineWidth = i === 0 ? 0.82 : 2.7
+      pad.lineWidth = i === 0 ? 1.15 : 2.35
       pad.fill(layers[tier][i])
       pad.stroke(layers[tier][i])
       ctx.filter = 'blur(' + shapes[i] + 'px)'

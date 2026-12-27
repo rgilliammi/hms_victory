@@ -1,7 +1,8 @@
+import { packTransport } from './probeLayout.js'
+import { transport } from './transport.js'
 import { apertures } from './apertures.js'
-import { leafCenter, leafWidth } from './cabinFit.js'
 import { channels } from './texels.js'
-import { fairRun, drape, lineHold } from './trim.js'
+import { fairRun, lineHold } from './trim.js'
 import { trophies, planking, windowSeats, turnery } from './applied.js'
 import * as T from 'three/webgpu'
 import {
@@ -34,8 +35,7 @@ import { S } from './sky.js'
 import data from './materials/yard.json'
 import probes from './materials/probes.bin?url'
 import worn from './materials/rough_wood_Diffuse.jpg'
-import grooves from './materials/rough_wood_nor_gl.jpg'
-import finish from './materials/rough_wood_Rough.jpg'
+import sawn from './materials/sawn.webp'
 import oak from './materials/oak_veneer_01_Diffuse.jpg'
 import stock from './materials/fine_grained_wood_Diffuse.jpg'
 import relief from './materials/carving.png'
@@ -45,24 +45,30 @@ export async function yardMaps(load) {
   // Extract each data map as it arrives. No full RGB copy is needed after
   // decoding. The two cabin woods use the source green channel for grain.
   const scalar = (url, mode) => load(url).then((t) => channels(T, t, mode))
-  const [wood, normal, rough, veneer, heart, carving, bytes] = await Promise.all([
+  const [wood, detail, veneer, heart, carving, rooms, bytes] = await Promise.all([
     load(worn, 'boards'),
-    scalar(grooves, 'xy'),
-    scalar(finish, 'red'),
+    load(sawn),
     scalar(oak, 'green'),
     scalar(stock, 'green'),
     load(relief),
+    transport(T),
     fetch(probes).then((r) => r.arrayBuffer()),
   ])
   if (bytes.byteLength !== 320 * 80 * 100 * 4) throw Error('Light probe grid size')
-  const field = new T.Data3DTexture(new Uint8Array(bytes), 320, 80, 100)
+  const field = new T.Data3DTexture(packTransport(new Uint8Array(bytes), rooms), 320, 80, 180)
   field.minFilter = field.magFilter = T.LinearFilter
   field.needsUpdate = true
-  return { wood, normal, rough, veneer, heart, carving, field }
+  return { wood, detail, veneer, heart, carving, field }
 }
 export function irradiance(field, p, n) {
   const q = p.add(n.mul(0.119))
-  const sample = texture3D(field, q.xzy.add(vec3(33, 8, 7)).div(vec3(64, 16, 20))).level(0)
+  const sample = texture3D(
+    field,
+    q.xzy
+      .add(vec3(33, 8, 7))
+      .div(vec3(64, 16, 36))
+      .min(vec3(1, 1, 99.5 / 180))
+  ).level(0)
   return sample.mul(sample)
 }
 // Shell position, sight line height, spacing, tumblehome, rake and clear half-height.
@@ -224,13 +230,16 @@ function glazing(body, node, M, mask, shop, stats, deckY) {
     quad(...f, glass)
     // Return the inner glazing bead over the raw edge of the pierced hull.
     const trim = level === 0 ? [0.146, 0.058, 0.033] : [0.464, 0.51, 0.462]
-    const lip = pts(a.mid[0] + 0.026, a.mid[1], a.mid[2], s * 0.301, h - 0.017)
+    const lip = pts(a.mid[0] + 0.026, a.mid[1], a.mid[2], s * 0.289, h - 0.026)
+    // Cover the edge of the backing sheet, including the widely raked
+    // upper outer lights, without shrinking the transmitted glass.
+    const rebateEnd = pts(x - 0.008, y, z, s * 0.277, h - 0.021)
     const rim = pts(a.mid[0] + 0.02, a.mid[1], a.mid[2], s * 0.372, h + 0.058)
     const rebate = []
     for (let i = 0; i < 4; i++) {
       const j = (i + 1) % 4
       quad(lip[i], lip[j], rim[j], rim[i], rebate)
-      quad(lip[i], lip[j], f[j], f[i], rebate)
+      quad(lip[i], lip[j], rebateEnd[j], rebateEnd[i], rebate)
       const A = V(...lip[i]),
         B = V(...lip[j]),
         dir = B.clone().sub(A)
@@ -304,18 +313,37 @@ function glazing(body, node, M, mask, shop, stats, deckY) {
   const frontR = pow(cosine.oneMinus(), 5).mul(0.9574).add(0.0426)
   const fresnel = frontR.mul(2).div(frontR.add(1))
   const pathLength = cosine.mul(cosine).mul(0.433).add(0.567).sqrt().reciprocal()
-  const offset = vec2(crossWave, wave).mul(pathLength).mul(0.105)
+  const offset = vec2(crossWave, wave).mul(pathLength).mul(0.054)
   const transmitted = viewportSharedTexture(screenUV.add(offset).clamp(0.001, 0.999)).rgb.mul(
     pow(vec3(0.83, 0.957, 0.925), vec3(pathLength))
   )
+  // Keep the striae below the width of the glazing bars as the
+  // window recedes. Each raked sash samples a different strip of sky.
+  const scale = positionWorld.sub(cameraPosition).length().max(5)
+  const behind = viewportSharedTexture(
+    screenUV.add(offset.mul(scale.reciprocal().mul(4))).clamp(0.001, 0.999)
+  ).rgb
+  const head = smoothstep(0.74, 1, uv().y)
+  const lean = uv().x
+  const band = ray.y.add(lean)
+  const sky = mix(S.hor, S.zen, smoothstep(0.02, 0.68, band))
+  const reflectionLight = mix(vec3(0.028, 0.044, 0.063), sky.mul(0.76), smoothstep(-0.028, 0.057, band))
+    .mul(S.day)
+    .mul(head.mul(-0.47).add(1))
   mat.colorNode = mix(
-    transmitted.mul(vec3(0.876, 0.976, 0.938)).mul(outsideLook.mul(-0.73).add(1)),
-    mirror.mul(S.day),
+    behind.mul(pow(vec3(0.906, 0.949, 0.928), vec3(pathLength))).mul(outsideLook.mul(-0.71).add(1)),
+    reflectionLight,
     fresnel
   )
   mat.opacityNode = fresnel.mul(0.19).add(0.56).add(outsideLook.mul(0.26))
   mat.maskNode = mask()
-  const pane = new T.Mesh(panel(glass), mat)
+  const lightsGeometry = panel(glass)
+  for (let i = 0; i < glass.length / 3; i++) {
+    const j = i % 6
+    const lean = Math.sin(Math.floor(i / 6) * 2.39) * 0.065
+    lightsGeometry.attributes.uv.setXY(i, lean, j === 1 || j === 2 || j === 4 ? 1 : 0)
+  }
+  const pane = new T.Mesh(lightsGeometry, mat)
   pane.name = 'Gallery lights'
   pane.renderOrder = 1
   body.add(pane)
@@ -351,17 +379,35 @@ function knees(node, M, shop, stats) {
     if (
       b.faces.length !== 12 ||
       Math.abs(w - 0.18) > 0.002 ||
-      d < 1.02 ||
+      d < 0.998 ||
       d > 1.52 ||
       Math.abs(z) < 2.5 ||
-      Math.min(Math.abs(h - 1.01), Math.abs(h - 0.29)) > 0.003
+      // The clearance cut varies with camber and is shallower at the side entry.
+      (Math.abs(h - 1.01) > 0.003 && (h < 0.257 || h > 0.305))
     )
       return false
     const side = Math.sign(z),
       top = b.hi[1],
       start = Math.min(Math.abs(b.lo[2]), Math.abs(b.hi[2])) + 1
-    const loc = (u, y, inset) =>
-      V(x + u, top + (y * h) / 1.01, side * (start - inset + (d - 1) * (-y / 1.01)))
+    // Near the ends the foot can lie inboard of the head. Follow the
+    // original landing instead of stretching it out through the planking.
+    let foot = 0
+    for (const face of b.faces) {
+      for (let j = 0; j < 3; j++) {
+        const i = g.index.array[face + j]
+        if (g.attributes.position.getY(i) < top - 0.24)
+          foot = Math.max(foot, Math.abs(g.attributes.position.getZ(i)))
+      }
+    }
+    const loc = (u, y, inset) => {
+      const t = -y / 1.01
+      // Keep the throat thick enough for its fastenings over the ports.
+      const drop = h < 0.31 ? Math.min(t * 0.82, 0.092 + t * (h - 0.092)) : t * h
+      // The Blender head slopes down 40 mm inboard. Reverse that fall
+      // and seat it on the cambered underside, keeping the foot fixed.
+      const rise = inset * (0.04 + (0.16 * (2 * start - inset)) / (7.5 * 7.5)) * (1 - t)
+      return V(x + u, top + rise - drop, side * (start - inset + (foot - start) * t))
+    }
     const geo = new T.BufferGeometry()
     geo.setAttribute(
       'position',
@@ -379,7 +425,7 @@ function knees(node, M, shop, stats) {
       [0.185, -0.15],
       [0.57, -0.073],
     ]) {
-      const p = loc(0, y, inset)
+      const p = loc(0, h < 0.31 && y === -0.15 ? -0.09 : y, inset)
       shop.part(
         'metal',
         new T.CylinderGeometry(0.021, 0.021, 0.19, 12).rotateZ(Math.PI / 2).translate(...p),
@@ -707,21 +753,7 @@ function ornaments(body, M, shop, stats) {
       )
     }
   }
-  // White damask falls on the ends of the officers' table, stopping short of the chairs.
-  for (const s of [-1, 1]) {
-    const panel = drape('damask', (x, d, h) => [
-      leafCenter + s * (leafWidth / 2 - 0.019 + Math.max(0.002, d + 0.011 * Math.min(1, -h * 9))),
-      7.036 + h,
-      x,
-    ])
-    part(panel, [0.717, 0.665, 0.551], 'cloth')
-    for (const v of [18, 19]) {
-      const a = Array.from({ length: 55 }, (_, i) =>
-        V().fromBufferAttribute(panel.attributes.position, 55 * v + i)
-      )
-      part(new T.TubeGeometry(new T.CatmullRomCurve3(a), 78, 0.0018, 5), [0.369, 0.245, 0.143], 'cloth')
-    }
-  }
+
   return {
     door,
     hinge,
@@ -1008,36 +1040,86 @@ function fastenings(node, M, shop, stats, deckY) {
       }
     }
 }
-// Swagged red valance inside the wardroom. Cut from a continuous strip with a sewn lower hem.
+// The entire wardroom uses one sewn fall of scarlet. Gather the lower
+// folds toward brass drops on the mullions, with deeper folds at midspan.
 function valance(shop) {
-  const width = 144,
-    height = 10,
-    geo = new T.PlaneGeometry(1, 1, width, height)
+  const width = 240,
+    height = 18
+  const geo = new T.PlaneGeometry(1, 1, width, height)
   const p = geo.attributes.position
-  const pt = (u, v) => {
-    const z = (u - 0.5) * 10.45
-    const sag = 0.13 * Math.sin(3 * Math.PI * u) ** 2
-    const fold = 0.023 * Math.cos(238 * u + v * 0.6) + 0.007 * Math.sin(391 * u)
-    const y = 7.15 - 0.00185 * z * z - v * (0.16 + sag + 0.29 * Math.abs(2 * u - 1) ** 24)
-    return V(-31.28 + 0.0164 * z * z - 0.306 * (y - 6.5) + fold + 0.2, y, z)
+  const breadth = 10.59
+  const drop = [0, ...[-3.5, -1.5, 1.5, 3.5].map((k) => 0.5 + (k * rows[0][2]) / breadth), 1]
+  function pt(u, v) {
+    const end = drop.findIndex((a, i) => i && a >= u)
+    const span = (u - drop[end - 1]) / (drop[end] - drop[end - 1])
+    const arc = Math.sin(Math.PI * span) ** 0.78
+    const z = (u - 0.5) * breadth
+    const depth = 0.206 + (0.221 + 0.016 * Math.cos(end * 4)) * arc + 0.22 * Math.abs(2 * u - 1) ** 30
+    const ribs = Math.sin(19 * v + arc * 1.4 + Math.sin(17 * u) * 0.35)
+    const y = 7.125 - 0.002 * z * z - depth * v
+    const x =
+      -30.942 +
+      0.0164 * z * z -
+      0.12 * (y - 6.9) +
+      0.051 * v * arc +
+      0.029 * ribs * (0.34 + arc) +
+      0.008 * Math.cos(u * 182) * (0.65 + v)
+    return V(x, y, z)
   }
   for (let i = 0; i < p.count; i++)
     p.setXYZ(i, ...pt((i % (width + 1)) / width, Math.floor(i / (width + 1)) / height))
   geo.computeVertexNormals()
-  shop.part('cloth', geo, [0.252, 0.018, 0.011], 0.76, 0, 0.127)
-  shop.part(
-    'cloth',
-    new T.TubeGeometry(
-      new T.CatmullRomCurve3(Array.from({ length: 145 }, (_, i) => pt(i / 144, 1))),
-      185,
-      0.006,
-      7
-    ),
-    [0.41, 0.174, 0.027],
-    0.59,
-    0,
-    0.123
-  )
+  shop.part('cloth', geo, [0.354, 0.016, 0.006], 0.79, 0, 0.172)
+  const gilt = [0.52, 0.261, 0.051]
+  for (const edge of [0, 1]) {
+    const path = Array.from({ length: width + 1 }, (_, i) => pt(i / width, edge))
+    shop.part(
+      edge ? 'cloth' : 'metal',
+      new T.TubeGeometry(new T.CatmullRomCurve3(path), width, edge ? 0.007 : 0.016, 6),
+      gilt,
+      0.45,
+      edge ? 0 : 0.7,
+      0.125
+    )
+  }
+  for (const u of drop.slice(1, -1)) {
+    const q = pt(u, 1)
+    const boss = pt(u, 0.84)
+    shop.part(
+      'metal',
+      new T.SphereGeometry(0.046, 16, 10).scale(0.54, 1, 1).translate(boss.x + 0.024, boss.y, boss.z),
+      gilt,
+      0.32,
+      0.75,
+      0.14
+    )
+    // Cord passes through the rosette and carries a turned head and skirt.
+    const top = V(boss.x + 0.032, boss.y, boss.z),
+      low = V(q.x + 0.01, q.y - 0.11, q.z)
+    shop.part('cloth', new T.TubeGeometry(new T.LineCurve3(top, low), 1, 0.008, 7), gilt, 0.55, 0, 0.143)
+    const profile = [
+      [0, -0.19],
+      [0.043, -0.19],
+      [0.037, -0.153],
+      [0.019, -0.082],
+      [0.022, -0.073],
+      [0.016, -0.061],
+      [0.026, -0.04],
+      [0.021, -0.018],
+      [0, 0.006],
+    ]
+    shop.part(
+      'cloth',
+      new T.LatheGeometry(
+        profile.map(([r, h]) => new T.Vector2(r, h)),
+        16
+      ).translate(...low),
+      gilt,
+      0.55,
+      0,
+      0.143
+    )
+  }
 }
 
 // Match the rotation of each chair from an original seat edge (including oblique ones).

@@ -1,14 +1,13 @@
 // Run from web after building: node qa/props.mjs NEW_DIRECTORY [name-or-id]
 // Uses only the local production bundle. Never alters the running user's session.
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { captureWriter } from '../../scripts/capture-budget.mjs'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 
 const [, , out, find = ''] = process.argv
 if (!out) throw Error('Supply a new directory outside the repository')
-await mkdir(out)
-const save = (file, data) => writeFile(join(out, file), data, { flag: 'wx' })
+const save = captureWriter(out)
+
 const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
 let browser
 try {

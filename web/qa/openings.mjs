@@ -56,10 +56,64 @@ async function sightlines(mode) {
           if (area === 'skylight') point.x += 0.154
           samples.push(point.toArray())
         }
-      tests.push({ area, axis, sign, depth, center: pos.toArray(), samples, hits: [] })
+      // An overzealous shell cut can pass all the clear sightlines by
+      // removing the glazing bars too. Probe each bar away from its joints.
+      if (area === 'return') {
+        for (const [u, j] of [
+          [1 / 3, 0.375],
+          [2 / 3, 0.625],
+          [0.5, 0.25],
+          [0.5, 0.5],
+          [0.5, 0.75],
+        ]) {
+          samples.push(a.clone().lerp(b, j).lerp(d.clone().lerp(c, j), u).toArray())
+        }
+      }
+      // Check past the glazing bead. The outboard panes meet another
+      // curved lining up to 680 mm inboard of the outer face.
+      const corner = area === 'stern' && Math.abs(z) > 4.2 && y > 8
+      tests.push({ area, axis, sign, depth: corner ? 0.86 : depth, center: pos.toArray(), samples, hits: [] })
     }
   }
+  // These open grilles have no glass mesh to discover. Probe each gap
+  // through the full thickness of both the frame and the cubicle wall.
+  for (const sign of [-1, 1])
+    for (let bay = 0; bay < 4; bay++) {
+      const x = -19.875 + bay * 2.1
+      const z = sign * 2.54
+      const y = -1.75 + 0.16 * (1 - (z / 7.5) ** 2) + 1.39
+      const samples = []
+      for (let gap = -2.5; gap <= 2.5; gap++)
+        for (const offset of [-0.112, 0.112]) samples.push([x + gap * 0.067, y + offset, z - sign * 0.065])
+      samples.push([x, y, z - sign * 0.065]) // solid centre bar
+      tests.push({ area: 'cockpit', axis: 2, sign, depth: 0.205, center: [x, y, z], samples, hits: [] })
+    }
+  // An open entry port needs headroom through the whole hull. Include
+  // the height of the long external moulding as well as eye level.
+  for (const sign of [-1, 1]) {
+    const z = sign * 6.65
+    const samples = []
+    for (const y of [3.25, 3.86, 4.44, 4.57])
+      for (const x of [2.58, 2.79, 3, 3.21, 3.42]) samples.push([x, y, z])
+    // Both jambs must be detected in the next spatial cell.
+    samples.push([2.34, 4.43, z], [3.66, 4.43, z])
+    tests.push({ area: 'entry', axis: 2, sign, depth: 1.53, center: [3, 4, z], samples, hits: [] })
+    // Above the interior beam the reveal continues out to the carved arch.
+    const high = [2.58, 2.79, 3, 3.21, 3.42].map((x) => [x, 4.71, sign * 6.85])
+    tests.push({
+      area: 'reveal',
+      axis: 2,
+      sign,
+      depth: 1.33,
+      center: [3, 4.71, sign * 6.85],
+      samples: high,
+      hits: [],
+    })
+  }
   const labels = new Map(Object.entries(app.ship?.materials ?? {}).map(([k, m]) => [m, k]))
+  // Bound the broad phase with the actual probe cells. Hard-coded
+  // upper-deck limits would skip the lower grilles and entrances.
+  const byX = new Map()
   const bins = new Map()
   const id = (x, y, z) => x * 10000 + y * 100 + z
   for (const test of tests)
@@ -85,7 +139,13 @@ async function sightlines(mode) {
           r <= Math.floor(Math.max(p[2] + slope * (start - p[k]), p[2] + slope * (end - p[k])));
           r++
         ) {
-          cell[2] = r
+          // Only the bow probes shear the transverse coordinate. Preserve
+          // each traversed Z cell when the ray itself runs athwartships.
+          if (slope) cell[2] = r
+          const range = byX.get(cell[0]) ?? [Infinity, -Infinity]
+          range[0] = Math.min(range[0], cell[1])
+          range[1] = Math.max(range[1], cell[1])
+          byX.set(cell[0], range)
           const key = id(...cell)
           if (!bins.has(key)) bins.set(key, [])
           bins.get(key).push({ p, i, k, u, w, lo, hi, test, slope })
@@ -132,10 +192,11 @@ async function sightlines(mode) {
         c = 3 * (idx ? idx[j + 2] : j + 2)
       const x0 = Math.floor(Math.min(q[a], q[b], q[c])),
         x1 = Math.floor(Math.max(q[a], q[b], q[c]))
-      if (x0 > -16 && x1 < 25) continue
+      const range = x0 === x1 ? byX.get(x0) : null
+      if (x0 === x1 && !range) continue
       const y0 = Math.floor(Math.min(q[a + 1], q[b + 1], q[c + 1])),
         y1 = Math.floor(Math.max(q[a + 1], q[b + 1], q[c + 1]))
-      if (y1 < 5 || y0 > 12) continue
+      if (range && (y1 < range[0] || y0 > range[1])) continue
       const z0 = Math.floor(Math.min(q[a + 2], q[b + 2], q[c + 2])),
         z1 = Math.floor(Math.max(q[a + 2], q[b + 2], q[c + 2]))
       for (let x = x0; x <= x1; x++)
@@ -163,6 +224,28 @@ async function sightlines(mode) {
           }
     }
   })
+  for (const test of tests) {
+    if (test.area === 'cockpit' || test.area === 'entry') {
+      const door = test.area === 'entry'
+      const clear = door ? 20 : 12
+      const found = new Set(
+        test.hits
+          .filter(([i, , depth]) => i >= clear && (door ? Math.abs(depth) > 0.65 : Math.abs(depth) < 0.04))
+          .map(([i]) => i)
+      )
+      test.hits = test.hits.filter(([i]) => i < clear)
+      for (let i = clear; i < test.samples.length; i++)
+        if (!found.has(i)) test.hits.push([i, door ? 'missing jamb' : 'missing grille bar'])
+      continue
+    }
+    if (test.area !== 'return') continue
+    if (test.samples.length !== 17) throw Error('Expected 12 clear lights and five bar samples')
+    const found = new Set(
+      test.hits.filter(([i, , depth]) => i >= 12 && Math.abs(depth) < 0.065).map(([i]) => i)
+    )
+    test.hits = test.hits.filter(([i]) => i < 12)
+    for (let i = 12; i < 17; i++) if (!found.has(i)) test.hits.push([i, 'missing glazing bar'])
+  }
   return tests
 }
 
@@ -235,27 +318,40 @@ try {
       )
     }
     assert(readings.qd.median > -43, 'Quarterdeck too quiet')
-    const results = await page.evaluate(sightlines, mode)
-    for (const [area, count] of Object.entries({
-      stern: 27,
-      return: 18,
-      helm: 10,
-      bow: 6,
-      skylight: 2,
-      partition: 20,
-    }))
-      assert.equal(results.filter((t) => t.area === area).length, count, area)
-    const failures = results.filter((t) => t.hits.length)
-    console.log(
-      mode,
-      results.length,
-      'lights',
-      results.reduce((n, t) => n + t.samples.length, 0),
-      'segments',
-      failures.length,
-      'blocked'
-    )
-    assert.deepEqual(failures, [])
+    // The spawn camera otherwise exercises only one index stream per cell.
+    for (const tier of mode === 'aboard' ? ['full', 'low'] : ['desktop']) {
+      if (mode === 'aboard')
+        await page.evaluate((key) => {
+          const app = window.aboard
+          app.renderer.setAnimationLoop(null)
+          for (const cell of app.game.cells) if (cell.type === 'cell') cell.mesh.geometry.index = cell[key]
+        }, tier)
+      const results = await page.evaluate(sightlines, mode)
+      for (const [area, count] of Object.entries({
+        stern: 27,
+        return: 18,
+        helm: 10,
+        bow: 6,
+        skylight: 2,
+        partition: 12,
+        cockpit: 8,
+        entry: 2,
+        reveal: 2,
+      }))
+        assert.equal(results.filter((t) => t.area === area).length, count, area)
+      const failures = results.filter((t) => t.hits.length)
+      console.log(
+        mode,
+        tier,
+        results.length,
+        'lights',
+        results.reduce((n, t) => n + t.samples.length, 0),
+        'segments',
+        failures.length,
+        'blocked'
+      )
+      assert.deepEqual(failures, [])
+    }
   }
 } finally {
   await browser?.close()

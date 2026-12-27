@@ -5,7 +5,7 @@ import * as T from 'three/webgpu'
 // win. Sample asynchronously, never put a queue barrier in the frame loop.
 export function telemetry(renderer, resize) {
   const timer = new T.GPUTimer(renderer),
-    m = { gpu: null, cpu: 0, profile: false, auto: true, scale: 1, samples: 0 }
+    m = { gpu: null, cpu: 0, profile: false, auto: true, target: 60, scale: 1, samples: 0 }
   let active = false,
     pending = false,
     disabled = false,
@@ -70,10 +70,11 @@ export function telemetry(renderer, resize) {
     if (!m.auto || paused || t < cooldown || document.hidden || m.profile || i % 15) return
     const ms = m.gpu ?? elapsed
     average = average ? 0.85 * average + 0.15 * ms : ms
+    const deadline = 1000 / m.target
     budget =
-      average > 21
+      average > deadline * 1.26
         ? Math.max(0, budget) + 1
-        : average < (m.gpu === null ? 17.5 : 13)
+        : average < deadline * (m.gpu === null ? 1.05 : 0.78)
           ? Math.min(0, budget) - 1
           : 0
     if (budget > 6 || budget < -16) {
@@ -91,13 +92,14 @@ export function telemetry(renderer, resize) {
 export function stabilize(sun) {
   const axis = new T.Vector3()
   const size = uniform(sun.shadow.mapSize)
+  const filterWidth = uniform(1.26)
   // Fixed separable tent weights, with bilinear depth comparison at each tap.
   // No screen-space random rotation on narrow window bars or bright jambs.
   sun.shadow.filterNode = ({ depthTexture, shadowCoord }) => {
     let sum = float(0)
     for (const x of [-1, 0, 1])
       for (const y of [-1, 0, 1]) {
-        const uv = shadowCoord.xy.add(vec2(x * 1.26, y * 1.26).div(size))
+        const uv = shadowCoord.xy.add(vec2(x, y).mul(filterWidth).div(size))
         const w = (x ? 1 : 2) * (y ? 1 : 2)
         sum = sum.add(
           texture(depthTexture, uv)
@@ -114,6 +116,7 @@ export function stabilize(sun) {
     const target = sun.target.position,
       shadow = sun.shadow
     axis.subVectors(sun.position, target).normalize()
+    filterWidth.value = shadow.camera.right === 40 ? 0.38 : 1.26
     const pitch = (2 * shadow.camera.right) / shadow.mapSize.x
     const key = [pitch, ...axis.toArray(), ...target.toArray(), cut, flags].join(',')
     shadow.needsUpdate = !!running || key !== last || shadow.needsUpdate

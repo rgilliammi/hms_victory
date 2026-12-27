@@ -45,6 +45,7 @@ export function rendererMenu(detail) {
 
 // Swell and cloud sliders store tenths. Presets preserve the current wind direction.
 export const presets = {
+  raking: { wind: 13, swell: 10, time: 960, cloud: 10, sunOffset: 88 },
   fair: { wind: 13, swell: 10, time: 840, cloud: 10 },
   gold: { wind: 11, swell: 9, time: 1030, cloud: 9 },
   storm: { wind: 38, swell: 40, time: 990, cloud: 20 },
@@ -53,7 +54,7 @@ export const presets = {
   squall: { wind: 19, swell: 25, time: 1038, cloud: 13 },
 }
 export function setWeather(name, refresh) {
-  for (const [key, value] of Object.entries(presets[name])) {
+  for (const [key, value] of Object.entries({ sunOffset: 0, ...presets[name] })) {
     const input = document.getElementById('s-' + key)
     input.value = value
     refresh?.(input)
@@ -64,6 +65,7 @@ export function readWeather() {
   return {
     wind: value('wind'),
     dir: value('wdir'),
+    sunOffset: value('sunOffset'),
     swell: value('swell') / 10,
     time: value('time'),
     cloud: value('cloud') / 10,

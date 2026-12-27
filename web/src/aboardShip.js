@@ -1,6 +1,9 @@
+import { carriageShade, gunFittings } from './gunBay.js'
+import { bindTackle, drawTackle, looseFall } from './gunLines.js'
 import { northAngle, compassFace } from './bearing.js'
 import { compressedMaps } from './compressedMaps.js'
 import * as T from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Voyage } from './voyage.js'
 import { Walker, loadSolid } from './walk.js'
 import { companionways } from './ladders.js'
@@ -55,7 +58,10 @@ async function stream(url) {
     return target
   }
 }
-function rig(scene, src, count, material) {
+function rig(scene, src, count, material, guns) {
+  const start = bindTackle(guns, src)
+  const slots = []
+  const buffers = new Map()
   const bins = new Map()
   for (let i = 0; i < count; i++) {
     const k = i * 13,
@@ -63,12 +69,18 @@ function rig(scene, src, count, material) {
       tag = level > 3 ? 4 : level
     const bin = bins.get(tag) ?? []
     bins.set(tag, bin)
+    if (i >= start) slots.push([tag, bin.length])
     for (let j = 0; j < 13; j++) bin.push(src[k + j])
   }
+  // A negative runtime dye encodes the natural hemp run without a new vertex stream.
+  looseFall(guns, (a, b, run) =>
+    bins.get(0).push(a.x, a.y, a.z, 0.012, b.x, b.y, b.z, 0, 0, 1, 0, 0, -4 - run)
+  )
   const groups = []
   for (const [h, list] of bins) {
     const g = new T.InstancedBufferGeometry()
     const a = new T.InstancedInterleavedBuffer(new Float32Array(list), 13)
+    buffers.set(h, a)
     g.setAttribute('position', new T.Float32BufferAttribute([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, 1, 0], 3))
     g.setIndex([0, 1, 2, 0, 2, 3])
     for (const [id, n, off] of [
@@ -84,8 +96,136 @@ function rig(scene, src, count, material) {
     scene.add(o)
     groups.push({ o, h })
   }
-  return groups
+  const writer = (offset) => ({
+    setXYZ(i, x, y, z) {
+      const [tag, index] = slots[i - start],
+        a = buffers.get(tag).array
+      a[index + offset] = x
+      a[index + offset + 1] = y
+      a[index + offset + 2] = z
+    },
+  })
+  const first = writer(0),
+    last = writer(4)
+  const ranges = new Map()
+  for (const [tag, index] of slots) if (!ranges.has(tag)) ranges.set(tag, index)
+  return {
+    ropes: groups,
+    tackle() {
+      drawTackle(guns, first, last, (i, run) => {
+        const [tag, index] = slots[i - start]
+        buffers.get(tag).array[index + 12] = -4 - run
+      })
+      for (const [tag, index] of ranges) {
+        const a = buffers.get(tag)
+        a.clearUpdateRanges()
+        a.addUpdateRange(index, a.array.length - index)
+        a.needsUpdate = true
+      }
+    },
+  }
 }
+// Retain print detail without loading desktop scans or quantising paper
+// into the desk. Only request a small preview on approach to its cabin.
+const printUrls = import.meta.glob('./materials/folios/*.webp', {
+  eager: true,
+  query: '?url',
+  import: 'default',
+})
+function cabinDetails(scene, data, day) {
+  const objects = [],
+    papers = new Map(),
+    loader = new T.TextureLoader()
+  function attach(mesh) {
+    const g = mesh.geometry
+    g.computeBoundingSphere()
+    g.computeBoundingBox()
+    objects.push(mesh)
+    scene.add(mesh)
+  }
+  for (const [key, w, h, grid] of data.prints ?? []) {
+    const g = new T.PlaneGeometry(1, 1, w, h)
+    const p = g.attributes.position
+    for (let j = 0; j < p.array.length; j++) p.array[j] = grid[j] * 0.0001
+    g.computeVertexNormals()
+    if (!papers.has(key)) {
+      const m = new T.MeshBasicMaterial({
+        side: T.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -2,
+      })
+      m.userData.print = key
+      papers.set(key, m)
+    }
+    const page = new T.Mesh(g, papers.get(key))
+    page.name = 'Printed sheet'
+    attach(page)
+  }
+  // Combine glass by room. Never draw a floating cork when the full
+  // refractive desktop pass is absent. The solid fill is in the hull cells.
+  const rooms = new Map()
+  for (const { x, y, z, r, h, tint, profile, type } of data.vessels ?? []) {
+    const zone = Math.floor(y / 2) + '/' + Math.floor(x / 5)
+    if (!rooms.has(zone)) rooms.set(zone, [])
+    const path = profile.map(([a, b]) => new T.Vector2(a * r, b * h))
+    if (type === 'decanter')
+      path.push(new T.Vector2(0.011, h + 0.011), new T.Vector2(0.023, h + 0.026), new T.Vector2(0, h + 0.045))
+    const g = new T.LatheGeometry(path, 18).translate(x, y, z)
+    const col = new T.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3)
+    for (let j = 0; j < col.count; j++) col.setXYZ(j, ...tint)
+    g.setAttribute('color', col)
+    rooms.get(zone).push(g)
+  }
+  const glass = new T.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    vertexColors: true,
+    uniforms: { day },
+    vertexShader: `varying vec3 tint,N,V;
+ void main(){
+ vec4 p=modelViewMatrix*vec4(position,1.);
+ tint=color; N=normalMatrix*normal; V=-p.xyz;
+ gl_Position=projectionMatrix*p;
+ }`,
+    fragmentShader: `uniform float day; varying vec3 tint,N,V;
+ void main(){
+ vec3 n=normalize(N),eye=normalize(V);
+ float edge=pow(1.-clamp(abs(dot(n,eye)),0.,1.),3.);
+ vec3 r=reflect(-eye,n);
+ float glint=pow(max(0.,1.-abs(abs(r.x)-.47)),25.)*smoothstep(-.75,.15,r.y);
+ glint+=.55*pow(max(0.,1.-abs(r.x+.82)),28.);
+ vec3 c=tint*(.135+.26*day)+vec3(.29,.32,.36)*edge+vec3(.84,.76,.6)*glint;
+ gl_FragColor=vec4(c,clamp(.255+.50*edge+.51*glint,0.,.94));
+ #include <colorspace_fragment>
+ }`,
+  })
+  for (const geos of rooms.values()) {
+    const mesh = new T.Mesh(mergeGeometries(geos), glass)
+    mesh.name = 'Vessel glass'
+    mesh.renderOrder = 2
+    attach(mesh)
+  }
+  return (eye, brightness) => {
+    for (const mesh of objects) {
+      const sphere = mesh.geometry.boundingSphere
+      // Adjacent cabins stack within a few metres of the eye. Test the
+      // vertical extent separately so hidden floors never request a scan.
+      const box = mesh.geometry.boundingBox
+      mesh.visible = eye.y < box.max.y + 1.95 && eye.y > box.min.y - 1.32 && sphere.distanceToPoint(eye) < 10
+      if (!mesh.visible || mesh.material === glass) continue
+      const m = mesh.material
+      if (!m.map) {
+        m.map = loader.load(printUrls['./materials/folios/' + m.userData.print + '.webp'])
+        m.map.colorSpace = T.SRGBColorSpace
+        m.map.anisotropy = 4
+        m.needsUpdate = true
+      }
+      m.color.setScalar(0.17 + 0.42 * brightness)
+    }
+  }
+}
+
 export async function fit(scene, progress, renderer) {
   const pool = compressedMaps(renderer, true)
   const bones = Array.from({ length: 16 }, matrix),
@@ -146,6 +286,7 @@ export async function fit(scene, progress, renderer) {
     glazing.renderOrder = 1
     scene.add(glazing)
   }
+  const detail = cabinDetails(scene, data, light.uniforms.day)
   const walker = new Walker(bits, upper)
   J.bones.forEach((key, i) => (B[key] = i))
   for (const [key, s] of Object.entries(data.sails)) {
@@ -270,11 +411,23 @@ export async function fit(scene, progress, renderer) {
     cells.push({ mesh, type, level: Number(key), box, full, low })
     if (++index % 12 === 0) progress(15 + (75 * index) / data.parts.length)
   }
-  const ropes = rig(scene, await read(Float32Array, data.ropes * 13), data.ropes, light.rope)
+  const contacts = carriageShade(T, scene, guns)
+  const fittings = new T.InstancedMesh(gunFittings(T), light.material('gun/detail'), guns.length)
+  fittings.frustumCulled = false
+  fittings.instanceMatrix.setUsage(T.DynamicDrawUsage)
+  scene.add(fittings)
+  batteries.push({ mesh: fittings, list: guns.filter((g) => g.k === 'gun') })
+  const { ropes, tackle } = rig(
+    scene,
+    await read(Float32Array, data.ropes * 13),
+    data.ropes,
+    light.rope,
+    guns
+  )
   parts.rudderAxis = V(...J.rudder[1])
     .sub(V(...J.rudder[0]))
     .normalize()
-  const ship = { root: new T.Group(), J, sails, guns, lids, parts, node, B, tackle() {} }
+  const ship = { root: new T.Group(), J, sails, guns, lids, parts, node, B, tackle }
   const sim = new Voyage(ship, wave, bones, simSD)
   const face = new T.CanvasTexture(compassFace())
   face.colorSpace = T.SRGBColorSpace
@@ -317,6 +470,7 @@ export async function fit(scene, progress, renderer) {
     for (let i = 0; i < n; i++) sim.step(dt / n)
     sim.pose(dt)
     for (const card of cards) card.rotation.y = northAngle(sim.yaw)
+    detail(eye, Number(day))
     cardMat.color.setScalar(0.18 + 0.66 * Number(day))
 
     for (const s of Object.values(sails)) {
@@ -377,6 +531,7 @@ export async function fit(scene, progress, renderer) {
       for (const g of list) {
         delta.setFromMatrixPosition(g.live).sub(eye)
         const distance = delta.length()
+
         if (Math.abs(delta.y) > (top ? 2.2 : 1.63) && distance > 3.55) continue
         if (views?.length) {
           bounds
@@ -393,8 +548,9 @@ export async function fit(scene, progress, renderer) {
       mesh.visible = count !== 0
       mesh.instanceMatrix.needsUpdate = true
     }
+    contacts(eye)
     light.update(sim, eye, day, dt)
     if (deck < 2) light.sea.visible = false
   }
-  return { surfaceStats: pool.stats, ship, sim, walker, stairs, levelAt, levels, beam, update, light }
+  return { surfaceStats: pool.stats, cells, ship, sim, walker, stairs, levelAt, levels, beam, update, light }
 }

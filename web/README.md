@@ -1,5 +1,7 @@
 # Viewer development
 
+For asset changes use the [studio and independent review guide](qa/art-review.md) and [installed material comparisons](qa/material-lab.md).
+
 See the [main README](../README.md) for startup, controls and renderer options. Vite serves the application from this directory. The Python launcher serves the latest production build.
 
 ## Architecture
@@ -71,7 +73,7 @@ Keep furniture dimensions shared between the surface, trim, cloth and supports. 
 
 ## Opening and sound checks
 
-After building, run `npm run inspect` in web with Chrome installed and WebGPU available. This checks both walkthroughs. It samples clear paths across 83 glazed openings per model, including angled roundhouse windows and the skylight. Failures report the aperture centre, sample index and blocking batch. This covers static opaque shell geometry. Check both faces visually for reflections, frame alignment, dynamic occlusion and interaction prompts.
+After building, run `npm run inspect` in web with Chrome installed and WebGPU available. This checks both walkthroughs. It tests 87 groups of sightlines in the desktop model and each portable detail level. These cover 75 glazed openings, eight cockpit grilles and two entry ports at both walking height and the upper reveal. Control rays must hit the central grille bars and both door jambs, so silently skipping those parts of the ship fails the check. Failures report the aperture centre, sample index and blocking batch. This covers static opaque shell geometry. Check both faces visually for reflections, frame alignment, dynamic occlusion and interaction prompts.
 
 The same command meters the final compressor output at each gangway, on the quarterdeck and inside the cabin. Values are median and lower-decile RMS in dBFS over short windows. Both gangways must stay above −42 dBFS at the lower decile and exceed the cabin median by 5 dB. Also listen while walking through the entry port and turning to face the hull. Check stereo direction, wave variation, wind and sea sliders, and the change in shelter without altering device volume.
 
@@ -105,6 +107,75 @@ Under **Sails**, use Make all sail and enable Studding sails to extend the fore 
 The coral triangle on the helm display marks true north. The blue arrow indicates wind. Both walkthroughs use a starting heading of 077°. Set a new course to watch the three compass cards follow the heading. These are simulated true bearings without magnetic deviation.
 
 The WebGPU smoke test exercises the study views, sail extensions, heading agreement, day and night lighting and muzzle particles. For visual review, also watch the entry port during a broadside and sweep wind direction after several minutes at sea.
+
+## Lighting inspection and reference renders
+
+Build first. From web, capture the same middle-battery camera and generate a Blender reference in a dedicated Python environment with NumPy and bpy. The Blender script clears its own background scene. Run it as a separate process.
+
+```sh
+node qa/bay.mjs ../../study --study
+python -B qa/bay-cycles.py ../../study
+node qa/bay.mjs ../../channels --channels
+python -B qa/light-check.py ../../channels
+node qa/bay.mjs ../../gallery --gallery
+node qa/bay.mjs ../../late --gallery --rake
+node qa/bay.mjs ../../underway --gallery --underway
+node qa/bay.mjs ../../profiles --trial
+node qa/bay.mjs ../../cost --mode=reflection --bench
+node qa/bay.mjs ../../sun --study --rake
+python -B qa/bay-cycles.py ../../sun --neutral
+python -B qa/bay-cycles.py ../../sun --sky
+node qa/bay.mjs ../../sky --study --rake --sky
+python -B qa/bay-detail.py
+python -B qa/bay-cycles.py ../../sun
+```
+
+The trial locks exposure and varies the sun and gunports. Add `--mode=standard` to run one desktop profile. The benchmark varies reflection, AO and sampling costs. The raking study uses the Weather panel's Raking light preset at 16:00 (+88 degrees). For the opposite gallery side the harness defaults to -64 degrees. Pass `--gallery --rake --sun=-47` to move the reflection off the centre of the gangway. Compare the same rotation on both builds when assessing changes to lighting. Gallery captures allow eye adaptation. `--underway` captures the nine on-board views first, then sails for ten simulated seconds to develop the wake before capturing the three exterior views. The report records the simulation time and speed for each shot. Auto target adjusts adaptive resolution for 30, 60 or 90 fps. It does not limit the frame rate or change fixed resolution.
+
+For a skylight comparison, pair the Cycles sky image with the WebGPU sky study. The latter hides the directional light but retains ambient sky, port bounce approximations and lamp contributions. The detail script uses Blender mesh and ray queries to print the six rope sectors and beam bevel midpoint used by the viewer. Rerun after changing the strand lay or timber profile.
+
+To regenerate the oak map, put the Poly Haven 2K JPGs for Oak Veneer 01 (diff, nor_gl and rough, original filenames) together in a source folder. Run `python -B ../scripts/aboard/oak.py ../../source ../../sawn.webp 1024` with NumPy and Pillow. The RG channels store amplified normal slopes, B carries grain and A carries roughness. Keep this texture in linear data space. For the denser offline transport comparison use `python -B ../scripts/aboard/transport.py ../../dense --dense` with NumPy, SciPy and Numba. Omit the switch to reproduce the regular sampling budget.
+
+Use fresh sibling output directories outside Git. The Pillow check flags blank outputs and excessive additive fill on the overhead, gun and deck at this fixed camera. The study writes a cropped binary mesh from the running viewer, a camera report and eight diagnostic frames. The channels option skips the mesh. Gallery renders twelve named views at 1672 x 941. Run each mode separately.
+
+For interactive WebGPU inspection, add `&inspectLight` to `?render=standard`, then set `victory.ship.inspection.value` in the developer console. Zero restores the normal image. The other values show the following contributions.
+
+| Value | Output |
+| --- | --- |
+| 1 | Surface colour before lighting |
+| 2 | View-space normal |
+| 3 | Roughness |
+| 4 | Material ambient occlusion |
+| 5 | Emissive channel including extra fill, window reflections and lamps |
+| 6 | Direct diffuse and specular |
+| 7 | Indirect diffuse and specular including the ship-local light field |
+| 8 | Indirect specular only, including room reflections |
+
+These are display previews with exposure and postprocessing. The shared ship materials and line shader participate. Independent effects, sky, sea and custom artwork keep their normal colours. Use this to find lighting imbalances. Do not add pixel values together to reconstruct radiance.
+
+Cycles uses the live projection and ship-local camera, vertex stock colours and approximate finish groups. It substitutes round curves for the lines and a fixed oblique sun and open sky for the simulation. The cropped shell can admit light from beyond the cut. This tests occlusion and daylight falloff without the viewer's baked illumination, lamps or weathering. The export is disposable and stays outside Git.
+
+## Middle battery review
+
+From web, build the viewer, then run the following with Chrome and WebGPU. Use two new sibling folders outside Git, rebuilding the viewer after making the change. The comparison uses Python with NumPy and Pillow.
+
+```sh
+node qa/bay.mjs ../../before
+# After editing and rebuilding
+node qa/bay.mjs ../../candidate
+python -B qa/bay-review.py ../../before ../../candidate
+node qa/bay.mjs ../../walk --route
+```
+
+Open candidate.html beside the two runs. The report links the original JPEGs. Keep both runs until the review is complete. It checks the recorded camera transforms, simulation time, quality, frame hashes and dimensions. The tile ranking combines luminance, edge and colour changes in display space. Inspect the strongest changes visually. Also check the full-resolution starboard battery at the gun, fire bucket, breeching, tackle, knees and doorway. Review both sun directions. A wide shot alone can hide a smooth casting, detached rope, flat leather or clipped glint. A large difference can be a repair. The frame intervals include browser pacing, so use draw counts and triangles alongside a hardware profile.
+
+The optional route samples nine camera positions, revisits eight in reverse order and adds two low-light views. It bypasses player collision. Portable uses its dusk setting for both low-light frames. Check actual walking separately. The [interior plan](../docs/interior-plan.md) describes the evidence and review boundaries.
+
+## Ship lighting
+
+Run `python -B scripts/aboard/transport.py OUTDIR` from the repository root with NumPy, SciPy and Numba. Choose a new directory outside Git. The baker reads the current walkable shell and visibility survey. Review the resulting `transport.bin` before promoting it into `web/src/materials`. Rebuild after changes to bulkheads, ports or the survey.
+
+The static shell supplies two diffuse bounces and 448 low-resolution octahedral room probes in two roughness bands. The shaders weight daylight and lantern responses separately. Moving objects and changing port lids do not update the baked geometry. WebGPU packs the data beside visibility to conserve bindings. WebGL 2 uses two smaller volumes. The optional inspection pass includes indirect specular light from both local probes and the environment.
 
 ## Capture storage
 

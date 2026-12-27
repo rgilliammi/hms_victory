@@ -1,4 +1,5 @@
-import { leafCenter, leafWidth } from './cabinFit.js'
+import { finishes } from './finishes.js'
+import { cotShell, leafCenter, diningLinen, diningSurface } from './cabinFit.js'
 import { hatches, buildGrate } from './hatches.js'
 import { curtains } from './applied.js'
 import yardData from './materials/yard.json'
@@ -87,7 +88,15 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
   replaceParts(painted, trim, (b) => {
     const [x, y, z] = b.mid,
       [w, h, d] = b.size
-    if (Math.abs(z) > 0.015 || w < 0.202 || w > 0.24 || h < 1.5 || h > 2.5 || d > 0.24) return false
+    if (
+      Math.abs(z) > 0.015 ||
+      w < 0.202 ||
+      w > 0.24 ||
+      h < 1.5 ||
+      h > (near(w, 0.225) && near(d, 0.214) && b.lo[1] < -1.43 ? 3.28 : 2.5) ||
+      d > 0.24
+    )
+      return false
     const base = b.lo[1]
     const c = y < 0 ? blue : dark
     box(x, base + 0.16, 0, 0.205, 0.32, 0.205, c)
@@ -142,7 +151,7 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
           }
           box(x, y - 0.044, q, 0.62, 0.049, 0.077, oak)
         }
-        for (const side of [-1, 1]) box(x + side * 0.308, y - 0.008, z, 0.012, 0.036, 2.0, oak)
+        // The eased tabletop now includes the edge strip in its outer width.
         stats.messes++
       }
     }
@@ -150,10 +159,22 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 256
   const ctx = canvas.getContext('2d')
-  ctx.fillStyle = ctx.strokeStyle = '#e3bc67'
-  ctx.font = 'italic bold 98px Georgia'
-  ctx.textAlign = 'center'
-  ctx.fillText('GR', 128, 205)
+  ctx.fillStyle = ctx.strokeStyle = '#d6a853'
+  // Interlaced brush strokes below the crown, with a long returning tail.
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  for (const [weight, stroke] of [
+    [9, 'M139 143 C154 108 110 104 81 132 C52 159 49 209 90 206 C113 204 130 181 134 164'],
+    [5, 'M103 167 Q128 160 153 164 M134 164 C123 206 105 228 78 226 C53 225 45 211 56 204'],
+    [
+      8,
+      'M107 204 C141 205 147 120 172 119 M128 132 C175 95 220 116 197 148 C187 161 163 167 145 165 C185 162 165 219 201 207',
+    ],
+    [4, 'M201 207 Q211 201 204 194 M64 150 Q57 171 74 170 Q85 168 81 158 M145 165 C99 187 90 157 108 152'],
+  ]) {
+    ctx.lineWidth = weight
+    ctx.stroke(new Path2D(stroke))
+  }
   ctx.lineWidth = 6
   ctx.beginPath()
   ctx.moveTo(84, 84)
@@ -168,6 +189,20 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
   ctx.fillRect(82, 91, 92, 6)
   ctx.fillRect(125, 3, 6, 22)
   ctx.fillRect(117, 9, 22, 5)
+  ctx.lineWidth = 3
+  for (const s of [-1, 1]) {
+    ctx.beginPath()
+    ctx.moveTo(128, 25)
+    ctx.bezierCurveTo(128 + s * 35, 11, 128 + s * 32, 58, 128 + s * 18, 82)
+    ctx.stroke()
+    for (let i = 1; i <= 5; i++) {
+      ctx.beginPath()
+      ctx.arc(128 + s * i * 8, 78, 2.6, 0, 2 * Math.PI)
+      ctx.fill()
+    }
+  }
+  // Small losses in the painted stamp, stable across recaptures.
+  for (let i = 0; i < 280; i++) ctx.clearRect((i * 83) % 256, (i * i * 17 + i * 31) % 251, 2, 2)
   const map = new T.CanvasTexture(canvas)
   map.colorSpace = T.SRGBColorSpace
   map.anisotropy = 8
@@ -189,16 +224,28 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
         [0.088, 0.027],
         [0, 0.027],
       ],
-      pitch,
+      [0.032, 0.023, 0.021],
       'paint',
       48
     )
+    // Rotate the leather, handle and brass lugs together about the hook.
+    const turn = across ? Math.PI / 2 : Math.sign(z) * (0.095 + 0.2 * Math.sin(7 * x))
     for (const s of [-1, 1]) {
-      rod([x, y + 0.413, z], [x + s * 0.123, y + 0.235, z], 0.011, iron)
-      rod([x + s * 0.115, y + 0.243, z], [x + s * 0.143, y + 0.243, z], 0.009, bronze, 'metal')
-      ring(x + s * 0.126, y + 0.245, z, 0.019, 0.004, bronze, Math.PI / 2)
-      const g = new T.CylinderGeometry(0.128, 0.109, 0.155, 16, 1, true, s < 0 ? Math.PI - 0.68 : -0.68, 1.36)
-      if (across) g.rotateY(Math.PI / 2)
+      const at = (r, h) => [x + s * r * Math.cos(turn), y + h, z - s * r * Math.sin(turn)]
+      rod([x, y + 0.413, z], at(0.129, 0.243), 0.011, iron)
+      rod(at(0.115, 0.243), at(0.143, 0.243), 0.009, bronze, 'metal')
+      ring(...at(0.132, 0.245), 0.019, 0.004, bronze, Math.PI / 2 + turn)
+      const g = new T.CylinderGeometry(
+        0.128,
+        0.1055,
+        0.155,
+        24,
+        1,
+        true,
+        s < 0 ? Math.PI - 0.68 : -0.68,
+        1.36
+      )
+      g.rotateY(turn)
       labels.push(g.translate(x, y + 0.143, z))
     }
     ring(x, y + 0.426, z, 0.024, 0.005, iron, Math.PI / 2)
@@ -212,18 +259,18 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
         [0.075, 0.046, 0.026],
         'paint'
       )
-    for (let i = 0; i < 12; i++) {
-      const a = (i * Math.PI) / 6
-      add(
-        new T.IcosahedronGeometry(0.004, 0).translate(
-          x + 0.101 * Math.cos(a),
-          y + 0.019,
-          z + 0.101 * Math.sin(a)
-        ),
-        bronze,
-        'metal'
-      )
-    }
+    for (const [h, r] of [
+      [0.019, 0.101],
+      [0.259, 0.137],
+    ])
+      for (let i = 0; i < 20; i++) {
+        const a = (i * Math.PI) / 10 + turn
+        add(
+          new T.IcosahedronGeometry(0.0036, 0).translate(x + r * Math.cos(a), y + h, z + r * Math.sin(a)),
+          bronze,
+          'metal'
+        )
+      }
     stats.buckets++
   }
   function rack(x0, x1, y, z, spacing) {
@@ -407,40 +454,22 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
     }
   )
   for (const s of [-1, 1]) {
-    const y = deckY(-23.6, 5.1, 2.8)
+    const y = deckY(-23, 5.1, 2.8)
     for (let i = -1; i < 2; i++) {
       const z = s * 2.8 + i * 0.417
       for (const [h, H] of [
         [0.36, 0.564],
         [0.766, 0.167],
       ]) {
-        box(-23.315, y + h, z, 0.025, H, 0.39, dark)
-        box(-23.298, y + h, z, 0.021, H - 0.055, 0.34, [0.168, 0.038, 0.012])
+        box(-22.715, y + h, z, 0.025, H, 0.39, dark)
+        box(-22.698, y + h, z, 0.021, H - 0.055, 0.34, [0.168, 0.038, 0.012])
         const a = h === 0.36 ? y + 0.55 : y + h
-        ring(-23.263, a, z, 0.027, 0.004, bronze, Math.PI / 2)
-        rod([-23.3, a + 0.025, z], [-23.26, a + 0.025, z], 0.008, bronze, 'metal')
+        ring(-22.663, a, z, 0.027, 0.004, bronze, Math.PI / 2)
+        rod([-22.7, a + 0.025, z], [-22.66, a + 0.025, z], 0.008, bronze, 'metal')
       }
     }
   }
-  // Linen falls, with a curved hem and stitched border.
-  for (const s of [-1, 1]) {
-    const y = deckY(-21.5, 5.1) + 0.78
-    const g = new T.PlaneGeometry(leafWidth - 0.042, 0.22, 100, 8),
-      p = g.attributes.position
-    for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i),
-        d = 0.11 - p.getY(i)
-      p.setXYZ(
-        i,
-        x + leafCenter,
-        y - d + Math.sin(x * 9) * d * 0.035,
-        s * (0.697 + 0.008 * Math.sin(41 * x) + d * 0.033)
-      )
-    }
-    g.computeVertexNormals()
-    add(g, white, 'cloth')
-    box(leafCenter, y, s * 0.672, leafWidth - 0.042, 0.011, 0.081, white, 'cloth')
-  }
+
   // Fit the Blender cloth bake to the original attachment points.
   const fabric = inside.find((o) => o.material === M.cloth).geometry
   const textiles = components(fabric)
@@ -467,6 +496,40 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
   const slingBodies = textiles.filter((b) => near(b.size[0], 1.944) && near(b.size[2], 0.66))
   const berths = textiles.filter((b) => selectSize(b.size, 1.9, 0.34, 0.72))
   const remove = new Set([...slingBodies, ...berths])
+  const tablecloth = textiles.find(
+    (b) =>
+      Math.abs(b.mid[0] - leafCenter) < 0.015 &&
+      Math.abs(b.mid[1] - 7.033) < 0.003 &&
+      Math.abs(b.size[2] - 1.3) < 0.005 &&
+      b.size[0] > 3
+  )
+  if (tablecloth) {
+    remove.add(tablecloth)
+    const { point, count, rows } = diningLinen(linen.damask)
+    // Keep the top flat under the plate feet. Split the normal at the
+    // rolled edge so the vertical folds cannot shade across a place setting.
+    const cap = [],
+      faces = []
+    for (let i = 0; i < count; i++) cap.push(...point(i, 0))
+    cap.push(leafCenter, diningSurface, 0)
+    for (let i = 0; i < count; i++) faces.push(count, (i + 1) % count, i)
+    const top = new T.BufferGeometry()
+    top.setAttribute('position', new T.Float32BufferAttribute(cap, 3))
+    top.setIndex(faces)
+    top.computeVertexNormals()
+    const damask = (geo) => part('cloth', geo, [0.683, 0.652, 0.566], finishes.damask[0], 0, sky)
+    damask(top)
+    const skirt = patch(count, rows, (_, __, k) => point(k % (count + 1), Math.floor(k / (count + 1))))
+    damask(skirt)
+    for (const j of [rows - 1, rows]) {
+      const hem = Array.from({ length: count }, (_, i) => V(...point(i, j)))
+      add(
+        new T.TubeGeometry(new T.CatmullRomCurve3(hem, true), count, 0.0019, 5, true),
+        j === rows ? white : sewing,
+        'cloth'
+      )
+    }
+  }
   for (const b of slingBodies) {
     const [x, y, z] = b.mid,
       full = b.size[1] > 0.305
@@ -551,10 +614,27 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
             : bone
     const lift = (t) => 0.061 * t * t - 0.059
     const ticking = [0.574, 0.471, 0.329]
+    const admiral = Math.abs(x + 16.9) < 0.01 && Math.abs(z - 3.4) < 0.01
+    const shell = cotShell(yardData.linen, x, y, z)
+    const { cols, rows } = shell
+    const across = admiral ? 48 : 24
+    const along = admiral ? 144 : 48
+    // Shallow channels meet in a diamond pattern on the red quilt.
+    const loft = (u, v) => {
+      if (!admiral) return 0
+      const a = 14 * u + 0.045 * Math.sin(v * 5),
+        b = 5 * v + 0.05 * Math.sin(u * 8)
+      return (
+        0.008 *
+        Math.sqrt(Math.abs(Math.sin(Math.PI * (a + b)) * Math.sin(Math.PI * (a - b)))) *
+        Math.min(1, 30 * u, 30 * (1 - u), 14 * v, 14 * (1 - v))
+      )
+    }
     const top = (u, v) => [
       x + u * 1.888 - 0.944,
       y +
         0.211 +
+        loft(u, v) +
         lift(2 * u - 1) -
         0.031 * (2 * v - 1) ** 4 +
         0.006 * Math.sin(41 * u + 7 * v) * Math.sin(13 * v) -
@@ -562,13 +642,9 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
         0.006 * Math.sin(23 * v + u) * Math.sin(11 * u),
       z + 0.688 * (v - 0.5),
     ]
-    add(patch(74, 36, top), quilt, 'cloth')
+    add(patch(along, across, top), quilt, 'cloth')
     for (const s of [-1, 1]) {
-      const [cols, rows, linen] = yardData.linen
-      const panel = (i) => {
-        const [along, fold, drop] = linen[i]
-        return [x + along, y + 0.183 + drop, z + s * (0.36 + fold)]
-      }
+      const panel = (i) => shell.side(s, i % (cols + 1), Math.floor(i / (cols + 1)))
       add(
         patch(cols, rows, (_, v, i) => panel(i)),
         ticking,
@@ -580,52 +656,67 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
           0.004,
           sewing
         )
+      // Shape the rolled edge between exactly the same vertices as the
+      // quilt and the side seam, including the two narrow corner gussets.
+      const rolled = (u, v) => {
+        const w = u * cols,
+          i = Math.min(cols - 1, Math.floor(w))
+        const a = top(u, s < 0 ? 0 : 1)
+        const b = shell.side(s, i, 0),
+          c = shell.side(s, i + 1, 0)
+        return a.map(
+          (q, k) =>
+            q + v * (b[k] + (w - i) * (c[k] - b[k]) - q) + (k === 1 ? 0.009 * Math.sin(v * Math.PI) : 0)
+        )
+      }
+      add(patch(along, 4, rolled), quilt, 'cloth')
       add(
-        patch(40, 4, (u, v) => {
-          const [a, h, d] = top(u, s < 0 ? 0 : 1)
-          return [a, h + 0.012 * Math.sin(v * Math.PI) - 0.054 * v, d + s * 0.014 * v]
+        patch(across, 4, (u, v) => {
+          const t = s < 0 ? 0 : 1
+          const a = top(t, u)
+          const edge0 = rolled(t, v),
+            edge1 = rolled(t, 1)
+          return [
+            edge0[0],
+            a[1] * (1 - v) + edge1[1] * v + 0.009 * Math.sin(v * Math.PI),
+            z + Math.abs(edge0[2] - z) * (2 * u - 1),
+          ]
         }),
         quilt,
         'cloth'
       )
-      for (const v of [0.07, 0.93])
+      const X = x + s * 0.95
+      const head = (u, v) => shell.end(s, u, v * (rows + 2))
+      add(patch(16, rows + 2, head), bone, 'cloth')
+      for (const v of [0.033, 0.161, 0.93])
         bind(
-          Array.from({ length: 19 }, (_, i) => [
-            x + s * 0.961,
-            y + 0.254 - v * 0.421,
-            z + 0.72 * (i / 18 - 0.5),
-          ]),
-          0.0023,
+          Array.from({ length: 13 }, (_, i) => head(i / 12, v)),
+          0.0018,
           sewing
         )
-      const X = x + s * 0.95
-      add(
-        patch(12, 8, (u, v) => [
-          X + s * 0.008 * Math.sin(Math.PI * v),
-          y + 0.254 - v * 0.421,
-          z + 0.72 * (u - 0.5),
-        ]),
-        bone,
-        'cloth'
-      )
-      rod([X, y + 0.259, z - 0.386], [X, y + 0.259, z + 0.386], 0.018, oak, 'wood', 20)
+      rod([X, y + 0.259, z - 0.378], [X, y + 0.259, z + 0.378], 0.014, oak, 'wood', 18)
+      const upper = X + s * 0.12
       for (let j = -3; j <= 3; j++) {
-        const Z = z + 0.102 * j
-        ring(X + s * 0.01, y + 0.219, Z, 0.012, 0.003, bronze, Math.PI / 2)
-        rod([X + s * 0.015, y + 0.219, Z], [X + s * 0.12, y + 1.15, z], 0.0055, rope, 'cloth', 7)
+        const [a, h, Z] = head(0.5 + j * 0.142, 0.096)
+        add(
+          new T.TorusGeometry(0.008, 0.0026, 5, 14).rotateY(Math.PI / 2).translate(a + s * 0.001, h, Z),
+          sewing,
+          'cloth'
+        )
+        const end = [upper + s * j * 0.004, y + 1.129 + 0.002 * Math.abs(j), z]
+        const start = [X + s * 0.02, y + 0.27, Z]
+        bind([[a, h, Z], [X + s * 0.018, h + 0.006, Z], start], 0.0035, rope)
+        rod(start, end, 0.0035, rope, 'cloth', 7)
       }
-      ring(X + s * 0.12, y + 1.15, z, 0.025, 0.006, iron)
-      const ceiling = [0.62, 2.9, 5.1, 7.25, 9.45]
-        .map((h) => deckY(X + s * 0.12, h, z))
-        .find((h) => h > y + 1.16)
-      if (ceiling) rod([X + s * 0.12, y + 1.17, z], [X + s * 0.12, ceiling - 0.025, z], 0.012, rope, 'cloth')
+      ring(upper, y + 1.15, z, 0.025, 0.005, iron)
+      const ceiling = [0.62, 2.9, 5.1, 7.25, 9.45].map((h) => deckY(upper, h, z)).find((h) => h > y + 1.16)
+      if (ceiling) {
+        rod([upper, y + 1.17, z], [upper, ceiling - 0.02, z], 0.009, rope, 'cloth')
+        rod([upper, ceiling - 0.04, z], [upper, ceiling, z], 0.014, iron, 'metal')
+      }
     }
     add(
-      patch(26, 6, (u, v) => [
-        x + 1.9 * (u - 0.5),
-        y - 0.167 + lift(2 * u - 1) - 0.014 * Math.sin(Math.PI * v),
-        z + 0.68 * (v - 0.5),
-      ]),
+      patch(cols, 16, (u, v) => shell.base(Math.round(u * cols), v)),
       ticking,
       'cloth'
     )
@@ -707,7 +798,13 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
       const g = new T.BufferGeometry()
       const points = new Float32Array(xyz.length)
       for (let i = 0; i < xyz.length; i += 3) {
-        points.set(world(xyz[i], top + xyz[i + 1], xyz[i + 2]), i)
+        // The front flap must follow the rake of the wooden chair back.
+        const depth = xyz[i + 2]
+        const tuck =
+          chair && depth < 0
+            ? Math.min(1, -depth / 0.019) * Math.min(0.031, Math.max(0, -xyz[i + 1]) * 0.145)
+            : 0
+        points.set(world(xyz[i], top + xyz[i + 1], depth - tuck), i)
       }
       g.setAttribute('position', new T.BufferAttribute(points, 3))
       g.setIndex(index)
@@ -784,8 +881,6 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
   stats.hammocks = slingBodies.length
   stats.cots = berths.length
 
-  replaceParts(fabric, textiles, (b) => remove.has(b))
-
   // Reconcile the two sets of mess props in the source export.
   const tables = []
   for (const o of inside)
@@ -799,6 +894,14 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
         Math.abs(t.mid[2] - b.mid[2]) < 1 &&
         Math.abs(b.lo[1] - t.hi[1]) < 0.013
     )
+  // The exported sewing cloth is wider than the free space between cups.
+  // Fold it over a long edge. Choose the least obstructed side for each table.
+  const swatches = textiles.filter(
+    (b) => near(b.r, Math.sqrt(0.2)) && b.size[0] > 0.4 && b.size[2] > 0.4 && b.size[1] < 0.04
+  )
+  const patches = swatches.map((b) => ({ b, table: onMess(b), objects: [] })).filter((p) => p.table)
+  for (const { b } of patches) remove.add(b)
+  replaceParts(fabric, textiles, (b) => remove.has(b))
   let settings = 0
   for (const o of inside) {
     if (![M.wood, M.metal, M.paint].includes(o.material)) continue
@@ -807,6 +910,7 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
       const [x, y, z] = b.mid,
         [w, h, d] = b.size
       if (h > 0.21 || w > 0.3 || !onMess(b)) return false
+      for (const patch of patches) if (onMess(b) === patch.table) patch.objects.push(b)
       if (selectSize(b.size, 0.28, 0.2, 0.28) || selectSize(b.size, 0.1, 0.13, 0.1)) return true
       if (!selectSize(b.size, 0.22, 0.02, 0.209)) return false
       const table = onMess(b),
@@ -899,6 +1003,53 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
       }
       return true
     })
+  }
+  for (const { table, objects } of patches) {
+    const [cx, , cz] = table.mid
+    let best
+    for (const side of [-1, 1])
+      for (const dz of [0.024, -0.045, 0.092, 0.16]) {
+        const x = cx + side * 0.252,
+          z = cz + dz
+        let cost = 0
+        for (const b of objects) {
+          const dx = Math.min(b.hi[0], x + 0.072) - Math.max(b.lo[0], x - 0.072)
+          const depth = Math.min(b.hi[2], z + 0.086) - Math.max(b.lo[2], z - 0.086)
+          if (dx > 0 && depth > 0) cost += dx * depth * (b.size[1] > 0.05 ? 8 : 1)
+        }
+        if (!best || cost < best.cost) best = { side, z, cost }
+      }
+    const { side, z } = best
+    const points = [
+      [0.185, 0.003],
+      [0.192, 0.007],
+      [0.235, 0.008],
+      [0.279, 0.005],
+      [0.301, 0.006],
+      [0.31, 0.004],
+      [0.315, -0.003],
+      [0.317, -0.034],
+      [0.319, -0.083],
+      [0.318, -0.11],
+      [0.322, -0.115],
+      [0.324, -0.108],
+    ]
+    const g = new T.PlaneGeometry(1, 1, points.length - 1, 24)
+    const attr = g.attributes.position
+    for (let i = 0; i < attr.count; i++) {
+      const u = i % points.length,
+        v = Math.floor(i / points.length) / 24
+      const [x, y] = points[u]
+      const ripple = Math.sin(v * 17 + u * 0.23) + 0.52 * Math.cos(v * 32 - u * 0.07)
+      attr.setXYZ(
+        i,
+        cx + side * (x + Math.max(0, u - 6) * 0.0019 * ripple),
+        table.hi[1] + y + 0.0015 * ripple + Math.min(0, y) * 0.047 * Math.sin(9 * v),
+        z + side * (v - 0.5) * 0.163
+      )
+    }
+    g.computeVertexNormals()
+    add(g, [0.126, 0.185, 0.276], 'cloth')
   }
   stats.placeSettings = settings
 
@@ -1057,6 +1208,41 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
   curtains({ add, rod, ring, lathe, deckY, stats })
   // Orlop cockpit. Finish the bulkheads around the existing cubicles.
   sky = 0.021
+  // Each barred light opens into a real cubicle. Fit a frame through the
+  // painted panel rather than putting a dark rectangle behind the bars.
+  const screenPanels = components(painted, (r, g) => near(r, 0.7874) && near(g, 0.755))
+  stats.openGrilles = 0
+  replaceParts(painted, screenPanels, (b) => {
+    const [x, y, z] = b.mid,
+      [w, h, d] = b.size
+    const bay = Math.round((x + 19.875) / 2.1)
+    if (
+      !near(Math.abs(z), 2.6) ||
+      bay < 0 ||
+      bay > 3 ||
+      !near(x, -19.875 + bay * 2.1) ||
+      Math.abs(y) > 0.55 ||
+      !near(w, 1.05) ||
+      !near(d, 0.06) ||
+      h < 2.1
+    )
+      return false
+    const centre = deckY(x, -1.75, z) + 1.39
+    const top = centre + 0.209,
+      sill = centre - 0.209
+    for (const [low, high] of [
+      [b.lo[1], sill],
+      [top, b.hi[1]],
+    ]) {
+      box(x, (low + high) / 2, z, w, high - low, d, [0.31, 0.386, 0.421], 'paint')
+    }
+    const flank = w / 2 - 0.247
+    for (const side of [-1, 1])
+      box(x + side * (0.247 + flank / 2), centre, z, flank, top - sill, d, [0.31, 0.386, 0.421], 'paint')
+    stats.openGrilles++
+    return true
+  })
+  if (stats.openGrilles !== 8) throw Error('Check cubicle grilles against the orlop layout')
   for (const s of [-1, 1]) {
     const z = s * 2.54
     for (let i = 0; i < 8; i++) {
@@ -1065,10 +1251,10 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
       for (const h of [0.13, 1.12, 1.83])
         box(x, y + h, z, 1.045, 0.054, 0.059, [0.341, 0.416, 0.446], 'paint')
       if (i % 2 === 0) {
-        box(x, y + 1.39, z, 0.58, 0.515, 0.062, [0.279, 0.343, 0.376], 'paint')
         // Cockpit lights. House the bars in rebated rails with brass fastenings.
         for (const sign of [-1, 1]) {
-          box(x, y + 1.39 + 0.224 * sign, z - s * 0.055, 0.567, 0.032, 0.039, [0.341, 0.416, 0.446], 'paint')
+          box(x + sign * 0.265, y + 1.39, z + s * 0.032, 0.036, 0.416, 0.129, [0.31, 0.386, 0.421], 'paint')
+          box(x, y + 1.39 + 0.224 * sign, z + s * 0.011, 0.567, 0.032, 0.172, [0.341, 0.416, 0.446], 'paint')
           for (const q of [-1, 1])
             rod(
               [x + q * 0.251, y + 1.39 + 0.224 * sign, z - s * 0.07],
@@ -1078,7 +1264,6 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
               'metal'
             )
         }
-        box(x, y + 1.39, z - s * 0.037, 0.512, 0.444, 0.02, pitch)
         // Carved dividers are seated into the rail rebates in carving.js.
       }
     }
@@ -1424,48 +1609,7 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
       )
     }
   }
-  // Gathered red curtains above the after lights in the officers’ mess.
-  for (const o of inside)
-    if (o.material === M.pane) {
-      const panes = components(o.geometry)
-      for (const p of panes) {
-        const [x, y, z] = p.mid,
-          [w, h, d] = p.size
-        if (x > -28 || h < 0.67 || d < 0.44 || y < 3.5 || y > 6.72) continue
-        const pos = o.geometry.attributes.position
-        let rise = 0,
-          den = 0
-        for (const j of p.faces) {
-          const i = o.geometry.index.array[j]
-          rise += (pos.getX(i) - x) * (pos.getZ(i) - z)
-          den += (pos.getZ(i) - z) ** 2
-        }
-        const sway = rise / Math.max(den, 0.001),
-          g = new T.PlaneGeometry(1, 1, 36, 10),
-          a = g.attributes.position
-        for (let i = 0; i < a.count; i++) {
-          const u = a.getX(i),
-            v = 0.5 - a.getY(i),
-            q = u * d * 1.42
-          a.setXYZ(
-            i,
-            x + 0.16 + sway * q + 0.026 * Math.sin(u * 49 + v),
-            y + h / 2 - 0.079 - v * (0.185 + 0.123 * Math.cos(u * 3.14)),
-            z + q
-          )
-        }
-        g.computeVertexNormals()
-        add(g, [0.315, 0.019, 0.012], 'cloth')
-        rod(
-          [x + 0.156 - sway * d * 0.71, y + h / 2 - 0.073, z - d * 0.71],
-          [x + 0.156 + sway * d * 0.71, y + h / 2 - 0.073, z + d * 0.71],
-          0.018,
-          bronze,
-          'metal'
-        )
-        stats.swags = (stats.swags || 0) + 1
-      }
-    }
+  // The single gathered valance and its drops are fitted in yard.js.
   // Fielded panels below the stern lights. Fit to the forward face of each raked panel.
   stats.fields = 0
   for (const b of components(painted, (r, g) => near(r, 0.7874) && near(g, 0.755))) {
@@ -1493,8 +1637,8 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
     ].map(([z, y]) => points.find((v) => (v.z - b.mid[2]) * z > 0 && (v.y - b.mid[1]) * y > 0))
     if (corners.some((v) => !v)) continue
     for (const [u, v, r, c] of [
-      [0.09, 0.194, 0.018, chalk],
-      [0.106, 0.23, 0.007, white],
+      [0.09, 0.194, 0.018, b.mid[1] < 6 ? [0.071, 0.021, 0.007] : chalk],
+      [0.106, 0.23, 0.007, b.mid[1] < 6 ? [0.385, 0.189, 0.056] : white],
     ]) {
       const pts = [
         [u, v],
@@ -1558,12 +1702,24 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
     }
   // Planked operating table with pegged corner joints and a foot stretcher.
   const dy = deckY(-14.8, -1.75)
+  // Narrow hardwood edging outside the cloth, with pegged ends.
+  for (const side of [-1, 1]) {
+    box(-14.8, dy + 0.749, side * 0.444, 2.304, 0.055, 0.016, dark)
+    box(-14.8 + side * 1.146, dy + 0.749, 0, 0.014, 0.055, 0.874, dark)
+    for (const end of [-1, 1]) {
+      const x = -14.8 + end * 1.084
+      rod([x, dy + 0.75, side * 0.448], [x, dy + 0.75, side * 0.454], 0.006, bronze, 'metal')
+    }
+  }
   for (const s of [-1, 1]) {
-    box(-14.8, dy + 0.596, s * 0.373, 2.034, 0.071, 0.06, oak)
-    box(-14.8, dy + 0.176, s * 0.36, 2.023, 0.063, 0.04, oak)
+    const stock = [0.123, 0.055, 0.018]
+    box(-14.8, dy + 0.64, s * 0.373, 2.034, 0.09, 0.06, stock)
+    box(-14.8 + 0.989 * s, dy + 0.64, 0, 0.071, 0.094, 0.72, stock)
+    box(-14.8 + 0.989 * s, dy + 0.176, 0, 0.051, 0.063, 0.714, stock)
+    box(-14.8, dy + 0.176, s * 0.36, 1.91, 0.063, 0.04, stock)
     for (const q of [-1, 1]) {
       const x = -14.8 + q * 0.989
-      box(x, dy + 0.348, s * 0.36, 0.086, 0.712, 0.085, oak)
+      box(x, dy + 0.348, s * 0.36, 0.086, 0.712, 0.085, stock)
       rod([x, dy + 0.59, s * 0.397], [x, dy + 0.59, s * 0.409], 0.012, dark)
     }
   }

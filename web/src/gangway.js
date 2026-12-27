@@ -1,6 +1,6 @@
 // Temporary sightseeing platforms outside both middle-deck entry ports.
 // One vertex-colour batch per viewer. Coordinates match Walker.at.
-export function gangways(T, parent, portable = false) {
+export function gangways(T, parent, portable = false, timber) {
   const coords = []
   const positions = [],
     normals = [],
@@ -18,9 +18,12 @@ export function gangways(T, parent, portable = false) {
       const x = p.getX(i),
         z = p.getZ(i),
         y = p.getY(i)
-      const tint = portable ? 0.69 + 0.23 * n.getY(i) + 0.08 * n.getX(i) : 1
+      const tint = portable ? 0.69 + 0.23 * n.getY(i) + 0.08 * n.getX(i) : 0.62
       colors.push(color.r * tint, color.g * tint, color.b * tint)
-      coords.push(vertical ? y * 0.8 : z * 0.37, vertical ? x + z : x * 1.13)
+      const along = vertical ? y * 0.8 : z * 0.37
+      const across = vertical ? x + z : x * 1.13
+      if (timber) coords.push(across, along)
+      else coords.push(along, across)
     }
   }
   function stick(a, b, r, c) {
@@ -38,7 +41,7 @@ export function gangways(T, parent, portable = false) {
         3 + i * 0.212,
         3.008,
         10,
-        0.209,
+        0.207,
         0.109,
         4.35,
         [0xb58054, 0xac764b, 0xab7445, 0xc58a56, 0xa97040][i + 2]
@@ -76,6 +79,17 @@ export function gangways(T, parent, portable = false) {
   for (const [name, a] of Object.entries({ position: positions, normal: normals, color: colors }))
     g.setAttribute(name, new T.Float32BufferAttribute(a, 3))
   g.setAttribute('uv', new T.Float32BufferAttribute(coords, 2))
+  const map = timber ?? grainMap(T)
+  const material = portable
+    ? new T.MeshBasicMaterial({ map, vertexColors: true })
+    : new T.MeshStandardMaterial({ map, bumpMap: map, bumpScale: 0.002, vertexColors: true, roughness: 0.72 })
+  const deck = new T.Mesh(g, material)
+  deck.name = 'Entry gangways'
+  deck.castShadow = deck.receiveShadow = true
+  parent.add(deck)
+}
+
+function grainMap(T) {
   const grain = document.createElement('canvas')
   grain.width = 512
   grain.height = 256
@@ -86,7 +100,7 @@ export function gangways(T, parent, portable = false) {
   for (let i = 0; i < 1600; i++) {
     const y = ((i * 71) % 260) - 2
     ctx.strokeStyle = i % 3 ? '#775d4329' : '#fff9e862'
-    ctx.lineWidth = 0.25 + (i % 5) * 0.16
+    ctx.lineWidth = 0.32 + (i % 5) * 0.24
     ctx.beginPath()
     for (let j = 0; j <= 64; j++)
       ctx.lineTo(
@@ -99,11 +113,5 @@ export function gangways(T, parent, portable = false) {
   map.wrapS = map.wrapT = T.RepeatWrapping
   map.colorSpace = T.SRGBColorSpace
   map.anisotropy = 4
-  const material = portable
-    ? new T.MeshBasicMaterial({ map, vertexColors: true })
-    : new T.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.82 })
-  const deck = new T.Mesh(g, material)
-  deck.name = 'Entry gangways'
-  deck.castShadow = deck.receiveShadow = true
-  parent.add(deck)
+  return map
 }

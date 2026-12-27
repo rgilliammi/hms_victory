@@ -18,7 +18,7 @@ Biome and Playwright Core are development tools for code checks and browser test
 
 ## Materials and period sources
 
-- [Rough wood](https://polyhaven.com/a/rough_wood), [oak veneer](https://polyhaven.com/a/oak_veneer_01) and [fine grained wood](https://polyhaven.com/a/fine_grained_wood) come from Poly Haven under [CC0](https://polyhaven.com/license). These inputs also inform the derived material maps.
+- [Rough wood](https://polyhaven.com/a/rough_wood), [oak veneer](https://polyhaven.com/a/oak_veneer_01) and [fine grained wood](https://polyhaven.com/a/fine_grained_wood) come from Poly Haven under [CC0](https://polyhaven.com/license). These inputs also inform the derived material maps. The packed deck and carriage detail uses the 2K diffuse, OpenGL normal and roughness maps from Oak Veneer 01 by Jenelle van Heerden (1.83 m square).
 - The [historical source list](web/public/history/SOURCES.md) identifies Jacques Nicolas Bellin’s 1762 chart of Gibraltar and William Falconer’s 1780 marine dictionary. The [Cook source note](web/public/history/Cook.md) identifies the 1777 voyage pages. The scans and smaller previews depict public-domain works.
 - The wall prints use [An English Ship in Action with Barbary Vessels, 1678](https://commons.wikimedia.org/wiki/File:An_English_Ship_in_Action_with_Barbary_Vessels,_1678.jpg) by Willem van de Velde the Younger, a public-domain reproduction.
 - The salute and underway effects were generated with Sound. The viewer mixes them with procedural Web Audio effects.

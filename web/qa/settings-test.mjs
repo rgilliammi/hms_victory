@@ -17,6 +17,11 @@ for (const key of Object.keys(modes)) assert.equal(selectMode('?render=' + key, 
 assert(modes.squall.temporal && modes.squall.reflect && modes.squall.storm)
 assert.equal(presets.fair.wind, 13)
 assert.equal(presets.squall.wind, 19)
+const raking = presets.raking
+const bearing = 13 + (180 * (raking.time / 60 - 6.35)) / 11.2 + raking.sunOffset
+assert(Math.sin((bearing * Math.PI) / 180) < -0.9)
+assert.equal(raking.wind, presets.fair.wind)
+assert.equal(raking.swell, presets.fair.swell)
 for (const { edges } of Object.values(photos)) {
   for (const edge of edges) {
     for (const [w, h] of [

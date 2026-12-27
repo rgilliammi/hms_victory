@@ -14,6 +14,260 @@ const tar = [0.016, 0.014, 0.012],
   flax = [0.318, 0.224, 0.124]
 const PI = Math.PI,
   TAU = 2 * PI
+// The rig master exports each ratline in two halves with the slack
+// sampled at the centre. Reuse the strip shader's pinned parabola and
+// keep the ends on the actual shrouds after the channel adjustments.
+export function ratlines(f, emit) {
+  const skip = new Set(),
+    stays = []
+  const read = (i) => V().fromArray(f, i)
+  for (let i = 0; i < f.length; i += 12) {
+    if (f[i + 10] !== 1 || f[i + 5] - f[i + 1] < 9) continue
+    const a = read(i),
+      d = read(i + 4).sub(a)
+    stays.push({ a, d, r: f[i + 3] })
+  }
+  const tie = (p) => {
+    for (const { a, d, r } of stays) {
+      const t = (p.y - a.y) / d.y
+      if (t < 0 || t > 1 || Math.abs(a.x + t * d.x - p.x) > 0.002 || Math.abs(a.z + t * d.z - p.z) > 0.002)
+        continue
+      if (p.y < 20) {
+        const offset = d.clone().setLength(0.022)
+        emit(p.clone().sub(offset), p.clone().add(offset), r + 0.014 * Math.min(1, (20 - p.y) / 5), 0, 1)
+      }
+      return
+    }
+  }
+  let last
+  for (let i = 0; i + 24 <= f.length; i += 12) {
+    const r = f[i + 3]
+    if (
+      f[i + 10] !== 1 ||
+      f[i + 22] !== 1 ||
+      r !== f[i + 15] ||
+      f[i + 1] < 8 ||
+      (Math.abs(r - 0.0125) > 1e-6 && Math.abs(r - 0.011) > 1e-6) ||
+      f[i + 8] ||
+      f[i + 9] ||
+      f[i + 20] ||
+      f[i + 21]
+    )
+      continue
+    const a = read(i),
+      mid = read(i + 4),
+      b = read(i + 16)
+    const drop = (a.y + b.y) / 2 - mid.y
+    if (
+      !mid.equals(read(i + 12)) ||
+      drop < 0.024 ||
+      drop > 0.076 ||
+      Math.abs(mid.z - (a.z + b.z) / 2) > 0.001
+    )
+      continue
+    if (!last?.equals(a)) tie(a)
+    tie(b)
+    last = b
+    emit(a, b, r, Math.min(0.076, drop / a.distanceTo(b)), a.y < 16 ? 4 : 2)
+    skip.add(i / 12)
+    skip.add(i / 12 + 1)
+    i += 12
+  }
+  return skip
+}
+
+// The exporter samples the two faces of each hammock net, then both
+// headropes. Bind the five rows to the actual sag of those headropes.
+// Keep packed indices intact for moving lines and use the same strip batch.
+export function bindNets(f, edge) {
+  const line = (i, type, r) => f[i + 10] === type && Math.abs(f[i + 3] - r) < 1e-5
+  let faces = 0
+  for (let start = 0; start < f.length; start += 12) {
+    if (!line(start, 2, 0.0075)) continue
+    let head = start
+    while (line(head, 2, 0.0075)) head += 12
+    let end = head
+    while (line(end, 1, 0.016)) end += 12
+    const width = (head - start) / 2,
+      span = (end - head) / 2
+    if (!span || span % 12 || width % 12) continue
+    // Six samples per crane bay. Recover the rail centre from the
+    // mirrored faces and lead the rope through the five turns in weather.js.
+    for (let i = head; i < head + span; i += 12) {
+      const other = i + span
+      for (const k of [0, 4]) {
+        const z = (f[i + k + 2] + f[other + k + 2]) / 2
+        const bulge = Math.sin((Math.PI * ((i - head) / 12 + k / 4)) / 6) ** 2
+        const half = Math.sign(z) * 0.305 + bulge * (f[i + k + 2] - z - Math.sign(z) * 0.305) * 0.55
+        f[i + k + 2] = z + half
+        f[other + k + 2] = z - half
+        // Vary the loaded span, retaining the two crane lashings exactly.
+        // Sample by station so both ends of each segment agree.
+        const drop = 0.009 + bulge * (0.013 + 0.011 * Math.sin(f[i + k] * 1.93 + z * 0.38))
+        f[i + k + 1] -= drop
+        f[other + k + 1] -= drop
+      }
+      for (const h of [i, other]) {
+        f[h + 3] = 0.021
+        f[h + 10] = 0
+      }
+    }
+    for (let side = 0; side < 2; side++) {
+      const first = head + span * side,
+        last = first + span - 12
+      const onLine = (x, k) => {
+        let h = first
+        while (h < last && f[h + 4] < x) h += 12
+        const t = Math.max(0, Math.min(1, (x - f[h]) / (f[h + 4] - f[h])))
+        return f[h + k] + t * (f[h + k + 4] - f[h + k])
+      }
+      const rows = [[], [], [], [], []]
+      for (let i = start + width * side; i < start + width * (side + 1); i += 12) {
+        for (const j of [i, i + 4]) {
+          const row = Math.round((onLine(f[j], 1) - f[j + 1]) / 0.165)
+          if (!rows[row]) throw Error('Check hammock net row')
+
+          rows[row].push(j)
+        }
+      }
+      // Jitter was applied per diagonal. Share a single knot between
+      // every coincident pair of legs, including at the intermediate rows.
+      for (const row of rows) {
+        row.sort((a, b) => f[a] - f[b])
+        for (let lo = 0; lo < row.length; ) {
+          let hi = lo + 1
+          while (hi < row.length && f[row[hi]] - f[row[lo]] < 0.035) hi++
+          for (let k = 0; k < 3; k++) {
+            let v = 0
+            for (let j = lo; j < hi; j++) v += f[row[j] + k]
+            for (let j = lo; j < hi; j++) f[row[j] + k] = v / (hi - lo)
+          }
+          lo = hi
+        }
+      }
+      for (const j of rows[0]) for (let k = 0; k < 3; k++) f[j + k] = onLine(f[j], k)
+      const foot = rows[4].filter((j, n, a) => !n || f[j] !== f[a[n - 1]])
+      const rim = [
+        ...rows.slice(0, 4).map((row) => row[0]),
+        ...foot,
+        ...rows
+          .slice(0, 4)
+          .reverse()
+          .map((row) => row.at(-1)),
+      ]
+      for (let n = 1; n < rim.length; n++) edge(rim[n - 1], rim[n])
+      faces++
+    }
+    start = end - 12
+  }
+  return faces
+}
+
+// Match hull.py boat_mesh at the chocks. Replace the slack ellipse with
+// straight spans over the gunwales, taking the strain at the corners.
+export function lashBoats(f, eye, onGripe) {
+  const boats = [
+    [6.6, 0, 10.4, 3.1, 1.35],
+    [7.1, -2.75, 9.6, 2, 0.95],
+    [6.8, 2.8, 8.6, 2.1, 0.95],
+  ]
+  const placed = new Set()
+  for (let i = 0; i + 16 * 12 <= f.length; i += 12) {
+    if (f[i + 10] !== 0 || Math.abs(f[i + 3] - 0.03) > 0.00001 || f[i] !== f[i + 4]) continue
+    const x = f[i],
+      mid = i + 8 * 12
+    for (const [cx, z, length, beam, depth] of boats) {
+      const dx = x - cx
+      if (
+        Math.min(Math.abs(dx + 2.6), Math.abs(dx - 2.4)) > 0.001 ||
+        Math.abs(f[mid + 2] - z) > 0.001 ||
+        placed.has(x)
+      )
+        continue
+      if (Math.abs(f[i + 2] - z - beam * 0.52 * Math.sin(2.25)) > 0.001) continue
+      const s = Math.abs((2 * dx) / length)
+      const half = beam * 0.5 * (dx > 0 ? 1 - s ** 3.2 : 1 - 0.42 * s ** 2.6)
+      const base = f[mid + 1] - 0.28,
+        sheer = 0.32 * depth * s ** 2.2
+      const post = beam * 0.36 + 0.04
+      // The broader launch bears against the line below the rail.
+      const lead = (t) => [
+        half + 0.089 + (post - half - 0.089) * t + (beam > 3 ? 0.039 : 0),
+        (sheer - 0.046) * (1 - t) + (-depth + 0.07) * t,
+      ]
+      const halfPath = [
+        [0, sheer + 0.073],
+        [half * 0.56, sheer + 0.074],
+        [half + 0.05, sheer + 0.074],
+        [half + 0.079, sheer + 0.066],
+        [half + 0.091, sheer + 0.042],
+        [half + 0.089, sheer - 0.046],
+        lead(0.33),
+        lead(0.66),
+        [post, -depth + 0.07],
+      ]
+      for (let j = -8; j <= 8; j++) {
+        const [width, y] = halfPath[Math.abs(j)]
+        const point = [x, base + y, z - Math.sign(j) * width]
+        if (j < 8) f.set(point, mid + j * 12)
+        if (j > -8) f.set(point, mid + j * 12 - 8)
+        if (Math.abs(j) === 8) eye(V(...point), -Math.sign(j))
+      }
+      if (onGripe) {
+        const points = Array.from({ length: 17 }, (_, j) => V().fromArray(f, i + (j === 16 ? 184 : j * 12)))
+        onGripe(i / 12, new T.CatmullRomCurve3(points))
+      }
+      placed.add(x)
+      i += 15 * 12
+      break
+    }
+  }
+  return placed.size
+}
+
+// Interpolate light over the pressure belly without moving the cloth or
+// its attachments. Use mesh neighbours so patch edges stay disconnected.
+export function fairCanvas(geometry) {
+  const normals = geometry.attributes.normal,
+    index = geometry.index.array
+  const count = normals.count
+  const original = normals.clone()
+  const sum = new Float32Array(3 * count)
+  const v = V(),
+    authored = V()
+  for (let pass = 0; pass < 8; pass++) {
+    sum.fill(0)
+    for (let i = 0; i < index.length; i += 3) {
+      const a = index[i],
+        b = index[i + 1],
+        c = index[i + 2]
+      v.set(
+        normals.getX(a) + normals.getX(b) + normals.getX(c),
+        normals.getY(a) + normals.getY(b) + normals.getY(c),
+        normals.getZ(a) + normals.getZ(b) + normals.getZ(c)
+      )
+      for (let j = i; j < i + 3; j++) {
+        const k = 3 * index[j]
+        sum[k] += v.x
+        sum[k + 1] += v.y
+        sum[k + 2] += v.z
+      }
+    }
+    for (let i = 0; i < count; i++) {
+      v.fromArray(sum, 3 * i)
+      if (v.lengthSq() > 0.001) {
+        v.normalize()
+        // Preserve sharp turns under the yard and around doubled cloth.
+        authored.fromBufferAttribute(original, i)
+        const keep = T.MathUtils.smoothstep(v.dot(authored), 0.62, 0.88)
+        if (keep < 1) v.lerp(authored, 1 - keep).normalize()
+        normals.setXYZ(i, v.x, v.y, v.z)
+      }
+    }
+  }
+  normals.needsUpdate = true
+}
+
 function bench() {
   const { part, finish } = workshop()
   const add = (g, c, t = 'paint') =>
@@ -60,9 +314,50 @@ function bench() {
   }
   return { add, rod, hoop, line, turn, ball, flush }
 }
-export function exterior(F, J, node, body, M, deckY) {
+// The handle leans against the screen. The free yarn ends follow the
+// crown and sheer instead of rotating rigidly with that handle.
+export function seatSwab(f, deckY) {
+  const feet = []
+  for (let i = 0; i < f.length; i += 12) {
+    if (
+      f[i + 10] !== 3 ||
+      Math.abs(f[i] + 16.55) > 0.21 ||
+      Math.abs(f[i + 2] - 2.2) > 0.25 ||
+      Math.abs(f[i + 3] - 0.011) > 0.0001
+    )
+      continue
+    const floor = deckY(f[i + 4], 7.25, f[i + 6])
+    if (Math.abs(f[i + 5] - floor) > 0.046 || f[i + 1] <= f[i + 5]) continue
+    f[i + 5] = floor + f[i + 3] * 0.85
+    feet.push(i)
+  }
+  return feet
+}
+export function exterior(F, J, node, body, M, deckY, onGripe) {
   const stats = { balusters: 0, robands: 0, blocks: J.blocks.length }
   const { add, rod, hoop, line, turn, ball, flush } = bench()
+  stats.boatLashings = lashBoats(
+    F,
+    (p, side) => {
+      rod(p.clone().addScaledVector(Z, -0.063 * side), p, 0.018)
+      hoop(p.clone().addScaledVector(Y, 0.032), V(1, 0, 0), 0.036, 0.01, iron, 'metal', 12)
+      // The chock feet span open air between the exported athwartship skids.
+      // Seat each end on a short fore-and-aft timber let into those skids.
+      const [aft, forward] = p.x > 8 ? [8.2, 10.6] : p.x > 4.4 ? [4.4, 5.8] : [2.9, 4.4]
+      const bearing = p.y - 0.24
+      const supportZ = p.z - side * 0.204
+      add(
+        new T.BoxGeometry(forward - aft - 0.25, 0.156, 0.157).translate(
+          (aft + forward) / 2,
+          bearing - 0.075,
+          supportZ
+        ),
+        oak,
+        'wood'
+      )
+    },
+    onGripe
+  )
   broadside(J, node, M, { add, rod, hoop, line, turn, ball }, stats, F, deckY)
   channels(F, node, M, add, stats)
   transom(node, M, { add, rod, hoop, line, turn, ball }, stats)

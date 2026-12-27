@@ -42,9 +42,10 @@ export function lens(sp, scene, camera, mode) {
   })
   const surface = sp.getTextureNode('surface'),
     speed = sp.getTextureNode('velocity')
-  let beauty = col
+  let beauty = col,
+    mirror
   if (reflect) {
-    const mirror = ssr(col, depth, surface, {
+    mirror = ssr(col, depth, surface, {
       camera,
       roughnessNode: surface.w,
       reflectNonMetals: true,
@@ -72,6 +73,7 @@ export function lens(sp, scene, camera, mode) {
     reset = 2
   return {
     color: beauty,
+    mirror,
     water(ocean) {
       if (!reflect) return
       ocean.material.mrtNode = mrt({
