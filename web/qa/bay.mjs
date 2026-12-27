@@ -154,6 +154,8 @@ try {
         '/?render=' +
         mode +
         (process.argv.includes('--foundry') ? '&foundry' : '') +
+        (process.argv.includes('--gloss') ? '&glossguns' : '') +
+        (process.argv.includes('--satin') ? '&glossguns=satin' : '') +
         (study ? '&inspectLight' : bench ? '&probeCost' : '')
     )
     // Stop at a deterministic simulation tick before the UI fades. The

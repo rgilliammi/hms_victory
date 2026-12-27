@@ -113,6 +113,9 @@ const V3 = (a) => new THREE.Vector3(...a)
 import { deckY, sheer } from './deckLevel.js'
 export { deckY, sheer }
 const shp = varying(W.shipInv.mul(vec4(positionWorld, 1)).xyz, 'vShip')
+// ?glossguns copies the museum's gloss below deck. ?glossguns=satin is closer to rubbed oil.
+const gunFinish = new URLSearchParams(globalThis.location?.search).get('glossguns')
+const glossGuns = gunFinish === null ? 0 : gunFinish === 'satin' ? 0.12 : 0.27
 const sheerN = Fn(([x]) =>
   select(x.lessThan(3), x.sub(3).div(31).pow(2).mul(1.6), x.sub(3).div(25).pow(2).mul(0.95))
 )
@@ -722,6 +725,12 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
               .add(rust.mul(0.16)),
             casting
           )
+          // Opt-in comparison of coatings below deck. The open decks keep the
+          // standard finish. No 1805 instruction on sheen has been found.
+          if (glossGuns) {
+            const covered = step(shp.y.sub(sheerN(shp.x)), 7)
+            rough = mix(rough, rough.sub(glossGuns).max(0.14), casting.mul(tube).mul(covered))
+          }
           bump = mix(
             bump,
             mix(grain.mul(0.00072).sub(pores.mul(0.00084)), scale.r.mul(0.0034).sub(pores.mul(0.0016)), tube),
