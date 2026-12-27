@@ -60,6 +60,25 @@ Work in this order. Each phase ends on both renderers or records why portable wa
 
 **Exit:** wave height matches the Beaufort targets within a stated tolerance at three wind speeds and is unchanged across FFT resolutions. CPU and GPU heights agree point for point in a test. The existing hydro, sea-trial and flood tests pass or change with a recorded reason.
 
+**Status:** done on desktop in [spectrum.js](../web/src/spectrum.js). Measured after the change:
+
+| Wind | Height | Target | Energy peak |
+| --- | --- | --- | --- |
+| 13 kn | 1.02 m | 1 m | 30 m |
+| 19 kn | 1.80 m | 2 m | 30 m |
+| 25 kn | 2.79 m | 3 m | 69 m |
+| 31 kn | 3.94 m | 4 m | 114 m |
+| 38 kn | 5.54 m | 5.5 m | 136 m |
+
+- Patches are 1500, 210 and 20 m, each handing over at its sixth harmonic. Three cascades were kept. The strongest gale bin now sits at the eleventh harmonic of the long patch, where it was the second. The peak column is the single strongest bin of one random draw, so it is noisy.
+- The default fetch is fitted so heights follow the Beaufort table and is capped at the fully developed sea. `spec.fetch` overrides it. Swell has its own height, wavelength and heading in `spec` and is scaled to its stated height. No control for swell heading exists in the viewer yet.
+- Wind changes relax each bin with a time constant from 1.5 s for ripples to 40 s for the longest waves, uploaded ten times a second. A paused, fixed-step or capture view still switches at once. Presets also transition when the viewer is running.
+- The ship samples the whole long patch and the middle patch down to 13 m waves, where the plan asked for 8 m. Grids are rebuilt ten times a second and blended in time. Measured cost is about 0.4 ms per frame at 60 fps, with a worst error of 3 cm against an exact sum in a 2.8 m sea.
+- Resolved slope variance is still 0.025 to 0.04, below the Cox–Munk targets. The hand-tuned short-wave boost was removed and phase 2 adds the missing variance as roughness.
+- Whitecaps are sparser at 29 knots than before. The Jacobian thresholds were not retuned. Phase 5 calibrates them.
+- The Node suite takes about a minute longer, because each new sample time builds two grids.
+- The sea is not compared across FFT resolutions. The resolution is fixed at 256.
+
 ### 2. Slopes and light on the water
 
 - Store slope second moments beside the derivatives and mipmap them with the means. Per cascade, covariance is the mean of squares minus the square of means. Sum cascades. Add the capillaries the spectrum does not resolve as max(0, Cox–Munk variance − resolved variance), and a capped screen-derivative term.

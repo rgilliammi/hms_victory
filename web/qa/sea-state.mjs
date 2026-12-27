@@ -27,6 +27,10 @@ export function target(metresPerSecond) {
 export function seaState(knots, swell = 0, dir = 0) {
   Object.assign(spec, { U: knots * 0.5144, swell, dir })
   spectrum()
+  return { knots, wind: knots * 0.5144, swell, ...seaState.measure() }
+}
+// Measure whatever sea the spectrum module currently holds.
+seaState.measure = () => {
   const bands = [0, 0, 0]
   let variance = 0,
     slope = 0,
@@ -46,9 +50,6 @@ export function seaState(knots, swell = 0, dir = 0) {
       }
     }
   return {
-    knots,
-    wind: knots * 0.5144,
-    swell,
     variance,
     height: 4 * Math.sqrt(variance),
     slope,

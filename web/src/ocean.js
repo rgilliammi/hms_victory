@@ -75,22 +75,43 @@ export const W = {
 }
 const WR = 512,
   WS = 320 // wake map: texels, metres
-import { N, LS, CH, h0A, kA, spectrum, spec } from './spectrum.js'
+import { N, LS, CH, h0A, kA, spectrum, retarget, relax, still, spec } from './spectrum.js'
 export { N, LS, G, CUT, spec, height } from './spectrum.js'
 const h0 = instancedArray(h0A, 'vec4'),
   kb = instancedArray(kA, 'vec4')
 let revision = 0,
-  lastSea = ''
-export function rebuild() {
-  revision++
-  spectrum()
-  // The tow study isolates the hull's own waves in calm water.
-  if (qa.has('tow')) h0A.fill(0)
-  const U = Math.max(1.5, spec.U)
-  h0.value.needsUpdate = true
-  kb.value.needsUpdate = true
+  lastSea = '',
+  moving = false,
+  wait = 0,
+  felt = NaN
+const windTerms = (U) => {
   W.rough.value = 0.011 + 0.0024 * U
   W.brk.value = Math.min(0.236, Math.max(0, U - 7) * 0.022)
+}
+// Set the sea for the current wind and swell. An established sea appears at
+// once. Otherwise the waves grow or decay toward it in settle().
+export function rebuild(established = true) {
+  revision++
+  // The tow study isolates the hull's own waves in calm water.
+  if (qa.has('tow')) still()
+  else if (established || Number.isNaN(felt)) spectrum()
+  else retarget()
+  moving = !established && !qa.has('tow')
+  h0.value.needsUpdate = true
+  if (Number.isNaN(felt)) kb.value.needsUpdate = true
+  if (!moving || Number.isNaN(felt)) windTerms((felt = Math.max(1.5, spec.U)))
+}
+// Advance a changing sea. Amplitudes are uploaded ten times a second.
+export function settle(dt) {
+  if (!moving || !dt) return
+  // Ripples and whitecaps follow the wind within a few seconds.
+  felt += (Math.max(1.5, spec.U) - felt) * (1 - Math.exp(-dt / 4))
+  windTerms(felt)
+  wait += dt
+  if (wait < 0.1) return
+  moving = relax(wait) || Math.abs(Math.max(1.5, spec.U) - felt) > 0.02
+  wait = 0
+  h0.value.needsUpdate = true
 }
 const A = instancedArray(6 * NN, 'vec4'),
   B = instancedArray(6 * NN, 'vec4'),
@@ -347,7 +368,7 @@ function wakeField(span) {
           lane = az.sub(2.25).add(jitter).add(aft.mul(0.24))
         const trail = exp(aft.mul(aft).mul(-0.115)).mul(exp(lane.mul(lane).mul(-0.56)).mul(0.47).add(0.285))
         // Incoming crests break the two quarter streams independently.
-        const incident = texture(disp[1], wp.div(53).add(0.5 / N))
+        const incident = texture(disp[1], wp.div(LS[1]).add(0.5 / N))
           .level(0)
           .y.add(l.y)
         const intensity = smoothstep(0.14, 3.6, W.speed)
@@ -882,7 +903,7 @@ export function makeOcean() {
     body.addAssign(scatter)
     // Recover broad wind streaks at distances where individual crest
     // normals are below a pixel. Use the low band rather than a tiled mask.
-    const swell = texture(der[0], vb.div(397).add(0.5 / N)).xy
+    const swell = texture(der[0], vb.div(LS[0]).add(0.5 / N)).xy
     body.mulAssign(dot(swell, swell).mul(9).min(0.42).add(0.88))
     // sun on the facets
     const H = normalize(S.light.add(V)),

@@ -37,7 +37,7 @@ import raftsURL from './materials/rafts.webp'
 import foamURL from './materials/foam.webp'
 import { stations, sprayBand, hullWidth, impactRate, sprayLaunch, waterMark } from './wake.js'
 import { condition, hullElevation, readKelvin } from './kelvin.js'
-import { W, spec, rebuild, compute, makeOcean, setHull, initWake, height } from './ocean.js'
+import { W, spec, rebuild, settle, compute, makeOcean, setHull, initWake, height } from './ocean.js'
 import { loadShip, U, T, gustPh, soak, deckY, sheer, bones } from './ship.js'
 import { Sim } from './sim.js'
 import { controller } from './gamepad.js'
@@ -1193,9 +1193,12 @@ async function boot() {
     if (app.fixed) dt = app.fixed
     const run = app.paused ? 0 : dt
     if (spDirty && now > spDirty) {
-      rebuild()
+      // A paused or fixed-step view shows the established sea at once.
+      // Under way, the waves grow or decay toward the new wind.
+      rebuild(app.paused || !!app.fixed || qa.size > 0)
       spDirty = 0
     }
+    settle(run)
     if (run) {
       if (!fp.on) {
         if (keys.has('q')) app.turn(-run * 0.42)

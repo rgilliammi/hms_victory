@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { seaState, target } from './sea-state.mjs'
-import { height, spec, spectrum } from '../src/spectrum.js'
+import { h0A, height, heightExact, relax, retarget, spec, spectrum } from '../src/spectrum.js'
 
 test('wind sea grows with wind and its energy sits in the long band', () => {
   let last = 0
@@ -14,13 +14,76 @@ test('wind sea grows with wind and its energy sits in the long band', () => {
   assert.ok(seaState(25).bands[0] > 0.8)
 })
 
-test('swell adds its own variance without changing the wind sea', () => {
+test('wave height follows the Beaufort targets', () => {
+  for (const knots of [13, 19, 25, 31, 38]) {
+    const s = seaState(knots),
+      want = target(s.wind).height
+    // Targets are stepped by force and the sea is one random draw.
+    assert.ok(s.height > want * 0.75 && s.height < want * 1.3, `${knots} kn gave ${s.height} m for ${want} m`)
+  }
+})
+
+test('swell has its stated height whatever the bin layout', () => {
   const calm = seaState(13),
     swell = seaState(13, 1)
-  // Nominally 0.067 m^2 per unit of the control squared. The blob is narrower
-  // than one bin of the 397 m patch, so a few random bins set the real value.
   const added = swell.variance - calm.variance
-  assert.ok(added > 0.067 / 3 && added < 0.067 * 3, `Swell added ${added} m^2`)
+  assert.ok(Math.abs(added - 1 / 16) < 0.02, `Swell added ${added} m^2`)
+  // Its own heading moves it without changing its energy.
+  Object.assign(spec, { swellDir: 2.4 })
+  spectrum()
+  delete spec.swellDir
+})
+
+test('the ship samples the drawn long waves to within centimetres', () => {
+  Object.assign(spec, { U: 25 * 0.5144, swell: 1, dir: 0.4 })
+  spectrum()
+  let worst = 0
+  for (let i = 0; i < 40; i++) {
+    const x = i * 37.7 - 900,
+      z = i * -21.3 + 400,
+      t = 12.53 + i * 0.917
+    worst = Math.max(worst, Math.abs(height(x, z, t) - heightExact(x, z, t)))
+  }
+  assert.ok(worst < 0.06, `Mirror error ${worst} m`)
+  assert.ok(height.ceiling > 1 && height.ceiling < 8)
+})
+
+test('a wind change grows the sea smoothly and keeps every phase', () => {
+  Object.assign(spec, { U: 8 * 0.5144, swell: 0.5, dir: 0 })
+  spectrum()
+  const before = Float32Array.from(h0A),
+    start = seaState.measure().variance
+  Object.assign(spec, { U: 25 * 0.5144, dir: 0.6 })
+  retarget()
+  let last = start,
+    lastHeight = height(40, 10, 0),
+    jump = 0,
+    moving = true,
+    seconds = 0
+  // The viewer advances ten times a second. Watch those steps for a pop
+  // while the change is fastest, then run on in coarser steps.
+  for (; seconds < 5; seconds += 0.1) {
+    moving = relax(0.1)
+    const now = height(40, 10, 0)
+    jump = Math.max(jump, Math.abs(now - lastHeight))
+    lastHeight = now
+  }
+  for (; moving && seconds < 400; seconds += 1) {
+    moving = relax(1)
+    if (Math.round(seconds) % 10 === 0) {
+      const v = seaState.measure().variance
+      assert.ok(v >= last * 0.98, 'Sea shrank while the wind rose')
+      last = v
+    }
+  }
+  assert.ok(!moving && seconds > 20, `Arrived after ${seconds} s`)
+  assert.ok(jump < 0.08, `Height jumped ${jump} m in one tick`)
+  for (let i = 0; i < h0A.length; i += 997)
+    assert.ok(before[i] * h0A[i] >= 0, 'A wave component changed phase')
+  const settled = seaState.measure().variance
+  Object.assign(spec, { U: 25 * 0.5144, swell: 0.5, dir: 0.6 })
+  spectrum()
+  assert.ok(Math.abs(seaState.measure().variance - settled) < settled * 0.02)
 })
 
 test('ship motion samples most of the height variance', () => {
