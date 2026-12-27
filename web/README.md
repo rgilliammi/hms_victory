@@ -105,3 +105,9 @@ Under **Sails**, use Make all sail and enable Studding sails to extend the fore 
 The coral triangle on the helm display marks true north. The blue arrow indicates wind. Both walkthroughs use a starting heading of 077°. Set a new course to watch the three compass cards follow the heading. These are simulated true bearings without magnetic deviation.
 
 The WebGPU smoke test exercises the study views, sail extensions, heading agreement, day and night lighting and muzzle particles. For visual review, also watch the entry port during a broadside and sweep wind direction after several minutes at sea.
+
+## Capture storage
+
+Give the underway and browser survey scripts a fresh folder under one existing scratch parent outside Git. Each run creates a zero-byte marker named `.victory-capture`. The writer counts files directly in marked sibling folders at startup and adds each new write. Run captures sequentially. The default shared limit is 512 MiB with 1 GiB of free space reserved. Review the old runs if the writer stops, including partial runs. It never deletes earlier captures.
+
+For a deliberately larger study set `VICTORY_CAPTURE_MIB` for that command. Older unmarked runs, nested folders and external video encoders are outside the budget. Remove disposable source frames after checking the final movie.

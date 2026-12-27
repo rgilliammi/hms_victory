@@ -3,6 +3,7 @@
 import { createServer } from 'vite'
 import { chromium } from 'playwright-core'
 import fs from 'node:fs'
+import { captureWriter } from '../../scripts/capture-budget.mjs'
 import assert from 'node:assert/strict'
 const out = process.argv[2]
 assert(out && !out.startsWith('--'), 'Provide a new capture folder')
@@ -31,7 +32,7 @@ for (let i = 1; i <= 3; i++)
       time: time + i * 1.2,
       name: views.length + 1 + '-' + (k === 2 ? 'Bow' : 'Stern') + '-' + i,
     })
-fs.mkdirSync(out)
+const save = captureWriter(out)
 const server = await createServer({
   server: { host: '127.0.0.1', watch: null },
   plugins: [
@@ -243,10 +244,7 @@ try {
       console.log(run)
       runs.push(run)
     }
-    fs.writeFileSync(
-      out + '/profile.json',
-      JSON.stringify({ adapter, cameraName, pos, target, weather, runs }, null, 2)
-    )
+    save('profile.json', JSON.stringify({ adapter, cameraName, pos, target, weather, runs }, null, 2))
   } else if (process.argv.includes('--flood')) {
     const shell = await page.evaluate(async () => {
       const a = window.victory
@@ -391,7 +389,7 @@ try {
         },
         [port, frames, draft, eye]
       )
-      fs.writeFileSync(out + '/' + name + '.jpg', Buffer.from(image.split(',')[1], 'base64'))
+      save(name + '.jpg', Buffer.from(image.split(',')[1], 'base64'))
       stats[name] = s
       console.log(name, s.entered, s.onDeck)
     }
@@ -431,15 +429,12 @@ try {
           const { entered, onDeck, drained } = a.sim.flood
           return { entered, onDeck, drained, jpg: a.renderer.domElement.toDataURL('image/jpeg', 0.94) }
         }, frame)
-        fs.writeFileSync(
-          out + '/f' + String(frame).padStart(3, '0') + '.jpg',
-          Buffer.from(jpg.split(',')[1], 'base64')
-        )
+        save('f' + String(frame).padStart(3, '0') + '.jpg', Buffer.from(jpg.split(',')[1], 'base64'))
         trace.push(data)
       }
-      fs.writeFileSync(out + '/trace.json', JSON.stringify(trace))
+      save('trace.json', JSON.stringify(trace))
     }
-    fs.writeFileSync(out + '/audit.json', JSON.stringify({ shell, stats }, null, 2))
+    save('audit.json', JSON.stringify({ shell, stats }, null, 2))
     assert(shell.probes > 10000 && shell.leaks === 0 && shell.exteriorMasked === 0)
     assert.equal(stats.hold.entered, 0)
     assert(
@@ -500,7 +495,7 @@ try {
       }, i)
       trace.push(row)
     }
-    fs.writeFileSync(out + '/clearance.json', JSON.stringify(trace, null, 2))
+    save('clearance.json', JSON.stringify(trace, null, 2))
     const min = Math.min(...trace.map((x) => x.gap))
     console.log('Minimum rendered gangway eye clearance (m)', min)
     assert.ok(
@@ -581,12 +576,12 @@ try {
           assert.equal(state.mist, false)
         } else assert.equal(state.under, 0)
         if (state.name === 'gangway') assert.equal(state.mist, wind > 18)
-        fs.writeFileSync(out + '/' + label + '-' + state.name + '.jpg', Buffer.from(image, 'base64'))
+        save(label + '-' + state.name + '.jpg', Buffer.from(image, 'base64'))
         records.push({ ...state, weather: w })
       }
       console.log(label, records.length)
     }
-    fs.writeFileSync(out + '/route.json', JSON.stringify(records, null, 2))
+    save('route.json', JSON.stringify(records, null, 2))
   } else {
     const device = await page.evaluate(async (w) => {
       const a = window.victory
@@ -693,7 +688,12 @@ try {
       }
       const d = page.waitForEvent('download')
       await page.evaluate(() => document.querySelector('#exportPhoto').click())
-      await (await d).saveAs(out + '/' + v.name + '.png')
+      const download = await d
+      try {
+        save(v.name + '.png', fs.readFileSync(await download.path()))
+      } finally {
+        await download.delete()
+      }
       // Compare the distant track with open water on either side. A
       // bright stern can still hide an absent or over-wide trail.
       if (!relief && v.name === '02-Overhead') {
@@ -781,8 +781,8 @@ try {
       records.push({ ...v, ...actual })
       console.log(v.name, actual.knots)
     }
-    fs.writeFileSync(
-      out + '/study.json',
+    save(
+      'study.json',
       JSON.stringify(
         {
           device,
