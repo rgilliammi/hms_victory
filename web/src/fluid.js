@@ -105,6 +105,7 @@ export function pressurePatch(W, wetBeam, stx, swell) {
   let tick = 0,
     active = false
   return {
+    read: (renderer) => renderer.getArrayBufferAsync(buffers[tick & 1].value),
     sample(p) {
       return texture(surface, p.sub(center).div(span).add(0.5)).level(0).mul(W.localWater)
     },

@@ -133,5 +133,6 @@ export function dispersive(W, stx, stage, cm) {
       renderer.compute(passes)
       enabled.value = 1
     },
+    read: (renderer) => renderer.getArrayBufferAsync(src.value),
   }
 }

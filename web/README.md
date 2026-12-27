@@ -177,6 +177,14 @@ Run `python -B scripts/aboard/transport.py OUTDIR` from the repository root with
 
 The static shell supplies two diffuse bounces and 448 low-resolution octahedral room probes in two roughness bands. The shaders weight daylight and lantern responses separately. Moving objects and changing port lids do not update the baked geometry. WebGPU packs the data beside visibility to conserve bindings. WebGL 2 uses two smaller volumes. The optional inspection pass includes indirect specular light from both local probes and the environment.
 
+## Sea checks
+
+`node qa/sea-state.mjs` prints significant height, resolved slope variance and the energy peak for a range of winds beside the Beaufort targets in the [sea plan](../docs/sea-plan.md). It needs no browser. `npm test` includes the matching checks.
+
+After a production build, `node qa/sea-matrix.mjs ../../matrix` captures 36 frames with Chrome and WebGPU. It covers winds of 4, 14 and 29 knots, sun elevations of 3, 15 and 40 degrees, looking toward and away from the sun, from outside the hull and through the entry port. The viewer caps the sun at 41 degrees. Eye adaptation is allowed and the settled exposure is recorded. Compare the same cell between runs. Add `--mode=cinema` for another desktop profile.
+
+The underway harness selects its studies with `?qa=` switches on the development server. The switches and readbacks are defined in `src/qa.js`, `src/ocean.js` and `src/main.js`. Production builds ignore them. Add a new switch there when a study needs one. Do not patch source text from a harness.
+
 ## Capture storage
 
 Give the underway and browser survey scripts a fresh folder under one existing scratch parent outside Git. Each run creates a zero-byte marker named `.victory-capture`. The writer counts files directly in marked sibling folders at startup and adds each new write. Run captures sequentially. The default shared limit is 512 MiB with 1 GiB of free space reserved. Review the old runs if the writer stops, including partial runs. It never deletes earlier captures.

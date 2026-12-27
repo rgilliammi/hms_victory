@@ -33,133 +33,13 @@ for (let i = 1; i <= 3; i++)
       name: views.length + 1 + '-' + (k === 2 ? 'Bow' : 'Stern') + '-' + i,
     })
 const save = captureWriter(out)
-const server = await createServer({
-  server: { host: '127.0.0.1', watch: null },
-  plugins: [
-    {
-      name: 'freeze-initial-frame',
-      enforce: 'pre',
-      transform(code, id) {
-        if (tow && id.endsWith('/src/ocean.js')) {
-          code = code
-            .replace('  spectrum()', '  spectrum();h0A.fill(0)')
-            .replace('const curl = smoothstep(-0.48', 'const curl = float(0).mul(smoothstep(-0.48')
-            .replace('.mul(load)', '.mul(load))')
-        }
-        if (tow && id.endsWith('/src/main.js')) {
-          code = code
-            .replace(
-              'sim.pose(run)',
-              'sim.t=1;sim.u=6.5*.514444;sim.yaw=0;ship.root.position.set(0,0,0);ship.root.rotation.set(0,0,0);ship.root.updateMatrixWorld(true);sim.pose(run)'
-            )
-            .replace('W.localWater.value = app.q > 0 ? 1 : 0', 'W.localWater.value=0; W.foamAmt.value=0')
-            .replace('fx.update(run, camera.position, ship.root.position)', 'fx.mesh.visible=false')
-        }
-        if (id.endsWith('/src/dispersive.js')) {
-          assert(code.includes('renderer.compute(passes)'))
-          return code.replace(
-            'renderer.compute(passes)',
-            'renderer.compute(passes); window.transientRead=()=>renderer.getArrayBufferAsync(src.value)'
-          )
-        }
-        // Isolate surface relief from white coverage and particles.
-        if (relief && id.endsWith('/src/ocean.js')) {
-          assert(code.includes('cov = broken'))
-          code = code
-            .replace(/cov = broken[\s\S]*?(?=bub = clamp)/, 'cov = float(0),\n')
-            .replace(
-              'o.add(o.breakers, o.mist)',
-              'o.add(o.breakers, o.mist);o.breakers.layers.disableAll();o.mist.layers.disableAll()'
-            )
-        }
-        // Expose the active ping-pong buffer only inside the capture harness.
-        if (id.endsWith('/src/fluid.js')) {
-          assert(code.includes('sample(p) {'))
-          return code.replace(
-            'sample(p) {',
-            'read: r => r.getArrayBufferAsync(buffers[tick & 1].value), sample(p) {'
-          )
-        }
-        if (id.endsWith('/src/ocean.js') && process.argv.includes('--flood'))
-          code += `
-window.shellTest=async r=>{
- const rows=instancedArray(256*64,'vec4')
- const kernel=Fn(()=>{
- const x=float(instanceIndex.mod(256)).add(.5).mul(.25).sub(33),y=float(instanceIndex.div(256)).add(.5).mul(.3125).sub(8)
- const b=halfB(x,y),test=z=>oceanInside(vec3(x,y,z)).select(1,0)
- rows.element(instanceIndex).assign(vec4(b,test(b.sub(.1).max(0)),test(b.sub(.1).max(0).negate()),test(b.add(1))))
- })().compute(256*64)
- r.compute(kernel)
- const data=new Float32Array(await r.getArrayBufferAsync(rows.value))
- let probes=0, leaks=0, ends=0, exteriorMasked=0
- for(let i=0;i<data.length;i+=4){
- const x=(i/4%256+.5)*.25-33,y=(Math.floor(i/1024)+.5)*.3125-8
- if(data[i]>.2 && y<6){
- probes+=2
- if(x<=-29.5||x>=27.7) ends+=2
- leaks+=2-data[i+1]-data[i+2]
- exteriorMasked+=data[i+3]
- }}
- return {probes,leaks,ends,exteriorMasked}
-}
-`
-        if (id.endsWith('/src/main.js') && process.argv.includes('--flood')) {
-          code = code
-            .replace(
-              'sim.pose(run)',
-              `sim.pose(run)
-        if(window.draft!==undefined){ship.root.position.y=-window.draft;ship.root.rotation.set(0,0,0);ship.root.updateMatrixWorld(true)}`
-            )
-            .replace(
-              'plate.frame()',
-              `if(window.qaEye){const [from,to]=window.qaEye; camera.position.copy(V(...from).applyMatrix4(ship.root.matrixWorld));camera.up.set(0,1,0).applyQuaternion(ship.root.quaternion);camera.lookAt(V(...to).applyMatrix4(ship.root.matrixWorld))} plate.frame()`
-            )
-        }
-        if (id.endsWith('/src/ocean.js') && process.argv.includes('--crossing')) {
-          assert(code.includes('const displaced = sampleSea(base, sp).toVar()'))
-          code = code.replace(
-            'const displaced = sampleSea(base, sp).toVar()',
-            `  // QA only. Invert horizontal FFT and local pressure displacement at the
-  // camera, including the short bands omitted from the motion model.
-  const eye = uniform(new THREE.Vector3())
-  const sample = instancedArray(1,'vec4')
-  const measure = Fn(()=>{
-    const p=eye.xz.toVar()
-    for(let i=0;i<3;i++){
-      const wave=sampleSea(p,float(.06)).toVar()
-      p.assign(eye.xz.sub(wave.xz))
-    }
-    const d=sampleSea(p,float(.06)).toVar()
-    sample.element(instanceIndex).assign(vec4(eye.y.sub(d.y), length(p.add(d.xz).sub(eye.xz)),eye.y,d.y))
-  })().compute(1)
-  window.clearance=async (app)=>{
-    eye.value.copy(app.camera.position)
-    app.renderer.compute(measure)
-    return [...new Float32Array(await app.renderer.getArrayBufferAsync(sample.value))]
-  }
-  const displaced = sampleSea(base, sp).toVar()`
-          )
-        }
-        if (id.endsWith('/src/ocean.js')) {
-          assert(code.includes('    step(renderer, ship, dt) {'))
-          code = code.replace(
-            '    step(renderer, ship, dt) {',
-            '    readAge:r=>r.getArrayBufferAsync((tick&1?b:a).value), step(renderer, ship, dt) {'
-          )
-          return (
-            code +
-            '\nwindow.readAge=r=>farWake.readAge(r)\n' +
-            '\nwindow.submerged = () => W.submerged.value\nwindow.readFlow = r => patch.read(r)\n'
-          )
-        }
-        if (id.endsWith('/src/main.js')) {
-          assert(code.includes('paused: false'))
-          return code.replace('paused: false', 'paused: true')
-        }
-      },
-    },
-  ],
-})
+// Switches and readbacks live in the viewer source behind ?qa= on the
+// development server. See src/qa.js.
+const switches = ['capture']
+if (tow) switches.push('tow')
+if (relief) switches.push('relief')
+for (const name of ['flood', 'crossing']) if (process.argv.includes('--' + name)) switches.push(name)
+const server = await createServer({ server: { host: '127.0.0.1', watch: null } })
 await server.listen()
 let browser
 const errors = []
@@ -185,7 +65,7 @@ try {
       return seed / 4294967296
     }
   })
-  await page.goto(server.resolvedUrls.local[0] + '?render=standard')
+  await page.goto(server.resolvedUrls.local[0] + '?render=standard&qa=' + switches.join(','))
   await page.click('#go')
   if (process.argv.includes('--profile')) {
     const [cameraName, pos, target] = shots[heavy ? 2 : 6]
@@ -256,7 +136,7 @@ try {
       a.weather({ wind: 2, dir: 295, swell: 0.01, time: 855, cloud: 0.63 })
       a.go('lgd')
       window.draft = 2.06
-      return window.shellTest(a.renderer)
+      return window.seaQA.shellTest(a.renderer)
     })
     console.log(shell)
     await page.waitForTimeout(200)
@@ -481,14 +361,14 @@ try {
         const a = window.victory
         a.fp.y = -1.1 - i * 0.01
         a.frame()
-        const [gap, residual, eye, water] = await window.clearance(a)
+        const [gap, residual, eye, water] = await window.seaQA.clearance(a)
         return {
           time: 10 + i / 24,
           gap,
           residual,
           eye,
           water,
-          under: window.submerged(),
+          under: window.seaQA.submerged(),
           roll: a.sim.roll,
           pitch: a.sim.pitch,
         }
@@ -561,7 +441,7 @@ try {
             name,
             deck: a.fp.on,
             mist: a.scene.getObjectByName('Spindrift')?.visible,
-            under: window.submerged(),
+            under: window.seaQA.submerged(),
             height: a.camera.position.y,
             roll: a.sim.roll,
             pitch: a.sim.pitch,
@@ -641,7 +521,7 @@ try {
       if (v.name === '02-Overhead') assert.equal(actual.spill, false, 'Distant breaker still drawn')
       if (!tow && ['01-Broadside', '07-Stern', '11-Stern-1'].includes(v.name)) {
         actual.flow = await page.evaluate(async () => {
-          const buf = await window.readFlow(window.victory.renderer)
+          const buf = await window.seaQA.readFlow(window.victory.renderer)
           const f = new Float32Array(buf)
           let height = 0,
             speed = 0,
@@ -657,7 +537,7 @@ try {
           return { height, speed, shear, energy }
         })
         actual.transient = await page.evaluate(async () => {
-          const modes = new Float32Array(await window.transientRead())
+          const modes = new Float32Array(await window.seaQA.readTransient(window.victory.renderer))
           let peak = 0,
             energy = 0,
             imaginary = 0
@@ -700,7 +580,7 @@ try {
         // The far wake stores the air fraction and its age moment. Check
         // that old water survives and fresh injection still resets its age.
         actual.air = await page.evaluate(async () => {
-          const a = new Float32Array(await window.readAge(window.victory.renderer))
+          const a = new Float32Array(await window.seaQA.readAge(window.victory.renderer))
           let fresh = 0,
             old = 0,
             invalid = 0

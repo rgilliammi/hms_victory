@@ -3,6 +3,7 @@ import { condition } from './kelvin.js'
 import { pressurePatch } from './fluid.js'
 import { SternTrack, wakeRates } from './wake.js'
 import { squall } from './settings.js'
+import { qa } from './qa.js'
 // Three-cascade FFT ocean computed on the GPU, with persistent whitecaps, a foam field for the wake and
 // the dominant long waves evaluated on the CPU for hull motion.
 import * as THREE from 'three/webgpu'
@@ -83,6 +84,8 @@ let revision = 0,
 export function rebuild() {
   revision++
   spectrum()
+  // The tow study isolates the hull's own waves in calm water.
+  if (qa.has('tow')) h0A.fill(0)
   const U = Math.max(1.5, spec.U)
   h0.value.needsUpdate = true
   kb.value.needsUpdate = true
@@ -369,6 +372,7 @@ function wakeField(span) {
   return {
     surface,
     center,
+    readAge: (renderer) => renderer.getArrayBufferAsync((tick & 1 ? b : a).value),
     step(renderer, ship, dt) {
       elapsed.value = dt
       const cell = span / WR,
@@ -698,9 +702,30 @@ export function makeOcean() {
       .mul(smoothstep(1.95, 0.7, edge))
       .mul(local.y.mul(0.48).add(flow.w).add(0.32).clamp(0.06, 1.08))
       .mul(load)
+      .mul(qa.has('tow') ? 0 : 1)
     d.addAssign(W.ship.mul(vec4(0, 0.09, local.z.sign().mul(0.06), 0)).xyz.mul(curl))
     return vec4(d, curl)
   })
+  if (qa.has('crossing')) {
+    // Invert horizontal FFT and local pressure displacement at the camera,
+    // including the short bands omitted from the motion model.
+    const eye = uniform(new THREE.Vector3())
+    const sample = instancedArray(1, 'vec4')
+    const measure = Fn(() => {
+      const p = eye.xz.toVar()
+      for (let i = 0; i < 3; i++) {
+        const wave = sampleSea(p, float(0.06)).toVar()
+        p.assign(eye.xz.sub(wave.xz))
+      }
+      const d = sampleSea(p, float(0.06)).toVar()
+      sample.element(instanceIndex).assign(vec4(eye.y.sub(d.y), length(p.add(d.xz).sub(eye.xz)), eye.y, d.y))
+    })().compute(1)
+    window.seaQA.clearance = async (app) => {
+      eye.value.copy(app.camera.position)
+      app.renderer.compute(measure)
+      return [...new Float32Array(await app.renderer.getArrayBufferAsync(sample.value))]
+    }
+  }
   const displaced = sampleSea(base, sp).toVar()
   const dv = displaced.xyz
   const lipStrength = varying(displaced.w, 'vStrength')
@@ -1016,15 +1041,18 @@ export function makeOcean() {
         .mul(smoothstep(0.82, 1.52, W.foamAmt))
         .mul(smoothstep(0.27, 0.83, ribbons))
         .mul(0.78),
-      cov = broken
-        .add(broken.oneMinus().mul(max(oldAir, spray)))
-        .mul(
-          mix(
-            1,
-            mix(0.67, 0.46, aged),
-            smoothstep(-18, -33, loc.x).mul(smoothstep(0.01, 0.17, wk.y.add(wk.x)))
-          )
-        ),
+      // The relief study isolates the surface from white coverage.
+      cov = qa.has('relief')
+        ? float(0)
+        : broken
+            .add(broken.oneMinus().mul(max(oldAir, spray)))
+            .mul(
+              mix(
+                1,
+                mix(0.67, 0.46, aged),
+                smoothstep(-18, -33, loc.x).mul(smoothstep(0.01, 0.17, wk.y.add(wk.x)))
+              )
+            ),
       bub = clamp(wk.y.mul(0.13).add(ff.mul(0.09)), 0, 0.72)
     c.addAssign(
       teal
@@ -1100,6 +1128,10 @@ export function makeOcean() {
   o.breakers = bowSheets(sampleSea)
   o.mist = crestMist()
   o.add(o.breakers, o.mist)
+  if (qa.has('relief')) {
+    o.breakers.layers.disableAll()
+    o.mist.layers.disableAll()
+  }
   o.density = (q) => {
     if (o.level === q) return
     const [rings, spokes] = levels[q]
@@ -1110,3 +1142,42 @@ export function makeOcean() {
   o.density(2)
   return o
 }
+
+// Readbacks for the capture harness. They exist only on the development server.
+if (qa.size)
+  window.seaQA = {
+    readAge: (renderer) => farWake.readAge(renderer),
+    readFlow: (renderer) => patch.read(renderer),
+    readTransient: (renderer) => transient.read(renderer),
+    submerged: () => W.submerged.value,
+    // Probe the hull mask 10 cm inside the skin on both sides and 1 m outside.
+    async shellTest(renderer) {
+      const rows = instancedArray(256 * 64, 'vec4')
+      const kernel = Fn(() => {
+        const x = float(instanceIndex.mod(256)).add(0.5).mul(0.25).sub(33),
+          y = float(instanceIndex.div(256)).add(0.5).mul(0.3125).sub(8)
+        const b = halfB(x, y),
+          test = (z) => oceanInside(vec3(x, y, z)).select(1, 0)
+        rows
+          .element(instanceIndex)
+          .assign(vec4(b, test(b.sub(0.1).max(0)), test(b.sub(0.1).max(0).negate()), test(b.add(1))))
+      })().compute(256 * 64)
+      renderer.compute(kernel)
+      const data = new Float32Array(await renderer.getArrayBufferAsync(rows.value))
+      let probes = 0,
+        leaks = 0,
+        ends = 0,
+        exteriorMasked = 0
+      for (let i = 0; i < data.length; i += 4) {
+        const x = (((i / 4) % 256) + 0.5) * 0.25 - 33,
+          y = (Math.floor(i / 1024) + 0.5) * 0.3125 - 8
+        if (data[i] > 0.2 && y < 6) {
+          probes += 2
+          if (x <= -29.5 || x >= 27.7) ends += 2
+          leaks += 2 - data[i + 1] - data[i + 2]
+          exteriorMasked += data[i + 3]
+        }
+      }
+      return { probes, leaks, ends, exteriorMasked }
+    },
+  }

@@ -48,6 +48,7 @@ import { UI, sailName } from './ui.js'
 import { Walker, loadSolid } from './walk.js'
 
 import { squall, profile, rendererMenu, readWeather, setWeather } from './settings.js'
+import { qa } from './qa.js'
 const $ = (s) => document.querySelector(s),
   D = Math.PI / 180,
   V = (x, y, z) => new THREE.Vector3(x, y, z),
@@ -430,7 +431,7 @@ async function boot() {
     renderer,
     scene,
     lamps: true,
-    paused: false,
+    paused: qa.size > 0,
     drift: !calm,
     sun,
     sunTint,
@@ -1203,7 +1204,21 @@ async function boot() {
       const n = Math.ceil(run / 0.034)
       for (let i = 0; i < n; i++) sim.step(run / n)
     }
+    if (qa.has('tow')) {
+      // Fixed 6.5 knot tow on an even keel.
+      sim.t = 1
+      sim.u = 6.5 * 0.514444
+      sim.yaw = 0
+      ship.root.position.set(0, 0, 0)
+      ship.root.rotation.set(0, 0, 0)
+      ship.root.updateMatrixWorld(true)
+    }
     sim.pose(run)
+    if (qa.has('flood') && window.draft !== undefined) {
+      ship.root.position.y = -window.draft
+      ship.root.rotation.set(0, 0, 0)
+      ship.root.updateMatrixWorld(true)
+    }
     flooding.update(run, sim, height, camera.position, app.cutOn || plate.active)
     if (run && sim.flood.secure(sim.portsWant)) {
       app.ports(false)
@@ -1225,6 +1240,7 @@ async function boot() {
     W.time.value = sim.t
     T.value = sim.t
     W.localWater.value = app.q > 0 ? 1 : 0
+    if (qa.has('tow')) W.localWater.value = W.foamAmt.value = 0
     W.speed.value = Math.max(0, sim.u)
     W.drift.value
       .set(Math.cos(sim.windDir), Math.sin(sim.windDir))
@@ -1408,7 +1424,8 @@ async function boot() {
           }
         }
       }
-      fx.update(run, camera.position, ship.root.position)
+      if (qa.has('tow')) fx.mesh.visible = false
+      else fx.update(run, camera.position, ship.root.position)
     }
     if (fp.on && (fp.deck === 'ORL' || fp.deck === 'HOLD')) fx.mesh.visible = false
     // camera
@@ -1588,6 +1605,12 @@ async function boot() {
         camera.fov += (target - camera.fov) * (1 - Math.exp(-dt * 16))
         camera.updateProjectionMatrix()
       }
+    }
+    if (qa.has('flood') && window.qaEye) {
+      const [from, to] = window.qaEye
+      camera.position.copy(V(...from).applyMatrix4(ship.root.matrixWorld))
+      camera.up.set(0, 1, 0).applyQuaternion(ship.root.quaternion)
+      camera.lookAt(V(...to).applyMatrix4(ship.root.matrixWorld))
     }
     plate.frame()
     W.section.value = plate.active ? 1 : 0

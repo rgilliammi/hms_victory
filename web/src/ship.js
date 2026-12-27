@@ -445,9 +445,9 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
           p.zx.dFdy().div(1.83)
         )
         const pores = surface.b.sub(0.5)
-        const albedo = scan(maps.wood).mul(pores.mul(1.85).add(1)),
+        const albedo = scan(maps.wood).mul(pores.mul(2.6).add(1)),
           hand = surface.a.sub(0.53).mul(0.8).add(0.67)
-        const fibre = surface.xy.sub(0.5).mul(1.14)
+        const fibre = surface.xy.sub(0.5).mul(1.6)
         const vein = wood.r.sub(0.5).mul(0.68).add(albedo.g.sub(0.42).mul(0.86)),
           grime = wood.b.mul(0.55).add(edge.r.mul(0.45))
         const patch = texture(finish, p.xz.mul(vec2(0.115, 0.22))).r
@@ -696,19 +696,40 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
           // Oiled iron reads through the specular lobe. Suppress the broad
           // timber streaks and retain small pits. Axial position is gun-local.
           const bore = L0.x.oneMinus().mul(3).clamp(0, 1)
-          const black = vec3(0.014, 0.015, 0.017).mul(grain.mul(0.42).add(1))
-          const skin = mix(black, vec3(0.069, 0.059, 0.052), rubbed.mul(0.31)).mul(bore.mul(-0.83).add(1))
+          // Cast iron under old blacking is a mottled dark grey with brown oxide
+          // in the hollows. Pure black hid the pits and the casting scale.
+          const mottle = scale.g.sub(0.5).mul(tube)
+          const rust = smoothstep(0.52, 0.8, tri(p, n, 2.6).x.add(mottle.mul(0.7))).mul(tube)
+          const black = mix(vec3(0.014, 0.015, 0.017), vec3(0.046, 0.044, 0.043), tube)
+            .mul(grain.mul(0.42).add(1))
+            .mul(mottle.mul(0.95).add(1))
+          const skin = mix(
+            mix(black, vec3(0.069, 0.059, 0.052), rubbed.mul(0.31)),
+            vec3(0.07, 0.041, 0.025),
+            rust.mul(0.42)
+          ).mul(bore.mul(-0.83).add(1))
           col = mix(col, skin.mul(pores.mul(-0.63).add(1)), casting)
           rough = mix(
             rough,
-            grain.mul(0.15).add(0.39).sub(rubbed.mul(0.125)).add(pores.mul(0.16)).add(bore.mul(0.46)),
+            grain
+              .mul(0.15)
+              .add(0.39)
+              .sub(rubbed.mul(0.125))
+              .add(pores.mul(0.16))
+              .add(bore.mul(0.46))
+              .add(tube.mul(0.12))
+              .add(mottle.mul(0.34))
+              .add(rust.mul(0.16)),
             casting
           )
           bump = mix(
             bump,
-            mix(grain.mul(0.00072).sub(pores.mul(0.00084)), scale.r.mul(0.00108), tube),
+            mix(grain.mul(0.00072).sub(pores.mul(0.00084)), scale.r.mul(0.0034).sub(pores.mul(0.0016)), tube),
             casting
           )
+          // Blacking is a dull coating over the iron. As a pure metal with a
+          // near-black base the tube reflected almost nothing between highlights.
+          metal = mix(metal, metal.mul(0.3), casting.mul(tube))
         }
         if (!inst) {
           // The range is blacked iron. Preserve cast texture without the
@@ -1789,7 +1810,11 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
             .add(w0.mul(local.a).mul(0.64))
             .mul(open)
             .mul(inside)
-          indirectReturn(m, bounce.mul(inside.mul(-0.34).add(1)).add(radiance).mul(gain))
+          // The heuristic return lit the deckhead about three times as strongly
+          // and the deck nearly three times as strongly as the baked transport.
+          // Shield horizontal faces inside the batteries.
+          const shield = mix(1, 0.45, battery.mul(smoothstep(0.08, 0.84, normalShip.y.abs())))
+          indirectReturn(m, bounce.mul(inside.mul(-0.34).add(1)).mul(shield).add(radiance).mul(gain))
         }
         m.emissiveNode = m.emissiveNode.mul(gain)
       }
@@ -2592,8 +2617,8 @@ export async function loadShip(noise, onProgress, renderer) {
   const relief = smoothstep(3.1, 0.72, fwidth(twist))
   const valley = smoothstep(0.18, 0.96, cos(twist)).mul(relief)
   const cord = sin(twist)
-    .mul(0.239)
-    .add(yarn.mul(0.125))
+    .mul(0.33)
+    .add(yarn.mul(0.17))
     .mul(smoothstep(2.65, 0.47, fwidth(twist)))
   const strandNormal = normalize(rn().add(W.ship.mul(vec4(vN.sub(axis.mul(0.57)), 0)).xyz.mul(cord)))
   rm.normalNode = transformNormalToViewW(strandNormal)
@@ -2601,10 +2626,10 @@ export async function loadShip(noise, onProgress, renderer) {
   rm.roughnessNode = mix(mix(finishes.hemp[0], finishes.tarred[0], tarred), finishes.breeching[0], breeching)
   const rc = RC.element(int(vk.add(0.5)))
   rm.colorNode = rc
-    .mul(mix(vec3(1), vec3(0.89, 0.84, 0.79), breeching))
+    .mul(mix(vec3(1), vec3(0.95, 0.93, 0.92), breeching))
     .mul(U.wet.mul(-0.23).add(1))
     .mul(yarn.mul(0.124).add(1))
-    .mul(valley.mul(-0.69).add(1))
+    .mul(valley.mul(-0.78).add(1))
     .mul(cord.mul(0.26).add(1))
     .mul(
       texture(finish, vec2(vU.mul(1.6), vS.mul(0.24)))
