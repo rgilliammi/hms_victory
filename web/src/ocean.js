@@ -1,6 +1,10 @@
+import { dispersive } from './dispersive.js'
+import { condition } from './kelvin.js'
+import { pressurePatch } from './fluid.js'
+import { SternTrack, wakeRates } from './wake.js'
 import { squall } from './settings.js'
 // Three-cascade FFT ocean computed on the GPU, with persistent whitecaps, a foam field for the wake and
-// the same waves evaluated on the CPU so that the ship rides exactly what is drawn.
+// the dominant long waves evaluated on the CPU for hull motion.
 import * as THREE from 'three/webgpu'
 import {
   Fn,
@@ -28,6 +32,8 @@ import {
   smoothstep,
   normalize,
   reflect,
+  refract,
+  fract,
   length,
   select,
   log2,
@@ -36,150 +42,52 @@ import {
   attribute,
   varying,
   positionWorld,
+  cameraViewMatrix,
   cameraPosition,
   step,
 } from 'three/tsl'
-import { S, skyColor, cloudShade } from './sky.js'
-export const N = 256,
-  LS = [397, 53, 9.1],
-  CUT = [0, 0.62, 4.4, 60],
-  G = 9.81
-const NN = N * N,
-  CH = [1.25, 1.15, 0.8]
+import { S, rigSun, skyColor, cloudShade } from './sky.js'
+const NN = N * N
 export const W = {
   time: uniform(0),
+  submerged: uniform(0),
+  wind: uniform(new THREE.Vector2(1, 0)),
   dt: uniform(0.016),
   ship: uniform(new THREE.Matrix4()),
   shipInv: uniform(new THREE.Matrix4()),
   speed: uniform(0),
+  localWater: uniform(1),
   cut: uniform(0),
   section: uniform(0),
   inboard: uniform(0),
-  center: uniform(new THREE.Vector2()),
-  shift: uniform(new THREE.Vector2()),
+  drift: uniform(new THREE.Vector2()),
+  transport: uniform(new THREE.Vector2()),
+  chop: uniform(0),
+  bend: uniform(new THREE.Vector3()),
   rs: uniform(1),
   rough: uniform(0.02),
   brk: uniform(0),
   sail: uniform(1),
   foamAmt: uniform(1),
   sheet: uniform(1),
+  slam: uniform(new THREE.Vector2()),
 }
 const WR = 512,
   WS = 320 // wake map: texels, metres
-let hs = 7
-const rnd = () => {
-    hs = (hs * 1664525 + 1013904223) >>> 0
-    return hs / 4294967296
-  },
-  gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(6.2831853 * rnd())
-const XI = Float32Array.from({ length: 3 * NN * 2 }, gauss)
-export const spec = { U: 7, dir: Math.atan2(0.57, 0.82), swell: 1, chop: 1 }
-const h0A = new Float32Array(3 * NN * 4),
-  kA = new Float32Array(3 * NN * 4),
-  h0 = instancedArray(h0A, 'vec4'),
+import { N, LS, CH, h0A, kA, spectrum, spec } from './spectrum.js'
+export { N, LS, G, CUT, spec, height } from './spectrum.js'
+const h0 = instancedArray(h0A, 'vec4'),
   kb = instancedArray(kA, 'vec4')
 let revision = 0,
   lastSea = ''
-let big = []
 export function rebuild() {
   revision++
-  ct = NaN // Swell changes invalidate cached harmonics even at a frozen simulation time.
-  const U = Math.max(1.5, spec.U),
-    wp = (0.87 * G) / U,
-    re = new Float32Array(3 * NN * 2)
-  for (let c = 0; c < 3; c++) {
-    const dk = (2 * Math.PI) / LS[c]
-    for (let j = 0; j < N; j++)
-      for (let i = 0; i < N; i++) {
-        const kx = (i < N / 2 ? i : i - N) * dk,
-          kz = (j < N / 2 ? j : j - N) * dk,
-          k = Math.hypot(kx, kz),
-          q = c * NN + j * N + i
-        kA[q * 4] = kx
-        kA[q * 4 + 1] = kz
-        kA[q * 4 + 2] = Math.sqrt(G * k * (1 + (k * k) / 137000))
-        kA[q * 4 + 3] = k > 0 ? 1 / k : 0
-        let E = 0
-        if (k > CUT[c] && k <= CUT[c + 1]) {
-          const w = Math.sqrt(G * k),
-            sg = w < wp ? 0.07 : 0.09,
-            r = Math.exp(-((w - wp) ** 2) / (2 * sg * sg * wp * wp)),
-            Sw =
-              ((0.0081 * G * G) / w ** 5) *
-              Math.exp(-1.25 * (wp / w) ** 4) *
-              1.7 ** r *
-              Math.exp(-k * k * 0.0001),
-            th = Math.atan2(kz, kx) - spec.dir,
-            cs = Math.cos(th),
-            p = Math.max(1, 5 / (1 + (w / wp - 1) * 1.6)),
-            nrm = p > 3 ? 0.85 : 0.6366,
-            D = cs > 0 ? nrm * cs ** (2 * p) + 0.012 : 0.012
-          E = ((Sw * (G / (2 * w))) / k) * D * spec.chop ** 2
-          const kd =
-            Math.hypot(kx - 0.0532 * Math.cos(spec.dir + 0.7), kz - 0.0532 * Math.sin(spec.dir + 0.7)) /
-            0.0125
-          E += ((spec.swell ** 2 * 0.0565) / (Math.PI * 0.0125 ** 2)) * Math.exp(-kd * kd)
-        }
-        const a = Math.sqrt((E * dk * dk) / 2)
-        re[q * 2] = XI[q * 2] * a * 0.7071
-        re[q * 2 + 1] = XI[q * 2 + 1] * a * 0.7071
-      }
-  }
-  const list = []
-  for (let c = 0; c < 3; c++)
-    for (let j = 0; j < N; j++)
-      for (let i = 0; i < N; i++) {
-        const q = c * NN + j * N + i,
-          m = c * NN + ((N - j) % N) * N + ((N - i) % N)
-        h0A[q * 4] = re[q * 2]
-        h0A[q * 4 + 1] = re[q * 2 + 1]
-        h0A[q * 4 + 2] = re[m * 2]
-        h0A[q * 4 + 3] = -re[m * 2 + 1]
-        if (c === 0) {
-          const e = re[q * 2] ** 2 + re[q * 2 + 1] ** 2 + re[m * 2] ** 2 + re[m * 2 + 1] ** 2
-          if (e > 1e-7) list.push([e, q])
-        }
-      }
-  list.sort((a, b) => b[0] - a[0])
-  big = list
-    .slice(0, 260)
-    .map(([, q]) => [
-      kA[q * 4],
-      kA[q * 4 + 1],
-      kA[q * 4 + 2],
-      h0A[q * 4],
-      h0A[q * 4 + 1],
-      h0A[q * 4 + 2],
-      h0A[q * 4 + 3],
-    ])
+  spectrum()
+  const U = Math.max(1.5, spec.U)
   h0.value.needsUpdate = true
   kb.value.needsUpdate = true
-  W.rough.value = 0.012 + 0.0028 * U
-  W.brk.value = Math.max(0, U - 7) * 0.03
-}
-let cache = null,
-  ct = -1
-export function height(x, z, t) {
-  // surface height of the long waves at a point
-  if (ct !== t) {
-    cache = big.map((b) => {
-      const c = Math.cos(b[2] * t),
-        s = Math.sin(b[2] * t)
-      return [
-        b[0],
-        b[1],
-        b[3] * c - b[4] * s + b[5] * c + b[6] * s,
-        b[3] * s + b[4] * c + b[6] * c - b[5] * s,
-      ]
-    })
-    ct = t
-  }
-  let h = 0
-  for (const b of cache) {
-    const p = b[0] * x + b[1] * z
-    h += b[2] * Math.cos(p) - b[3] * Math.sin(p)
-  }
-  return h
+  W.rough.value = 0.011 + 0.0024 * U
+  W.brk.value = Math.min(0.236, Math.max(0, U - 7) * 0.022)
 }
 const A = instancedArray(6 * NN, 'vec4'),
   B = instancedArray(6 * NN, 'vec4'),
@@ -189,7 +97,7 @@ const cm = (a, b) => vec2(a.x.mul(b.x).sub(a.y.mul(b.y)), a.x.mul(b.y).add(a.y.m
 const evolve = Fn(() => {
   const h = h0.element(instanceIndex),
     k = kb.element(instanceIndex),
-    p = k.z.mul(W.time),
+    p = k.z.mul(W.time).negate(),
     e = vec2(cos(p), sin(p)),
     H = cm(h.xy, e)
       .add(cm(h.zw, vec2(e.x, e.y.negate())))
@@ -208,12 +116,12 @@ const evolve = Fn(() => {
     )
   )
 })().compute(3 * NN)
-const stage = (src, dst, Ns, col) =>
+const stage = (src, dst, Ns, col, size = N, fields = 6) =>
   Fn(() => {
-    const i = instanceIndex.mod(NN),
+    const i = instanceIndex.mod(size * size),
       f = instanceIndex.sub(i),
-      x = i.mod(N),
-      y = i.div(N),
+      x = i.mod(size),
+      y = i.div(size),
       a = col ? y : x,
       o = col ? x : y
     const r = a.mod(2 * Ns),
@@ -222,13 +130,13 @@ const stage = (src, dst, Ns, col) =>
         .div(2 * Ns)
         .mul(Ns)
         .add(k),
-      at = (v) => (col ? f.add(v.mul(N)).add(o) : f.add(o.mul(N)).add(v))
+      at = (v) => (col ? f.add(v.mul(size)).add(o) : f.add(o.mul(size)).add(v))
     const u = src.element(at(j)),
-      v = src.element(at(j.add(N / 2))),
+      v = src.element(at(j.add(size / 2))),
       th = float(r).mul(Math.PI / Ns),
       w = vec2(cos(th), sin(th))
     dst.element(instanceIndex).assign(u.add(vec4(cm(v.xy, w), cm(v.zw, w))))
-  })().compute(6 * NN)
+  })().compute(fields * (size * size))
 const passes = [evolve]
 {
   let s = A,
@@ -262,13 +170,17 @@ LS.forEach((L, c) =>
         J = jx.mul(jz).sub(l.mul(l).mul(q.w).mul(q.w)),
         F = foam.element(instanceIndex.add(c * NN))
       const nf = max(
-        F.mul(exp(W.dt.mul(c === 0 ? -0.35 : c === 1 ? -0.75 : -2))),
-        clamp(float([0.62, 0.47, 0.3][c]).add(W.brk).sub(J).mul(2.6), 0, 1)
+        F.mul(exp(W.dt.mul(c === 0 ? -0.61 : c === 1 ? -1.12 : -2.4))),
+        clamp(float([0.682, 0.524, 0.34][c]).add(W.brk).sub(J).mul(2.6), 0, 1)
       )
       F.assign(nf)
       const uv = uvec2(instanceIndex.mod(N), instanceIndex.div(N))
       textureStore(disp[c], uv, vec4(p.y.mul(l), p.x, p.z.mul(l), nf)).toWriteOnly()
-      textureStore(der[c], uv, vec4(p.w.div(max(jx, 0.35)), q.x.div(max(jz, 0.35)), nf, 1)).toWriteOnly()
+      textureStore(
+        der[c],
+        uv,
+        vec4(p.w.div(max(jx, 0.35)), q.x.div(max(jz, 0.35)), nf, clamp(float(1).sub(J), 0, 1))
+      ).toWriteOnly()
     })().compute(NN)
   )
 )
@@ -300,107 +212,255 @@ export function setHull(arr) {
   hullTex.needsUpdate = true
 }
 export const halfB = (x, y) => texture(hullTex, vec2(x.add(33).div(64), y.add(8).div(20))).level(0).r
-// --- wake foam, in a window that follows the ship
-const wA = instancedArray(WR * WR, 'float'),
-  wB = instancedArray(WR * WR, 'float')
-export const wakeT = stx(WR)
-wakeT.wrapS = wakeT.wrapT = THREE.ClampToEdgeWrapping
-wakeT.generateMipmaps = false
-wakeT.minFilter = THREE.LinearFilter
-let wakePass, noise
-export function initWake(noiseTex) {
-  noise = noiseTex
-  const mk = (src, dst) =>
+// Intersect every exterior water layer with the same measured hull.
+// Near the ends the fitted wake contour tapers sooner than the shell.
+export const oceanInside = Fn(([p]) => {
+  const beam = float(0).toVar()
+  // The measured beam is under 9 m. Skip the two hull maps in open water.
+  If(p.x.greaterThan(-32.9).and(p.x.lessThan(30.9)).and(abs(p.z).lessThan(10)), () => {
+    beam.assign(max(wetBeam(p.x, p.y), halfB(p.x, p.y)))
+  })
+  return beam.greaterThan(0.001).and(abs(p.z).lessThan(beam.add(0.015).add(W.inboard.mul(0.16))))
+})
+// Two world-aligned windows. R is white surface foam, G is longer lived entrained air.
+function wakeField(span) {
+  const elapsed = uniform(0)
+  const surface = stx(WR)
+  surface.wrapS = surface.wrapT = THREE.ClampToEdgeWrapping
+  surface.generateMipmaps = false
+  surface.minFilter = THREE.LinearFilter
+  const center = uniform(new THREE.Vector2()),
+    shift = uniform(new THREE.Vector2()),
+    rates = uniform(new THREE.Vector4())
+  // The distant field also transports the first age moment of entrained air.
+  // Keep the higher-frequency near solve at two channels.
+  const aged = span === WS,
+    type = aged ? 'vec3' : 'vec2'
+  const a = instancedArray(WR * WR, type),
+    b = instancedArray(WR * WR, type)
+  const pass = (src, dst) =>
     Fn(() => {
       const x = int(instanceIndex.mod(WR)),
         y = int(instanceIndex.div(WR)),
-        sx = x.add(int(W.shift.x)),
-        sy = y.add(int(W.shift.y)),
+        sx = x.add(int(shift.x)),
+        sy = y.add(int(shift.y)),
         ok = sx
           .greaterThan(0)
           .and(sx.lessThan(WR - 1))
           .and(sy.greaterThan(0))
           .and(sy.lessThan(WR - 1))
-      const g = (a, b) => src.element(uint(sy.add(b).mul(WR).add(sx.add(a)))),
-        v = float(0).toVar()
+      const g = (i, j) => src.element(uint(sy.add(j).mul(WR).add(sx.add(i))))
+      const wp = vec2(float(x), float(y)).add(0.5).div(WR).sub(0.5).mul(span).add(center)
+      const l = W.shipInv.mul(vec4(wp.x, 0, wp.y, 1)).xyz
+      const v = (aged ? vec3(0) : vec2(0)).toVar()
+      const current = patch.sample(wp)
       If(ok, () => {
+        // First-order outward transport on the same five taps as diffusion.
+        // Limit the sum of weights even in a slow frame to preserve positivity.
+        const old = g(0, 0)
+        const age = aged ? smoothstep(1.5, 24, old.z.div(old.y.max(0.0001))) : float(0)
+        const aft = max(l.x.negate().sub(29), 0)
+        const offset = W.bend.x
+          .mul(smoothstep(0, 12, aft))
+          .add(W.bend.y.sub(W.bend.x).mul(smoothstep(12, 36, aft)))
+          .add(W.bend.z.sub(W.bend.y).mul(smoothstep(36, 80, aft)))
+        const outward = W.ship.mul(vec4(0, 0, l.z.sub(offset).mul(0.42).clamp(-1, 1), 0)).xz
+
+        // Residual vorticity shears air streaks as the crest recedes.
+        const orbit = texture(disp[0], wp.div(LS[0]).add(0.5 / N))
+          .level(0)
+          .xz.mul(-0.085)
+          .clamp(-0.22, 0.22)
+        const drift = outward
+          .mul(elapsed.mul(WR / span))
+          .mul(W.speed.min(5))
+          .mul(0.068)
+          .mul(smoothstep(28, 13, l.x))
+          .mul(smoothstep(-100, -28, l.x))
+          .mul(smoothstep(20, 7, abs(l.z)))
+          .add(
+            current.yz
+              .add(W.drift)
+              .add(orbit)
+              .mul(elapsed.mul(WR / span))
+          )
+        const extent = abs(drift.x).add(abs(drift.y))
+        const flow = drift.mul(min(1, rates.x.mul(4).oneMinus().div(max(0.0001, extent))))
+        // Open the old bubble plume gradually around the turning track.
+        // Advect age and air with identical weights, including during stalls.
+        const diffusivity = rates.x.mul(age.mul(0.58).add(0.2))
+        const airDrift = W.drift
+          .add(current.yz.mul(0.18))
+          .add(orbit.mul(age))
+          .add(
+            outward
+              .mul(age.mul(0.064).add(0.017))
+              .mul(W.speed.min(5))
+              .mul(smoothstep(-28, -41, l.x))
+          )
+          .mul(elapsed.mul(WR / span))
+        const air = airDrift.mul(
+          min(
+            1,
+            diffusivity
+              .mul(4)
+              .oneMinus()
+              .div(abs(airDrift.x).add(abs(airDrift.y)).max(0.0001))
+          )
+        )
+        const pair = (f, b) => (aged ? vec3(f, b, b) : vec2(f, b))
+        const diff = pair(rates.x, diffusivity)
+        const fx = pair(flow.x, air.x),
+          fy = pair(flow.y, air.y)
+        const centerWeight = diff.mul(4).oneMinus().sub(abs(fx)).sub(abs(fy)).max(0)
         v.assign(
           g(0, 0)
-            .mul(0.9)
-            .add(g(1, 0).add(g(-1, 0)).add(g(0, 1)).add(g(0, -1)).mul(0.025))
+            .mul(centerWeight)
+            .add(g(1, 0).mul(diff.sub(min(fx, 0))))
+            .add(g(-1, 0).mul(diff.add(max(fx, 0))))
+            .add(g(0, 1).mul(diff.sub(min(fy, 0))))
+            .add(g(0, -1).mul(diff.add(max(fy, 0))))
+            // Dilute both concentration and age moment as the plume widens.
+            .mul(pair(rates.y, rates.z.mul(elapsed.mul(age).mul(-0.009).add(1).max(0))))
         )
+        if (aged) v.z.addAssign(v.y.mul(elapsed))
       })
-      v.mulAssign(exp(W.dt.mul(-0.055)))
-      const wp = vec2(float(x), float(y)).add(0.5).div(WR).sub(0.5).mul(WS).add(W.center),
-        l = W.shipInv.mul(vec4(wp.x, 0, wp.y, 1)).xyz
-      const b = wetBeam(l.x, l.y),
-        az = abs(l.z),
-        dd = az.sub(b),
-        sp = clamp(W.speed.div(4), 0, 1.6),
-        n = texture(noise, wp.mul(0.09).add(vec2(W.time.mul(0.21), 0))).level(0)
-      const inX = step(-31, l.x).mul(step(l.x, 28.8)),
-        bow = smoothstep(10, 27, l.x),
-        edge = exp(dd.mul(dd).mul(-1.1)).mul(inX).mul(bow.mul(1.5).add(0.3)),
-        arm = az.sub(l.x.oneMinus().add(26).mul(0.33)),
-        crest = exp(arm.mul(arm).mul(-0.3))
-          .mul(smoothstep(27, 22, l.x))
-          .mul(smoothstep(4, 22, l.x)),
-        stern = exp(l.x.add(30.5).pow(2).mul(-0.22))
-          .mul(smoothstep(6.2, 1, az))
-          .mul(1.25)
-      const src_ = edge
-        .add(crest.mul(0.8))
-        .add(stern)
-        .mul(sp)
-        .mul(smoothstep(0.38, 0.75, n.x.mul(0.6).add(n.y.mul(0.5))))
-      v.assign(min(max(v, src_.mul(0.95)), 1))
+      If(abs(l.x).lessThan(36).and(abs(l.z).lessThan(14)), () => {
+        const n = texture(noise, wp.mul(0.165).add(vec2(W.time.mul(0.043), 0))).level(0)
+        const az = abs(l.z),
+          gap = az.sub(wetBeam(l.x, l.y)),
+          bow = smoothstep(8, 26, l.x)
+        const jitter = n.x.sub(0.5).mul(1.75)
+        const rim = gap.sub(0.62).add(jitter.mul(0.5))
+        const edge = exp(rim.mul(rim).mul(-0.91))
+          .mul(smoothstep(-30, -25, l.x))
+          .mul(smoothstep(29, 27, l.x))
+          .mul(bow.mul(0.49).add(0.18))
+        const arm = az.sub(float(30).sub(l.x).mul(0.41)).add(jitter)
+        const crest = exp(arm.mul(arm).mul(-0.7))
+          .mul(smoothstep(27, 21, l.x))
+          .mul(smoothstep(-13, 6, l.x))
+        const aft = l.x.add(29.5),
+          lane = az.sub(2.25).add(jitter).add(aft.mul(0.24))
+        const trail = exp(aft.mul(aft).mul(-0.115)).mul(exp(lane.mul(lane).mul(-0.56)).mul(0.47).add(0.285))
+        // Incoming crests break the two quarter streams independently.
+        const incident = texture(disp[1], wp.div(53).add(0.5 / N))
+          .level(0)
+          .y.add(l.y)
+        const intensity = smoothstep(0.14, 3.6, W.speed)
+          .mul(n.y.mul(0.74).add(0.48))
+          .mul(incident.mul(0.34).add(1).clamp(0.68, 1.28))
+        const breaking = smoothstep(0.04, 0.42, current.w.add(current.x.abs().mul(0.54)))
+        const source = edge
+          .add(crest.mul(0.29))
+          .add(trail.mul(0.78))
+          .mul(intensity)
+          .mul(breaking.mul(0.48).add(0.61))
+          .add(current.w.mul(0.16))
+        const core = exp(aft.mul(aft).mul(-0.22).sub(az.mul(az).mul(0.127))).mul(intensity)
+        const injection = vec2(source, source.mul(0.21).add(core.mul(1.13))).min(1)
+        v.xy.addAssign(max(injection.sub(v.xy), vec2(0)).mul(rates.w))
+      })
       dst.element(instanceIndex).assign(v)
-      textureStore(wakeT, uvec2(uint(x), uint(y)), vec4(v, 0, 0, 1)).toWriteOnly()
+      textureStore(surface, uvec2(uint(x), uint(y)), aged ? vec4(v, 1) : vec4(v, 0, 1)).toWriteOnly()
     })().compute(WR * WR)
-  wakePass = [mk(wA, wB), mk(wB, wA)]
-}
-let tick = 0
-const cx = { x: 0, z: 0, init: false }
-export function compute(renderer, ship, dt) {
-  const tx = WS / WR,
-    nx = Math.round(ship.x / tx) * tx,
-    nz = Math.round(ship.z / tx) * tx
-  if (!cx.init) {
-    cx.x = nx
-    cx.z = nz
-    cx.init = true
+  const passes = [pass(a, b), pass(b, a)]
+  let tick = 0
+  return {
+    surface,
+    center,
+    step(renderer, ship, dt) {
+      elapsed.value = dt
+      const cell = span / WR,
+        x = Math.round(ship.x / cell),
+        z = Math.round(ship.z / cell)
+      shift.value.set(x - Math.round(center.value.x / cell), z - Math.round(center.value.y / cell))
+      center.value.set(x * cell, z * cell)
+      rates.value.set(...wakeRates(dt, span === 64, W.chop.value))
+      renderer.compute(passes[tick++ & 1])
+    },
   }
-  // Reuse both FFT displacement and ping-pong foam while the sea is stationary.
+}
+let noise, tracer, rafts, nearWake, farWake, patch, transient
+const track = new SternTrack()
+export function initWake(noiseTex, foam, cells, field) {
+  atlas = new THREE.DataTexture(field, 512, 2048)
+  atlas.minFilter = atlas.magFilter = THREE.LinearFilter
+  atlas.needsUpdate = true
+  rafts = cells
+  tracer = foam
+  noise = noiseTex
+  transient = dispersive(W, stx, stage, cm)
+  patch = pressurePatch(W, wetBeam, stx, disp[0])
+  nearWake = wakeField(64)
+  farWake = wakeField(WS)
+}
+let nearTime = 0,
+  farTime = 0
+export function compute(renderer, ship, dt, level = 2) {
+  const pose = W.ship.value.elements
+  condition(W.speed.value, -pose[9], -pose[13], -pose[1], layer.value, weights.value)
   const key = dt
     ? ''
-    : [revision, nx, nz, W.speed.value, W.foamAmt.value, W.time.value, ...W.ship.value.elements].join(',')
+    : [revision, W.speed.value, W.foamAmt.value, W.time.value, ...W.ship.value.elements].join(',')
   if (!dt && key === lastSea) return false
   lastSea = key
-  W.shift.value.set(Math.round((nx - cx.x) / tx), Math.round((nz - cx.z) / tx))
-  cx.x = nx
-  cx.z = nz
-  W.center.value.set(nx, nz)
   W.dt.value = dt
   renderer.compute(passes)
-  renderer.compute(wakePass[tick++ & 1])
+  if (dt > 0) {
+    const e = W.ship.value.elements
+    W.transport.value.addScaledVector(W.drift.value, dt)
+    W.bend.value.set(...track.update(ship.x, ship.z, Math.atan2(-e[2], e[0])))
+    // Material coordinates and wave phase still update every frame. Step
+    // the coarser foam maps at a lower rate with the actual elapsed time.
+    nearTime += dt
+    farTime += dt
+    if (level === 2 || nearTime >= 1 / 40) {
+      patch.step(renderer, ship, nearTime)
+      transient.step(renderer, ship, nearTime, level)
+      nearWake.step(renderer, ship, nearTime)
+      nearTime = 0
+    }
+    if (level === 2 || farTime >= 1 / 24) {
+      farWake.step(renderer, ship, farTime)
+      farTime = 0
+    }
+  }
   return true
 }
-export const bowWave = Fn(([l]) => {
-  // the sea the hull pushes up, in ship coordinates
-  const az = abs(l.z),
-    u = W.speed,
-    a = clamp(u.mul(u).mul(0.05), 0, 1.25),
-    arm = az.sub(float(27).sub(l.x).mul(0.33)),
-    d = max(float(27).sub(l.x), 0),
-    v = exp(arm.mul(arm).mul(-0.17))
-      .mul(exp(d.mul(-0.028)))
-      .mul(smoothstep(29, 25, l.x))
-  const k = float(G).div(max(u.mul(u), 3)),
-    tr = cos(k.mul(l.x.sub(26)))
-      .mul(exp(az.mul(az).mul(-0.006)))
-      .mul(smoothstep(30, 20, l.x))
-      .mul(exp(d.mul(-0.011)))
-  return a.mul(v.mul(squall ? 1.06 : 0.85).add(tr.mul(0.32)))
+const layer = uniform(new THREE.Vector2())
+const weights = uniform(new THREE.Vector4())
+let atlas
+const bowWave = Fn(([l]) => {
+  const aft = max(l.x.negate().sub(29), 0)
+  const bend = W.bend.x
+    .mul(smoothstep(0, 12, aft))
+    .add(W.bend.y.sub(W.bend.x).mul(smoothstep(12, 36, aft)))
+    .add(W.bend.z.sub(W.bend.y).mul(smoothstep(36, 80, aft)))
+  const z = l.z.sub(bend)
+  const h = float(0).toVar()
+  If(l.x.greaterThan(-96).and(l.x.lessThan(32)).and(abs(z).lessThan(31.5)), () => {
+    // Refract the free train with two crossing currents. Keep the
+    // contact region identical to the CPU waterline probes.
+    const free = max(smoothstep(1, 17, aft), smoothstep(9, 20, abs(z)))
+    const t = W.time
+    const a1 = sin(l.x.mul(0.19).add(z.mul(0.43)).add(t.mul(0.47)))
+    const a2 = sin(l.x.mul(0.53).sub(z.mul(0.32)).add(t.mul(0.78)).add(a1))
+    const x = l.x.add(free.mul(a1.mul(0.46).add(a2.mul(0.21))))
+    const cross = z.add(free.mul(a2.mul(0.38).sub(a1.mul(0.14))))
+    const uv = vec2(x.add(96.125).div(128), cross.add(32.125).div(64).add(layer.x).div(8))
+    const a = texture(atlas, uv).level(0)
+    const b = texture(atlas, uv.add(vec2(0, 1 / 8))).level(0)
+    const height = dot(mix(a, b, layer.y).mul(255).sub(128).div(127), weights)
+    h.assign(
+      height
+        .mul(free.mul(a2.mul(0.16).add(a1.mul(0.12))).add(1))
+        .mul(smoothstep(-96, -65, l.x))
+        .mul(smoothstep(32, 29, l.x))
+        .mul(smoothstep(31, 23, abs(z)))
+    )
+  })
+  return h
 })
 const spacing = uniform(new THREE.Vector2())
 function grid(q) {
@@ -431,7 +491,177 @@ function grid(q) {
   g.setIndex(new THREE.BufferAttribute(idx, 1))
   return g
 }
+// Both sheets use one draw call. The cross-section turns back on itself
+// before spilling outwards. The first and last rows penetrate the ocean.
+function bowSheets(sampleSea) {
+  const count = 128,
+    rows = 12
+  const points = [],
+    indices = []
+  for (const side of [-1, 1]) {
+    for (let i = 0; i <= count; i++) {
+      const x = 28.52 - 10 * (i / count) ** 1.45
+      for (let j = 0; j <= rows; j++) {
+        const a = points.length / 3,
+          b = a - rows - 1
+        points.push(x, j / rows, side)
+        if (i && j) indices.push(b - 1, b, a, a, a - 1, b - 1)
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
+  g.setIndex(indices)
+  const mat = new THREE.MeshBasicNodeMaterial({
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+  })
+  mat.forceSinglePass = true
+  const coord = varying(vec3(0), 'vBreaker')
+  mat.positionNode = Fn(() => {
+    const p = attribute('position', 'vec3'),
+      x = p.x,
+      t = p.y,
+      side = p.z
+    const run = float(28.52).sub(x)
+    const phase = run.sub(W.time.mul(2.18)).add(side.mul(9))
+    const ragged = texture(noise, vec2(phase.mul(0.124), W.time.mul(0.053)))
+      .level(1)
+      .x.sub(0.5)
+    const beam = wetBeam(x, float(0.12))
+    const foot = W.ship.mul(vec4(x, 0, beam.add(0.06).add(run.mul(0.065)).add(ragged.mul(0.36)).mul(side), 1))
+    // Follow the changing elevation underneath each row, including the
+    // outer edge as it folds down into the next trough.
+    const sweep = t
+      .mul(t)
+      .mul(1.17)
+      .sub(sin(t.mul(6.283)).mul(0.089))
+      .mul(smoothstep(0.5, 4.1, W.speed))
+    const path = foot.xz.add(W.ship.mul(vec4(sweep.mul(-0.25), 0, sweep.mul(side), 0)).xz)
+    const d = sampleSea(path, float(0.06))
+    const root = vec3(path.x, 0, path.y).add(d.xyz)
+    const h = root.y.sub(foot.y)
+    const drive = smoothstep(0.45, 3.85, W.speed)
+      .mul(smoothstep(0, 0.72, run))
+      .mul(smoothstep(10, 1.1, run))
+      .mul(smoothstep(4, 0, run).mul(0.59).add(0.9))
+    const slam = mix(W.slam.x, W.slam.y, step(0, side))
+    const force = drive.mul(h.mul(0.39).add(0.49).add(slam.mul(0.64)).add(ragged.mul(0.98)).clamp(0.08, 1.92))
+    const arc = t.mul(t.oneMinus()).mul(4)
+    const chop = texture(rafts, vec2(phase.mul(0.075), t.mul(0.023).sub(W.time.mul(0.061)))).level(3).r
+    // Spanwise pulses pinch off sections of the lip as it spills.
+    const pulse = smoothstep(0.21, 0.73, chop.add(ragged.mul(0.38)))
+    // Rising face, outward throw, then gravity pulls torn tips back into the sea.
+    const spill = smoothstep(0.36, 0.88, t.add(ragged.mul(0.17)))
+    const height = force
+      .mul(arc)
+      .mul(pulse.mul(0.32).add(0.13).add(slam.mul(0.29)))
+      .sub(spill.mul(0.13))
+      .sub(0.105)
+    const reach = force.mul(arc).mul(spill.mul(0.29).add(pulse.mul(0.14)))
+    coord.assign(vec3(phase, t, force.mul(pulse.mul(0.78).add(0.22))))
+    return root.add(W.ship.mul(vec4(reach.mul(-0.31), height, reach.mul(side), 0)).xyz)
+  })()
+  const drift = coord.y.sub(W.time.mul(0.61))
+  const fold = texture(noise, vec2(coord.x.mul(0.044), drift.mul(0.08))).xy.sub(0.5)
+  const streak = texture(tracer, vec2(coord.x.mul(0.136), drift.mul(0.155)).add(fold.mul(0.072))).r
+  const bubbles = texture(rafts, vec2(coord.x.mul(0.29), drift.mul(0.19)).add(fold.mul(0.13))).r
+  const white = smoothstep(0.07, 0.68, coord.y.add(streak.mul(0.48)).sub(0.16))
+  const light = S.hor.mul(0.63).add(S.zen.mul(0.38)).add(rigSun.mul(0.19))
+  mat.colorNode = mix(vec3(0.056, 0.142, 0.163), vec3(0.86, 0.93, 0.97), white)
+    .mul(light)
+    .mul(bubbles.mul(0.63).add(0.69))
+  const holes = streak.mul(0.52).add(bubbles.mul(0.41)).add(fold.x.mul(0.29)).add(0.04)
+  const fade = smoothstep(88, 52, length(positionWorld.sub(cameraPosition)))
+  mat.maskNode = oceanInside(W.shipInv.mul(vec4(positionWorld, 1)).xyz).not()
+  mat.opacityNode = smoothstep(0.06, 0.42, coord.z)
+    .mul(fade)
+    .mul(smoothstep(0.29, 0.69, holes.add(fold.x.mul(0.26)).sub(coord.y.mul(0.12))))
+    .mul(smoothstep(0.99, 0.64, coord.y))
+    .mul(0.73)
+  const mesh = new THREE.Mesh(g, mat)
+  mesh.name = 'Bow spill'
+  mesh.frustumCulled = false
+  mesh.renderOrder = 3
+  return mesh
+}
+
+// A wrapping lattice samples world-space breakers. Lift filaments only
+// where the wave is actually folding and feather both edges of the grid.
+function crestMist() {
+  const g = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(1, 1))
+  const n = 54,
+    span = 156,
+    pts = []
+  for (let i = 0; i < n * n; i++) {
+    const jitter = (j) => Math.sin(j * 43.12 + 1.7) * 0.39
+    pts.push(
+      ((i % n) + 0.5 + jitter(i)) / n,
+      (Math.floor(i / n) + 0.5 + jitter(i * 17)) / n,
+      jitter(i * 9) + 0.5
+    )
+  }
+  g.setAttribute('sourceCell', new THREE.InstancedBufferAttribute(new Float32Array(pts), 3))
+  g.instanceCount = n * n
+  const m = new THREE.MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    side: THREE.DoubleSide,
+  })
+  m.forceSinglePass = true
+  const uv = varying(vec4(0), 'vWindFoam')
+  m.positionNode = Fn(() => {
+    const seed = attribute('sourceCell', 'vec3'),
+      quad = attribute('position', 'vec3')
+    const start = fract(seed.xy.sub(cameraPosition.xz.div(span)))
+      .sub(0.5)
+      .mul(span)
+      .add(cameraPosition.xz)
+    const sample = (i) => texture(disp[i], start.div(LS[i]).add(0.5 / N)).level(0)
+    const swell = sample(0),
+      d = swell.add(sample(1))
+    const center = vec3(start.x, 0, start.y).add(d.xyz)
+    const dist = length(center.sub(cameraPosition))
+    const ship = W.shipInv.mul(vec4(center, 1))
+    const outside = smoothstep(0.5, 3, abs(ship.z).sub(wetBeam(ship.x, float(0.12)))).max(
+      smoothstep(30, 35, abs(ship.x))
+    )
+    const load = smoothstep(0.08, 0.7, swell.w)
+      .mul(smoothstep(-0.15, 0.9, d.y))
+      .mul(smoothstep(77, 46, dist))
+      .mul(smoothstep(3, 10, dist))
+      .mul(outside)
+      .mul(smoothstep(1.09, 1.56, W.foamAmt))
+    const t = quad.x.add(0.5)
+    const lift = t.mul(seed.z.add(0.4)).mul(1.65).mul(t.mul(-0.38).add(1))
+    const drift = W.wind
+      .mul(t.mul(seed.z.mul(2.4).add(2.3)))
+      .add(vec2(W.wind.y, W.wind.x.negate()).mul(quad.x).mul(seed.z.sub(0.5)).mul(2))
+    uv.assign(vec4(t, quad.y, load, seed.z))
+    return center.add(
+      vec3(drift.x, quad.y.mul(lift.add(0.7)).add(lift).sub(0.21), drift.y).mul(smoothstep(0, 0.08, load))
+    )
+  })()
+  const streak = texture(noise, vec2(uv.x.mul(0.15).sub(W.time.mul(0.23)), uv.y.mul(0.39)).add(uv.w)).g
+  const edge = smoothstep(0.5, 0.05, abs(uv.y)).mul(smoothstep(1, 0.2, uv.x))
+  m.maskNode = oceanInside(W.shipInv.mul(vec4(positionWorld, 1)).xyz).not()
+  m.opacityNode = edge
+    .mul(smoothstep(0.29, 0.64, streak))
+    .mul(uv.z)
+    .mul(0.57)
+  m.colorNode = S.hor.mul(0.68).add(rigSun.mul(0.23)).add(S.lightning.mul(0.3))
+  const mesh = new THREE.Mesh(g, m)
+  mesh.frustumCulled = false
+  mesh.renderOrder = 4
+  mesh.name = 'Spindrift'
+  return mesh
+}
+
 export function makeOcean() {
+  const debug = import.meta.env.DEV ? new URLSearchParams(location.search).get('waterDebug') : null
   const m = new THREE.MeshBasicNodeMaterial({ fog: false, side: THREE.DoubleSide }),
     p = attribute('position', 'vec3'),
     far = 24000,
@@ -444,28 +674,43 @@ export function makeOcean() {
     base = p.xz.mul(rad).add(vec2(cameraPosition.x, cameraPosition.z))
   const vb = varying(base, 'vBase'),
     vh = varying(float(0), 'vH')
-  const D = Fn(() => {
+  // Roll a breaking lip out of the displaced mesh. Keep its root in the
+  // same surface as the incident wave, including during pitch and heel.
+
+  const sampleSea = Fn(([base, sp]) => {
     const d = vec3(0).toVar()
     LS.forEach((L, c) =>
       d.addAssign(texture(disp[c], base.div(L).add(0.5 / N)).level(clamp(log2(sp.div(L / N)), 0, 8)).xyz)
     )
-    const l = W.shipInv.mul(vec4(base.x, 0, base.y, 1)).xyz
-    d.y.addAssign(bowWave(l))
-    return d
-  })()
-  const dv = D.toVar()
+    const flow = patch.sample(base)
+    d.xz.addAssign(flow.yz.mul(0.14))
+    // The FFT moves vertices laterally. Evaluate pressure at their new
+    // position so the oncoming wave cannot pull the crest away from the stem.
+    const l = W.shipInv.mul(vec4(base.x.add(d.x), 0, base.y.add(d.z), 1)).xyz
+    d.y.addAssign(bowWave(l).add(flow.x.mul(0.34).add(transient.sample(base))))
+    const local = W.shipInv.mul(vec4(base.x.add(d.x), d.y, base.y.add(d.z), 1)).xyz
+    const edge = abs(local.z).sub(wetBeam(local.x, local.y))
+    const load = smoothstep(15, 26, local.x)
+      .mul(smoothstep(29, 27, local.x))
+      .mul(smoothstep(0.4, 4.1, W.speed))
+      .mul(W.localWater)
+    const curl = smoothstep(-0.48, 0.7, edge)
+      .mul(smoothstep(1.95, 0.7, edge))
+      .mul(local.y.mul(0.48).add(flow.w).add(0.32).clamp(0.06, 1.08))
+      .mul(load)
+    d.addAssign(W.ship.mul(vec4(0, 0.09, local.z.sign().mul(0.06), 0)).xyz.mul(curl))
+    return vec4(d, curl)
+  })
+  const displaced = sampleSea(base, sp).toVar()
+  const dv = displaced.xyz
+  const lipStrength = varying(displaced.w, 'vStrength')
   // In the educational section the sea forms the ground beneath
   // the exposed keel. Keep the real wave field and sky reflections.
   m.positionNode = vec3(base.x, W.section.mul(-8.35), base.y).add(dv)
   const hh = varying(dv.y, 'vHt')
-  const wuv = positionWorld.xz.sub(W.center).div(WS).add(0.5),
-    loc = W.shipInv.mul(vec4(positionWorld, 1)).xyz
+  const loc = W.shipInv.mul(vec4(positionWorld, 1)).xyz
   m.maskNode = Fn(() => {
-    const b = wetBeam(loc.x, loc.y),
-      inside = loc.x
-        .greaterThan(-29.5)
-        .and(loc.x.lessThan(27.7))
-        .and(abs(loc.z).lessThan(b.sub(0.035).add(W.inboard.mul(0.31))))
+    const inside = oceanInside(loc)
     const tank = W.cut
       .notEqual(0)
       .and(abs(loc.x).lessThan(38))
@@ -478,14 +723,16 @@ export function makeOcean() {
       dist = length(V).toVar()
     V.divAssign(dist)
     const s = vec2(0).toVar(),
-      fo = float(0).toVar()
+      fo = float(0).toVar(),
+      fold = float(0).toVar()
     LS.forEach((L, c) => {
       const t = texture(der[c], vb.div(L).add(0.5 / N))
       s.addAssign(t.xy)
+      if (c < 2) fold.addAssign(t.w.mul(c === 0 ? 0.86 : 0.33))
       fo.addAssign(t.z.mul([0.95, 0.75, 0.25][c]))
     })
-    const L0 = W.shipInv.mul(vec4(vb.x, 0, vb.y, 1)).xyz,
-      e = 0.6,
+    const L0 = W.shipInv.mul(vec4(base.x.add(dv.x), 0, base.y.add(dv.z), 1)).xyz,
+      e = 0.27,
       b0 = bowWave(L0),
       bx = bowWave(L0.add(vec3(e, 0, 0)))
         .sub(b0)
@@ -494,18 +741,46 @@ export function makeOcean() {
         .sub(b0)
         .div(e),
       gw = W.ship.mul(vec4(bx, 0, bz, 0))
-    s.addAssign(gw.xz)
+    const localHeight = (p) => patch.sample(p).x.mul(0.34).add(transient.sample(p))
+    const eta = localHeight(base)
+    const gradient = vec2(localHeight(base.add(vec2(e, 0))), localHeight(base.add(vec2(0, e))))
+      .sub(eta)
+      .div(e)
+    s.addAssign(varying(gw.xz.add(gradient), 'wakeSlope'))
     // Fine moving capillary ripples fade before they become subpixel glitter.
     const micro = texture(noise, vb.mul(0.46).add(vec2(W.time.mul(0.046), W.time.mul(-0.061)))).xy.sub(0.5)
     s.addAssign(
       micro
-        .mul(0.069)
-        .mul(smoothstep(72, 8, dist))
+        .mul(0.124)
+        .mul(smoothstep(172, 16, dist))
         .mul(W.foamAmt)
+    )
+    // Entrained air damps short waves, leaving a satin track even
+    // where individual flecks of foam are too small to resolve.
+    const trailUV = positionWorld.xz.sub(farWake.center).div(WS)
+    const remnant = texture(farWake.surface, trailUV.add(0.5))
+      .level(0)
+      .g.mul(smoothstep(0.49, 0.4, max(abs(trailUV.x), abs(trailUV.y))))
+    s.mulAssign(remnant.mul(-0.1).add(1))
+    // Short divergent ripples come from the moving hull even in still water.
+    // Break the reflected streaks without adding white water or ambient wind.
+    const disturbed = varying(
+      smoothstep(0.012, 0.14, abs(b0).add(length(gw.xz).mul(0.65))),
+      'wakeDisturbance'
+    )
+    const ripple = texture(noise, vb.mul(0.063).add(vec2(W.time.mul(0.033), W.time.mul(-0.015)))).xy.sub(0.5)
+    s.addAssign(
+      ripple
+        .mul(disturbed)
+        .mul(smoothstep(145, 24, dist))
+        .mul(0.19)
     )
     const Nn = normalize(vec3(s.x.negate(), 1, s.y.negate())).toVar(),
       nv = max(dot(Nn, V), 0.03),
-      sig = W.rough.add(smoothstep(15, 1500, dist).mul(0.125)).toVar()
+      sig = W.rough
+        .add(smoothstep(12, 190, dist).mul(0.027))
+        .add(smoothstep(90, 1500, dist).mul(0.097))
+        .toVar()
     const F = float(0.02)
       .add(
         pow(nv.oneMinus(), exp(sig.mul(-2.7)).mul(5))
@@ -516,13 +791,16 @@ export function makeOcean() {
     const r = reflect(V.negate(), Nn).toVar()
     r.y.assign(abs(r.y).add(sig.mul(0.35)))
     r.assign(normalize(r))
-    const sky = skyColor(r, sig.mul(26).add(1.5)).toVar()
+    const sky = skyColor(r, sig.mul(24).add(1.25)).toVar()
     // the ship's own image in the water: hull bands and a pyramid of canvas, met by the mirrored ray
     const lo = loc,
       lr_ = W.shipInv.mul(vec4(r, 0)).xyz,
       lr = vec3(lr_.xy, select(abs(lr_.z).lessThan(0.002), float(0.002), lr_.z)),
       side = select(lo.z.greaterThan(0), float(1), float(-1)),
-      th = side.mul(6.6).sub(lo.z).div(lr.z),
+      th = side
+        .mul(halfB(lo.x, float(1.5)).max(0.5))
+        .sub(lo.z)
+        .div(lr.z),
       hx = lo.add(lr.mul(th)),
       ts = side.mul(1.5).sub(lo.z).div(lr.z),
       sx = lo.add(lr.mul(ts))
@@ -544,7 +822,7 @@ export function makeOcean() {
     sky.assign(
       mix(
         sky,
-        mix(vec3(0.02), vec3(0.46, 0.25, 0.07), band).mul(amb.add(S.sunCol.mul(lit).mul(0.3))),
+        mix(vec3(0.02), vec3(0.46, 0.25, 0.07), band).mul(amb.add(rigSun.mul(lit).mul(0.3))),
         hullIn.mul(0.88)
       )
     )
@@ -556,11 +834,11 @@ export function makeOcean() {
         .mul(hullIn.oneMinus())
         .mul(W.sail)
     sky.assign(
-      mix(sky, vec3(0.62, 0.55, 0.42).mul(amb.add(S.sunCol.mul(lit.mul(0.22).add(0.05)))), sailIn.mul(0.5))
+      mix(sky, vec3(0.62, 0.55, 0.42).mul(amb.add(rigSun.mul(lit.mul(0.22).add(0.05)))), sailIn.mul(0.5))
     )
     // light coming back out of the water
-    const deep = vec3(0.003, 0.021, 0.038),
-      teal = vec3(0.01, 0.088, 0.098),
+    const deep = vec3(0.0038, 0.0145, 0.021),
+      teal = vec3(0.016, 0.072, 0.078),
       sh = cloudShade(positionWorld.xz.sub(W.ship.mul(vec4(0, 0, 0, 1)).xz)).toVar(),
       sunC = S.sunCol.mul(sh).toVar(),
       sunK = sunC.mul(max(S.light.y, 0)),
@@ -570,7 +848,17 @@ export function makeOcean() {
     body.addAssign(
       teal.mul(sunC).mul(lift.mul(back.mul(0.36).add(0.045)).mul(nv.oneMinus().mul(0.6).add(0.4)))
     )
-    body.addAssign(teal.mul(amb).mul(lift).mul(0.13))
+    body.addAssign(teal.mul(amb).mul(lift).mul(0.125))
+    // Folded crests scatter backlight through their thin faces.
+    const thin = smoothstep(0.11, 0.73, fold).mul(smoothstep(-0.28, 0.54, hh))
+    const scatter = vec3(0.018, 0.3, 0.227)
+      .mul(thin)
+      .mul(amb.mul(0.55).add(sunC.mul(back.mul(0.91).add(0.07))))
+    body.addAssign(scatter)
+    // Recover broad wind streaks at distances where individual crest
+    // normals are below a pixel. Use the low band rather than a tiled mask.
+    const swell = texture(der[0], vb.div(397).add(0.5 / N)).xy
+    body.mulAssign(dot(swell, swell).mul(9).min(0.42).add(0.88))
     // sun on the facets
     const H = normalize(S.light.add(V)),
       nh = max(dot(Nn, H), 0),
@@ -580,48 +868,101 @@ export function makeOcean() {
       vh_ = max(dot(V, H), 0),
       Fs = float(0.02).add(pow(vh_.oneMinus(), 5).mul(0.98)),
       glit = sunC.mul(min(spc.mul(Fs).mul(0.47), 36)).mul(smoothstep(-0.01, 0.06, S.light.y))
-    const c = mix(body, sky, F).add(glit).toVar()
+    // Widen only the reflection of the low sun.
+    const haloWidth = sig.mul(2.8).add(0.042)
+    const halo = exp(nh.sub(1).div(haloWidth.mul(haloWidth)))
+      .mul(smoothstep(0.48, 0.06, S.light.y))
+      .mul(smoothstep(0, 0.065, S.light.y))
+      .mul(Fs)
+      .mul(1.7)
+    const contact = exp(max(abs(loc.z).sub(wetBeam(loc.x, loc.y)), 0).mul(-0.42)).mul(
+      smoothstep(32, 26, abs(loc.x))
+    )
+    const c = mix(body, sky.mul(vec3(0.94, 0.944, 0.93)), F)
+      .add(glit)
+      .add(sunC.mul(halo))
+      .add(scatter.mul(F).mul(0.43))
+      .mul(contact.mul(-0.29).add(1))
+      .toVar()
+    // Cool transmission and forward scattering through breaking crests.
+    c.addAssign(teal.mul(lipStrength).mul(amb.add(sunK.mul(back.mul(0.6).add(0.08)))))
     // foam: whitecaps, wake, wash along the planking
-    const wk = select(
-        abs(wuv.x.sub(0.5))
-          .lessThan(0.49)
-          .and(abs(wuv.y.sub(0.5)).lessThan(0.49)),
-        texture(wakeT, wuv).level(0).r,
-        float(0)
+    // Independent scales of turbulent flow prevent the fine texture from
+    // repeating in parallel rows along the two stern streams.
+    // Project down and out across a sloping bow wave. On the outer face
+    // height falls as beam increases. A positive Z offset here used to
+    // collapse the UVs on one tack and smear white foam into vertical bars.
+    const face = smoothstep(13, 23, loc.x)
+      .mul(smoothstep(32, 28, loc.x))
+      .mul(smoothstep(15, 9, abs(loc.z)))
+      .mul(smoothstep(0.6, 3.4, W.speed))
+    const slope = W.ship.mul(vec4(-0.25, 0, loc.z.sign().mul(-0.84), 0)).xz
+    const water = positionWorld.xz.sub(W.transport).add(slope.mul(positionWorld.y).mul(face))
+    const eddy = texture(noise, water.mul(0.0093).add(vec2(W.time.mul(0.004), 0))).xy.sub(0.5)
+    const curl = vec2(eddy.y, eddy.x.negate()).mul(smoothstep(-20, -55, loc.x).mul(4.1).add(0.52))
+    const sampleField = (field, span) => {
+      const uv = positionWorld.xz.add(curl).sub(field.center).div(span)
+      const fade = smoothstep(0.493, 0.4, max(abs(uv.x), abs(uv.y)))
+      return [texture(field.surface, uv.add(0.5)).level(0).xyz, fade]
+    }
+    const [near, nf] = sampleField(nearWake, 64),
+      [far, ffade] = sampleField(farWake, WS)
+    const aged = smoothstep(2, 27, far.z.div(far.y.max(0.0001))).mul(nf.oneMinus())
+    const wk = mix(far.xy.mul(ffade), near.xy, nf),
+      n1 = texture(
+        noise,
+        water
+          .mul(0.039)
+          .add(eddy.mul(0.16))
+          .sub(vec2(0, W.time.mul(0.011)))
       ),
-      n1 = texture(noise, vb.mul(0.13)),
       n2 = texture(
         noise,
-        vb
-          .mul(0.61)
-          .add(n1.xy.mul(0.12))
-          .add(vec2(W.time.mul(0.081), W.time.mul(-0.048)))
+        vec2(water.x.mul(0.177).add(water.y.mul(0.073)), water.y.mul(0.153).sub(water.x.mul(0.105)))
+          .add(eddy.mul(0.082))
+          .add(vec2(W.time.mul(0.032), W.time.mul(-0.024)))
       ),
-      lace = n2.y.mul(0.62).add(n1.x.mul(0.25)).add(n2.x.mul(0.13))
-    // Diverging shoulders and a broken trail of entrained air. Both die
-    // away as speed drops. Sample the same moving noise as the foam field.
-    let breakers = float(0)
-    {
-      const aft = max(loc.x.negate().sub(24), 0),
-        lateral = abs(loc.z)
-      const width = aft.mul(0.135).add(3.5)
-      const ripple = n1.r.sub(0.5).mul(3.1).add(n2.b.sub(0.5).mul(1.6))
-      const churn = lateral.add(ripple).div(width)
-      const tail = exp(churn.mul(churn).negate())
-        .mul(exp(aft.mul(-0.018)))
-        .mul(smoothstep(-22, -32, loc.x))
-      const run = max(loc.x.negate().add(27), 0)
-      const shoulder = lateral.sub(run.mul(0.33)).add(ripple).div(run.mul(0.039).add(0.9))
-      const crest = exp(shoulder.mul(shoulder).negate())
-        .mul(exp(run.mul(-0.025)))
-        .mul(smoothstep(28, 23, loc.x))
-      breakers = tail
-        .mul(1.05)
-        .add(crest.mul(1.35))
-        .mul(smoothstep(0.2, 3.4, W.speed))
-        .mul(n2.r.mul(0.72).add(0.52))
-    }
+      lace = n2.y.mul(0.49).add(n1.x.mul(0.33)).add(n2.x.mul(0.18))
+    // Two skewed samplings of a periodic vorticity bake move through
+    // the wind-advected coordinates. Their phase never resets on a turn.
+    const uv0 = water.add(eddy.mul(1.37)).add(n1.xy.sub(0.5).mul(0.18))
+    const swirl = texture(tracer, uv0.div(62).add(vec2(W.time.mul(0.0013), 0))).r
+    const filaments = texture(
+      tracer,
+      vec2(uv0.x.mul(0.81).add(uv0.y.mul(0.59)), uv0.y.mul(0.81).sub(uv0.x.mul(0.59)))
+        .div(19.7)
+        .add(vec2(0, W.time.mul(-0.0027)))
+    ).r
+    // Pitted fresh foam loses its connected film as the tracer ages.
+    const cells = texture(
+      rafts,
+      water
+        .mul(0.305)
+        .add(eddy.mul(0.022))
+        .add(vec2(0, W.time.mul(0.014)))
+    ).r
+    // Fine air holes use a second orientation in metres. Keep the warp small:
+    // severe distortion of this layer reads like polished marble astern.
+    const churn = smoothstep(-23, -34, loc.x)
+      .mul(smoothstep(0.025, 0.24, wk.x.add(wk.y)))
+      .mul(smoothstep(98, 42, dist))
+    const beads = texture(
+      rafts,
+      vec2(water.x.mul(0.67).sub(water.y.mul(0.41)), water.y.mul(0.67).add(water.x.mul(0.41)))
+        .add(eddy.mul(0.035))
+        .sub(vec2(W.time.mul(0.066), 0))
+    ).r
+    const gaps = smoothstep(0.15, 0.6, beads.mul(0.71).add(cells.mul(0.29)))
+    const froth = swirl.mul(0.32).add(filaments.mul(0.24)).add(cells.mul(0.37)).add(n1.y.mul(0.07)).add(0.024)
+    const fractal = n1.g.mul(0.55).add(n2.b.mul(0.45))
     const ed = abs(loc.z).sub(wetBeam(loc.x, loc.y)),
+      // A pressure lip follows the moving stem. It breaks in place instead of
+      // depositing another solid trail in the persistent foam buffer.
+      lip = ed.sub(smoothstep(28, 16, loc.x).mul(1.35).add(0.32)).add(eddy.y.mul(1.36)),
+      breaker = exp(lip.mul(lip).mul(-0.63))
+        .mul(smoothstep(4, 20, loc.x))
+        .mul(smoothstep(29.4, 27.6, loc.x))
+        .mul(smoothstep(0.4, 3.4, W.speed)),
       wash = exp(max(ed, 0).mul(-2.2))
         .mul(smoothstep(0.04, 0.37, ed))
         .mul(smoothstep(0.3, 3, W.speed))
@@ -630,37 +971,106 @@ export function makeOcean() {
         .mul(squall ? 0.91 : 0.62),
       ff = clamp(
         fo
-          .mul(W.foamAmt)
-          .mul(squall ? 1.42 : 1)
-          .add(wk.mul(squall ? 1.95 : 1.25))
-          .add(wash)
-          .add(breakers.mul(squall ? 1 : 0.58))
+          .mul(W.foamAmt.min(1.23))
+          .mul(smoothstep(0.56, 1.58, W.foamAmt))
+          .mul(squall ? 1.06 : 1)
+          .add(
+            wk.x
+              .sqrt()
+              .mul(squall ? 1.02 : 0.89)
+              .mul(smoothstep(-22, -32, loc.x).mul(-0.19).add(1))
+              .mul(fractal.mul(1.05).add(0.357))
+          )
+          .add(wash.mul(0.45))
+          .add(breaker.mul(0.36).mul(smoothstep(0.02, 0.38, length(s)).mul(0.64).add(0.64)))
+          .add(lipStrength.mul(0.26))
+          .mul(mix(1, froth.mul(0.77).add(0.236), smoothstep(15, 24, loc.x)))
+          .add(wk.y.mul(smoothstep(-32, -72, loc.x)).mul(0.14))
           .mul(
             mix(1, smoothstep(-0.025, 0.18, ed), smoothstep(-31, -28, loc.x).mul(smoothstep(29, 26, loc.x)))
           ),
         0,
         1.6
       ),
-      cov = smoothstep(ff.oneMinus().sub(0.1), ff.oneMinus().add(0.3), lace).mul(smoothstep(0.03, 0.25, ff)),
-      bub = clamp(ff.mul(0.32), 0, 0.4)
+      laceMix = mix(lace, froth, smoothstep(0.01, 0.26, wk.y).mul(0.64))
+        .add(filaments.sub(0.5).mul(0.19))
+        .add(cells.sub(0.5).mul(face.mul(0.21).add(0.25)))
+        .add(gaps.sub(0.61).mul(churn).mul(0.36)),
+      broken = smoothstep(ff.min(0.93).oneMinus().sub(0.055), ff.min(0.93).oneMinus().add(0.42), laceMix).mul(
+        smoothstep(0.03, 0.25, ff)
+      ),
+      // Preserve the subpixel air fraction in the wake as the surface breaks up.
+      oldAir = wk.y
+        .mul(smoothstep(-27, -48, loc.x))
+        .mul(smoothstep(0.18, 0.78, swirl.mul(0.61).add(filaments.mul(0.39)).add(eddy.x.mul(0.31))))
+        .mul(aged.mul(-0.3).add(0.63)),
+      // Wind stretches the breaking fronts. Stern bubbles retain their own history.
+      ribbons = texture(
+        tracer,
+        vec2(
+          dot(water, W.wind).mul(0.038).sub(W.time.mul(0.021)),
+          dot(water, vec2(W.wind.y, W.wind.x.negate())).mul(0.198)
+        ).add(eddy.mul(0.24))
+      ).r,
+      spray = thin
+        .mul(smoothstep(0.82, 1.52, W.foamAmt))
+        .mul(smoothstep(0.27, 0.83, ribbons))
+        .mul(0.78),
+      cov = broken
+        .add(broken.oneMinus().mul(max(oldAir, spray)))
+        .mul(
+          mix(
+            1,
+            mix(0.67, 0.46, aged),
+            smoothstep(-18, -33, loc.x).mul(smoothstep(0.01, 0.17, wk.y.add(wk.x)))
+          )
+        ),
+      bub = clamp(wk.y.mul(0.13).add(ff.mul(0.09)), 0, 0.72)
     c.addAssign(
       teal
         .mul(amb.add(sunK.mul(0.3)))
         .mul(bub)
-        .mul(1.6)
+        .mul(2.21)
     )
     c.assign(
       mix(
         c,
-        vec3(0.8, 0.85, 0.87).mul(amb.mul(1.05).add(sunC.mul(max(dot(Nn, S.light), 0).mul(0.24)))),
+        vec3(0.75, 0.81, 0.83).mul(amb.mul(1.05).add(sunC.mul(max(dot(Nn, S.light), 0).mul(0.24)))),
         cov
-          .mul(0.86)
+          .mul(cells.mul(0.52).add(0.564))
+          .mul(mix(1, gaps.mul(0.31).add(0.565), churn))
           .mul(mix(1, smoothstep(0.08, 0.68, n2.z.mul(0.73).add(n1.r.mul(0.44))), exp(dist.mul(-0.019))))
           .mul(exp(dist.mul(-0.00035)))
       )
     )
+    c.addAssign(S.lightning.mul(vec3(0.046, 0.086, 0.135)).mul(cov.add(F)))
+    // Beyond the critical angle the surface reflects deeper water.
+    If(W.submerged.greaterThan(0), () => {
+      const ray = refract(V.negate(), Nn.negate(), 1.333)
+      const window = smoothstep(0.66, 0.82, dot(V.negate(), Nn))
+      const above = skyColor(normalize(ray.add(vec3(0, 0.002, 0))), float(2)).mul(vec3(0.4, 0.77, 0.83))
+      const underside = mix(vec3(0.008, 0.094, 0.102).mul(amb), above, window).add(
+        sunC
+          .mul(vec3(0.16, 0.38, 0.41))
+          .mul(pow(dot(ray, S.light).max(0), 52))
+          .mul(window)
+      )
+      c.assign(mix(c, mix(underside, amb.mul(vec3(0.17, 0.34, 0.37)), cov), W.submerged))
+    })
+    if (debug === 'fluid')
+      return patch
+        .sample(vb)
+        .xyz.mul(vec3(2, 0.5, 0.5))
+        .add(0.5)
+    if (debug === 'history') return vec3(wk, 0)
+    if (debug === 'crest') return vec3(breaker, wash, fo)
+    if (debug === 'coverage') return vec3(cov)
+    if (debug === 'hull') return vec3(smoothstep(-0.2, 0.2, ed), contact, 0)
+    if (debug === 'slope') return Nn.mul(0.5).add(0.5)
+    if (debug === 'reflection') return sky.mul(F)
+    if (debug === 'height') return vec3(hh.mul(0.4).add(0.5))
     const vd = V.negate(),
-      hz = exp(dist.div(6100).pow(2).mul(-1)).oneMinus()
+      hz = exp(dist.div(4650).pow(2).mul(-1)).oneMinus()
     return mix(
       c,
       skyColor(vec3(vd.x, 0.006, vd.z), 3),
@@ -672,13 +1082,24 @@ export function makeOcean() {
   const levels = [
       [164, 264],
       [300, 456],
-      [480, 720],
+      [432, 648],
     ],
     cache = []
   const o = new THREE.Mesh(new THREE.BufferGeometry(), m)
+  // Supply the two longest wave bands for the optional half-resolution
+  // reflection pass. Resolve capillary glints in the analytic shader only.
+  o.reflectionNormal = Fn(() => {
+    const slope = texture(der[0], vb.div(LS[0]).add(0.5 / N)).xy.add(
+      texture(der[1], vb.div(LS[1]).add(0.5 / N)).xy
+    )
+    return cameraViewMatrix.mul(vec4(normalize(vec3(slope.x.negate(), 1, slope.y.negate())), 0)).xyz
+  })()
   o.frustumCulled = false
   o.renderOrder = 1
   o.name = 'Sea'
+  o.breakers = bowSheets(sampleSea)
+  o.mist = crestMist()
+  o.add(o.breakers, o.mist)
   o.density = (q) => {
     if (o.level === q) return
     const [rings, spokes] = levels[q]

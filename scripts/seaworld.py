@@ -55,8 +55,8 @@ def tile(T,L,n,X,Y):
     # X varies along rows only and Y along columns only, so the weights are 1-D
     return [(q[np.ix_(i,j)]*(1-fx)[:,None]+q[np.ix_(i1,j)]*fx[:,None])*(1-fy)[None]+(q[np.ix_(i,j1)]*(1-fx)[:,None]+q[np.ix_(i1,j1)]*fx[:,None])*fy[None] for q in T]
 def fbm(seed,cells,n=1024): q=SEA.noise2((n+1,n+1),(cells,cells),seed)[:n,:n].astype(np.float32); return np.minimum(1,np.maximum(0,(q-.5)*1.15+.5))
-def ocean(step=.2,gr=1.0085):
-    import time; t0=time.time(); F=fields(); xs,a0,a1=axis(-135.,85.,step,42000.,gr); ys,b0,b1=axis(-75.,75.,step,42000.,gr); sx=np.gradient(xs); sy=np.gradient(ys); sp=np.maximum(sx[:,None],sy[None]).astype(np.float32); sh=sp.shape; h=np.zeros(sh,np.float32); dx=h.copy();dy=h.copy();xx=h.copy();yy=h.copy();xy=h.copy(); q=1.1
+def ocean(step=.2,gr=1.0085,swell=.95,speed=8.):
+    import time; t0=time.time(); F=fields(swell=swell); xs,a0,a1=axis(-135.,85.,step,42000.,gr); ys,b0,b1=axis(-75.,75.,step,42000.,gr); sx=np.gradient(xs); sy=np.gradient(ys); sp=np.maximum(sx[:,None],sy[None]).astype(np.float32); sh=sp.shape; h=np.zeros(sh,np.float32); dx=h.copy();dy=h.copy();xx=h.copy();yy=h.copy();xy=h.copy(); q=1.1
     for L,n,l0,T in F:
         w=1-smooth(l0*.30,l0*.95,sp).astype(np.float32); fx=np.nonzero(w.max(1)>0)[0]; fy=np.nonzero(w.max(0)>0)[0]; I=slice(fx[0],fx[-1]+1); J_=slice(fy[0],fy[-1]+1); r=tile(T,L,n,xs[I],ys[J_]); ww=w[I,J_]
         for A,v in zip((h,dx,dy,xx,yy,xy) if l0>1 else (h,dx,dy),r): A[I,J_]+=v*ww      # breaking is decided by the larger waves only
@@ -70,13 +70,13 @@ def ocean(step=.2,gr=1.0085):
     I=slice(np.searchsorted(xs,-430),np.searchsorted(xs,75)); K=slice(np.searchsorted(ys,-190),np.searchsorted(ys,190)); W=(I,K); x,y,H,fo,N1,N2=X[W],Y[W],h[W],foam[W],n1[W],n2[W]
     yh=np.zeros_like(x); c=(np.abs(y)<11)&(x>-30)&(x<30); yh[c]=yhalf(np.clip(x[c],-28,28.),np.full(int(c.sum()),.15)); ins=(x>-28.2)&(x<28.2); ov=np.maximum(np.maximum(-28.2-x,x-28.),0); sd=np.where(ins,np.abs(y)-yh,np.hypot(ov,np.maximum(np.abs(y)-np.where(x<0,1.6,.2),0)))
     calm=(.55+.45*smooth(1.,14.,sd)).astype(np.float32); H=H*calm; x=X0[W]+q*dx[W]*calm; y=Y0[W]+q*dy[W]*calm; back=28.4-x
-    H+=1.15*np.exp(-((x-25.4)/3.2)**2)*np.exp(-np.maximum(sd,0)/1.5)*(.75+.5*N1)
+    H+=1.15*(speed/8.)**2*np.exp(-((x-25.4)/3.2)**2)*np.exp(-np.maximum(sd,0)/1.5)*(.75+.5*N1)
     for off,amp,ang in((0.,.95,21.),(9.5,.42,19.5),(50.,.65,19.),(56.,.34,19.)):
         b=back-off; st=off>40; yl=(2.2 if st else 1. if off==0 else 7.)+np.maximum(b,0)*math.tan(math.radians(ang)); d=np.abs(y)-yl; wd=.9+.05*np.maximum(b,0); m=smooth(-1,3,b)*np.exp(-np.maximum(b,0)/(34. if not st else 40.)); H+=amp*m*(np.exp(-(d/wd)**2)-.45*np.exp(-((d+1.9*wd)/(1.4*wd))**2))*(sd>-1)*(.7+.6*N1)
         fo=np.maximum(fo,smooth(-1,3,b)*np.exp(-np.maximum(b,0)/11.)*np.exp(-((d-.15*wd)/(.9*wd))**2)*(.85 if off==0 else .5)*(.1+1.1*N1))
         if off==0: fo=np.maximum(fo,.50*m*np.exp(-np.maximum(b,0)/30.)*np.exp(-np.maximum(-d,0)/(3.+.10*np.maximum(b,0)))*(d<0)*smooth(.42,.74,N1))
     fo=np.maximum(fo,1.05*smooth(9,19,x)*smooth(29,27,x)*np.exp(-(np.maximum(sd,0)/(1.1+.10*np.clip(back,0,20)))**2)*(.25+1.05*N2)*(.6+.8*N1))      # the bow wave tumbling along the side
-    b=np.maximum(-28-x,0); H+=.34*np.cos(2*np.pi*b/12.5)*np.exp(-(y/(5+.25*b))**2)*np.exp(-b/70)*(x<-28)
+    b=np.maximum(-28-x,0); H+=.34*np.cos(2*np.pi*b/max(1.,12.5*(speed/8.)**2))*np.exp(-(y/(5+.25*b))**2)*np.exp(-b/70)*(x<-28)
     fo=np.maximum(fo,1.15*np.exp(-((x-27.2)/2.2)**2-(y/2.4)**2)*(.4+.9*N2)); fo=np.maximum(fo,.92*np.exp(-np.maximum(sd,0)/(.35+.036*np.clip(back,0,60)))*smooth(-1,2,back)*(.40+1.*N2)*(x>-29))
     wk=smooth(-26.5,-31,x)*np.exp(-(np.abs(y+1.6*(N1-.5)*np.minimum(b/12,1.6))/((4.2+.075*b)*(.55+.9*N1)))**2.6); fo=np.maximum(fo,wk*(.05+1.15*N2)*(.5+N1)*np.exp(-b/75)); fo=np.maximum(fo,wk*.55*smooth(.45,.7,N1)*np.exp(-b/260)); H+=wk*(.35*(N2-.5)+.25*(N1-.5))*np.exp(-b/60)
     H=np.where(sd<-.3,-3.6,H+np.clip(fo,0,1)*.07*N2); X[W]=x;Y[W]=y;h[W]=H;foam[W]=fo; foam=np.clip(foam,0,1); slick=np.zeros(sh,np.float32); slick[W]=wk*np.exp(-b/330)

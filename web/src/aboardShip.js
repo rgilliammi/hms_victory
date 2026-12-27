@@ -103,7 +103,7 @@ export async function fit(scene, progress, renderer) {
   const size = (await read(Uint32Array, 1))[0]
   const data = JSON.parse(new TextDecoder().decode(await read(Uint8Array, size)))
   await read(Uint8Array, (4 - (size % 4)) % 4)
-  const light = surfaces(scene, J, bones, sd.slice(0, 64), lighting),
+  const light = surfaces(scene, J, bones, sd.slice(0, 64), lighting, breadth),
     cells = [],
     parts = {},
     node = {},

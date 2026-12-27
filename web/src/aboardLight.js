@@ -1,3 +1,5 @@
+import { condition, readKelvin } from './kelvin.js'
+import { SternTrack } from './wake.js'
 import { hatches } from './hatches.js'
 import { channels } from './texels.js'
 // Portable light model. The ship stays at the origin for tracking precision.
@@ -201,6 +203,7 @@ const frag = `
    vec3 d=burst-P;
    warm+=flash*9./(1.+dot(d,d));
    vec3 lit=col*(ambient*occlusion*(shade*vec3(.88,.935,1.)+.13*max(0.,dot(n,vec3(-.45,.22,.58))))+deckSun*(.98*ndl+.055)+vec3(1.,.52,.206)*warm*1.4);
+   if(kind==12.)lit+=col*day*vec3(.36,.245,.13)*max(0.,-dot(n,sun));
    lit+=mix(vec3(.22),col,metal)*gloss*(.33+.97*metal)*(.25+day)*(.4+ndl);
    lit*=1.-bearing*.88;
    vec3 refl=reflect(-view,n);
@@ -224,9 +227,10 @@ export function loadLighting(pool) {
     pool.read('grain', () => new T.TextureLoader().loadAsync(timber).then((t) => channels(T, t, 'grain'))),
     packed(shadeURL),
     packed(fieldURL),
+    readKelvin(),
   ])
 }
-export function surfaces(scene, J, bones, sd, [map, occ, bytes]) {
+export function surfaces(scene, J, bones, sd, [map, occ, bytes, tow], breadth) {
   if (bytes.byteLength !== 160 * 40 * 100 * 4) throw Error('Light field layout mismatch')
   if (occ.byteLength !== 2048 * 512 * 5 * 2) throw Error('Deck shade layout mismatch')
   const field = new T.Data3DTexture(bytes, 160, 40, 100),
@@ -241,7 +245,23 @@ export function surfaces(scene, J, bones, sd, [map, occ, bytes]) {
   map.anisotropy = 2
   const lamps = J.lamps.map((a) => new T.Vector3(...a)),
     positions = lamps.slice(0, 5)
+  const shell = new T.DataTexture(
+    Uint16Array.from(breadth, (x) => T.DataUtils.toHalfFloat(x)),
+    256,
+    64,
+    T.RedFormat,
+    T.HalfFloatType
+  )
+  shell.minFilter = shell.magFilter = T.LinearFilter
+  shell.needsUpdate = true
+  const atlas = new T.DataTexture(tow, 512, 2048)
+  atlas.minFilter = atlas.magFilter = T.LinearFilter
+  atlas.needsUpdate = true
   const u = {
+    towField: atlas,
+    layers: new T.Vector2(),
+    loading: new T.Vector4(),
+    shell,
     photoGain: 1,
     grade: 1,
     field,
@@ -250,6 +270,8 @@ export function surfaces(scene, J, bones, sd, [map, occ, bytes]) {
     ports: 1,
     clock: 0,
     storm: 0,
+    way: 0,
+    bend: new T.Vector3(),
     yards: bones,
     trim: sd,
     day: 1,
@@ -290,22 +312,67 @@ export function surfaces(scene, J, bones, sd, [map, occ, bytes]) {
     })
   )
   sky.renderOrder = 5
+  const track = new SternTrack()
+  // Keep a coarse horizon but resolve the two shoulders in the walkable view.
+  const water = new T.PlaneGeometry(940, 940, 192, 144).rotateX(-Math.PI / 2)
+  const grid = water.attributes.position
+  const expand = (x, r) => r * x + (470 - r) * x ** 17
+  for (let i = 0; i < grid.count; i++) {
+    grid.setX(i, expand(grid.getX(i) / 470, 65))
+    grid.setZ(i, expand(grid.getZ(i) / 470, 30))
+  }
   const sea = new T.Mesh(
-    new T.PlaneGeometry(940, 940, 128, 128).rotateX(-Math.PI / 2),
+    water,
     new T.ShaderMaterial({
       uniforms,
       side: T.DoubleSide,
-      vertexShader: `uniform float storm,clock;varying vec3 p;void main(){p=(modelMatrix*vec4(position,1.)).xyz;p.y+=storm*(1.1*sin(.14*p.x+.1*p.z+clock)+.56*sin(.18*p.z-clock*.8));gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
-      fragmentShader: `uniform vec3 sun;uniform float clock,day,photoGain;varying vec3 p;
+      vertexShader: `uniform float storm,clock;
+    uniform sampler2D towField;
+    uniform vec2 layers;
+    uniform vec4 loading;
+    uniform vec3 bend;
+    varying vec3 p;
     void main(){
-      if(abs(p.z)<7.98&&p.x> -32.4&&p.x<28.)discard;
+      p=(modelMatrix*vec4(position,1.)).xyz;
+      float a=max(0.,-p.x-29.);
+      float z=p.z-dot(vec3(bend.x,bend.y-bend.x,bend.z-bend.y),vec3(smoothstep(0.,12.,a),smoothstep(12.,36.,a),smoothstep(36.,80.,a)));
+      if(abs(z)<31.&&p.x> -96.&&p.x<32.){
+        float freeWave=max(smoothstep(1.,17.,a),smoothstep(9.,20.,abs(z)));
+        float a1=sin(.19*p.x+.43*z+.47*clock),a2=sin(.53*p.x-.32*z+.78*clock+a1);
+        vec2 q=vec2(p.x,z)+freeWave*vec2(.46*a1+.21*a2,.38*a2-.14*a1);
+        vec2 uv=vec2((q.x+96.125)/128.,((q.y+32.125)/64.+layers.x)/8.);
+        vec4 field=mix(textureLod(towField,uv,0.),textureLod(towField,uv+vec2(0,.125),0.),layers.y);
+        p.y+=dot((field*255.-128.)/127.,loading)*(1.+freeWave*(.16*a2+.12*a1))*smoothstep(-96.,-65.,p.x)*(1.-smoothstep(29.,32.,p.x))*(1.-smoothstep(23.,31.,abs(z)));
+      }
+      p.y+=storm*(1.1*sin(.14*p.x+.1*p.z+clock)+.56*sin(.18*p.z-clock*.8));
+      gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+    }`,
+      fragmentShader: `uniform sampler2D shell;uniform vec3 sun,bend;uniform float clock,day,photoGain,way;varying vec3 p;
+    void main(){
+      float beam=texture(shell,vec2((p.x+33.)/64.,(p.y+8.)/20.)).r;
+      if(beam>.001&&abs(p.z)<beam+.035&&p.x> -32.9&&p.x<30.9)discard;
+      float aft=max(0.,-p.x-29.);
+      float drift=dot(vec3(bend.x,bend.y-bend.x,bend.z-bend.y),vec3(smoothstep(0.,12.,aft),smoothstep(12.,36.,aft),smoothstep(36.,80.,aft)));
+      float side=abs(p.z-drift);
+      float speed=smoothstep(.3,3.4,way);
+      float lane=side-2.-.18*aft;
+      float arm=side-mix(beam+.6,5.1+.353*(28.-p.x),1.-smoothstep(12.,21.,p.x));
       vec2 q=p.xz+vec2(clock*2.1,.4*clock);
       float n=.48*sin(q.x*.95+sin(q.y*1.5))+.38*cos(q.y*1.9+q.x*.78+sin(q.x*1.7+clock));
       n+=.32*sin(q.x*2.6+q.y*4.3+2.1*n)+.14*sin(q.x*7.-q.y*5.9+1.7*n);
+      n+=speed*.38*sin(aft*9.81/max(way*way,3.)+side*.35)*exp(-aft*.037-.011*side*side)*smoothstep(0.,4.,aft);
       vec3 r=normalize(cameraPosition-p);
-      float f=pow(1.-clamp(abs(r.y)+.13*n,.0,1.),3.);
+      vec3 normal=normalize(cross(dFdx(p),dFdy(p))); normal*=sign(normal.y); float f=pow(1.-clamp(abs(dot(r,normal))+.13*n,.0,1.),3.);
       vec3 c=mix(vec3(.006,.087,.126),vec3(.54,.68,.77),f)+.042*n;
-      c+=vec3(1.,.93,.75)*pow(max(0.,dot(reflect(-r,normalize(vec3(n*.22,1.,n*.18))),sun)),75.);
+      c+=vec3(1.,.93,.75)*pow(max(0.,dot(reflect(-r,normalize(normal+vec3(n*.22,0.,n*.18))),sun)),75.);
+      float churn=exp(-abs(lane+n)*.67-.024*aft)*smoothstep(25.,30.,-p.x);
+      float curl=exp(-abs(arm+n)*1.4-.026*abs(29.-p.x))*smoothstep(0.,6.,29.-p.x);
+      float edge=exp(-abs(side-beam-.4+n*.5)*1.6)*(1.-smoothstep(27.,30.,abs(p.x)));
+      float froth=exp(-side*side/(11.+aft*.55)-.014*aft)*smoothstep(0.,12.,aft);
+      float foam=speed*(churn*.65+curl*.85+edge+froth*(.28+.18*n));
+      c=mix(c,vec3(.033,.06,.07),.4*edge);
+      c+=vec3(0.,.045,.039)*foam;
+      c=mix(c,vec3(.83,.88,.9),smoothstep(.27,1.1,foam*(1.+n*.56)));
       c=mix(c,vec3(.62,.732,.79),smoothstep(55.,300.,distance(p,cameraPosition)));
       gl_FragColor=vec4(c*(.08+.92*day),1.);
       gl_FragColor.rgb*=photoGain;
@@ -352,6 +419,9 @@ export function surfaces(scene, J, bones, sd, [map, occ, bytes]) {
     }),
     update(sim, p, day, dt) {
       uniforms.clock.value = sim.t
+      uniforms.way.value = Math.max(0, sim.u)
+      condition(sim.u, sim.roll, -sim.heave, -sim.pitch, uniforms.layers.value, uniforms.loading.value)
+      uniforms.bend.value.set(...track.update(sim.x, sim.z, sim.yaw))
       uniforms.storm.value = sim.windKn === 38 ? 1 : 0
       uniforms.ports.value = sim.ports
       uniforms.day.value = day

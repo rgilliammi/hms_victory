@@ -1,4 +1,6 @@
 import load from './materials/load.json'
+import { lidTravel } from './batteryWater.js'
+import { ride } from './hydro.js'
 import { mount } from './battery.js'
 // Sailing model: every sail is a cloth plane in the apparent wind; hull, rudder and waves do the rest.
 import * as THREE from 'three'
@@ -165,36 +167,9 @@ export class Voyage {
     this.yaw += this.r * dt * 1.6
     this.x += (this.u * c + this.v * s) * dt
     this.z += (-this.u * s + this.v * c) * dt
-    // riding the sea: fit a plane through heights along and across the hull
-    const P = (lx, lz) => this.height(this.x + lx * c + lz * s, this.z - lx * s + lz * c, this.t)
-    let h0 = 0,
-      tr = 0,
-      he = 0
-    let I = 0,
-      J = 0
-    for (const [x, area, r] of load.waterSamples) {
-      const a = P(x, -r),
-        b = P(x, r),
-        h = (a + b) * 0.5 * area,
-        u = x - load.LCF
-      h0 += h
-      tr += h * u
-      he += (b - a) * 0.5 * r * area
-      I += u * u * area
-      J += r * r * area
-    }
-    h0 /= load.waterplaneM2
-    tr /= I
-    he /= J
     this.recoilHeel *= Math.exp(-dt * 0.8)
     const heel = cl((H * 1.5) / 6.2e7, -0.24, 0.24) + this.recoilHeel
-    const spr = (p, v, tgt, w, z) => {
-      v += (w * w * (tgt - p) - 2 * z * w * v) * dt
-      return [p + v * dt, v]
-    }
-    ;[this.heave, this.hv = 0] = spr(this.heave, this.hv ?? 0, h0 * 0.85, 1.25, 0.5)
-    ;[this.pitch, this.pv = 0] = spr(this.pitch, this.pv ?? 0, tr * 0.75, 1.1, 0.45)
-    ;[this.roll, this.rv = 0] = spr(this.roll, this.rv ?? 0, heel - he * 0.55, 0.72, 0.22)
+    ride(this, load, dt, heel, c, s)
     const o = this.ship.root
     o.position.set(this.x, load.rootY + this.heave - this.pitch * load.LCF, this.z)
     o.rotation.set(this.roll, this.yaw, load.pitch + this.pitch, 'YZX')
@@ -256,7 +231,7 @@ export class Voyage {
       v.set(Math.max(0.02, s.set), f, s.flut, v.w)
     }
     for (const n in this.ship.sails) this.ship.sails[n].mesh.visible = true
-    this.ports += cl(this.portsWant - this.ports, -0.7 * dt, 0.7 * dt)
+    this.ports = lidTravel(this.ports, this.portsWant, dt)
     const M = new THREE.Matrix4(),
       dirty = new Set()
     if (this.lp !== this.ports) {

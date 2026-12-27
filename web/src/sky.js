@@ -53,6 +53,7 @@ export const S = {
   sun: uniform(new THREE.Vector3(0, 1, 0)),
   moon: uniform(new THREE.Vector3(0, 1, 0)),
   sunH: uniform(new THREE.Vector2(1, 0)),
+  lightning: uniform(0),
   sunCol: uniform(C(1, 1, 1)),
   cloudSun: uniform(C(1, 1, 1)),
   zen: uniform(C(0.1, 0.2, 0.5)),
@@ -149,7 +150,7 @@ export function setSun(el, cover, azimuth = SUN_AZ) {
   S.glow.value.copy(at(5, 9))
   const T = trans(0.02, s, [0, 0, 0]),
     T2 = trans(1.2, s, [0, 0, 0])
-  S.sunCol.value.setRGB(T[0] * E0[0], T[1] * E0[1], T[2] * E0[2])
+  S.sunCol.value.setRGB(T[0] * E0[0] * 1.064, T[1] * E0[1] * 1.018, T[2] * E0[2] * 0.952)
   S.cloudSun.value.setRGB(T2[0] * E0[0], T2[1] * E0[1], T2[2] * E0[2])
   const mc = C(0.1, 0.14, 0.24)
   if (moon) {
@@ -255,7 +256,7 @@ const fillVol = Fn(() => {
 const N3 = (p) => texture3D(vol, p).level(0)
 // ------------------------------------------------------------------ cloud field: metres, x and z across the sea, y height
 const BASE = 760,
-  TOP = float(1750).add(S.over.mul(900)),
+  TOP = float(1940).add(S.over.mul(1260)),
   RE = 6.36e6
 const cover = Fn(([q]) => {
   const w = N3(vec3(q.x.div(23000), 0.37, q.y.div(23000))).b,
@@ -267,7 +268,7 @@ const cover = Fn(([q]) => {
   )
 })
 const density = Fn(([p, h, cv, fineK]) => {
-  const b = N3(vec3(p.x.div(2700), p.y.div(2700), p.z.div(2700))),
+  const b = N3(vec3(p.x.div(2700), p.y.div(3280), p.z.div(2700))),
     foot = smoothstep(0, 0.07, h),
     crown = smoothstep(1.02, mix(-0.25, 0.35, cv), h),
     m = cv.mul(foot).mul(crown).mul(0.92),
@@ -410,7 +411,8 @@ const march = (dst, rows) =>
                 .mul(mix(pdr, 1, smoothstep(0.2, 0.95, cs)))
                 .mul(1.55),
               am = mix(low, amb, clamp(h.mul(1.15).add(0.08), 0, 1))
-                .mul(k.mul(-0.3).add(0.95))
+                .mul(k.mul(-0.35).add(0.95))
+                .mul(smoothstep(0.06, 0.72, h).mul(0.26).add(0.81))
                 .mul(1.0),
               a = exp(ext.mul(ds).negate()),
               w = Tr.mul(a.oneMinus())
@@ -580,7 +582,7 @@ export const Clouds = {
       S.fade.value = fadeTo
       this.settled = this.fresh
     }
-    const df = (Math.sign(fadeTo - S.fade.value) * Math.max(dt, 0.008)) / (quick ? 0.35 : 1.6)
+    const df = (Math.sign(fadeTo - S.fade.value) * dt) / (quick ? 0.35 : 1.6)
     S.fade.value = Math.abs(fadeTo - S.fade.value) <= Math.abs(df) ? fadeTo : S.fade.value + df
     if (y < 0) {
       if (S.fade.value === fadeTo) {
@@ -615,11 +617,16 @@ export const cloudShade = Fn(([rel]) => {
   return mix(
     1,
     s,
-    smoothstep(260, 900, r)
+    smoothstep(80, 900, r)
+      .mul(0.31)
+      .add(0.69)
       .mul(smoothstep(SHW * 0.5, SHW * 0.36, r))
       .mul(S.over.oneMinus())
   )
 })
+// The shadow map covers kilometres. A single sample at ship centre
+// keeps thin rigging and particles in the same light as the nearby sea.
+export const rigSun = S.sunCol.mul(cloudShade(vec2(0)))
 export const skyColor = Fn(([dir, lod]) => {
   const d = normalize(vec3(dir.x, max(dir.y, 0.002), dir.z)),
     q = dome(lo, d, max(lod.sub(1.3), 0))
@@ -669,7 +676,7 @@ export function makeSky(env) {
     c.addAssign(
       S.cloudSun
         .mul(
-          exp(a.mul(-38))
+          exp(a.mul(-31))
             .mul(0.32)
             .add(exp(a.mul(-135)).mul(1.45))
         )
@@ -692,6 +699,21 @@ export function makeSky(env) {
         )
         .mul(S.night)
     )
+    // Integrate a short shaft through the existing cloud shadow field.
+    // Restrict to sky pixels near the sun above the horizon.
+    If(a.lessThan(0.78).and(d.y.greaterThan(0.005)).and(S.day.greaterThan(0.1)), () => {
+      const slope = d.xz.sub(S.sun.xz.mul(d.y.div(S.sun.y.max(0.06))))
+      const open = cloudShade(slope.mul(420))
+        .add(cloudShade(slope.mul(970)))
+        .mul(0.5)
+      const air = exp(a.mul(-4.8))
+        .mul(exp(d.y.mul(-2.6)))
+        .mul(smoothstep(0.78, 0.41, a))
+        .mul(edge)
+      c.addAssign(S.cloudSun.mul(air).mul(open).mul(0.105).mul(thru))
+    })
+    const sheet = pow(max(dot(d, normalize(vec3(-0.65, 0.24, 0.72))), 0), 8)
+    c.addAssign(vec3(0.49, 0.64, 0.93).mul(S.lightning).mul(sheet.add(0.13)).mul(q.a.mul(0.72).add(0.28)))
     if (squall) {
       // A bank of rain opposite the light, with a break around the solar disc.
       const veil = smoothstep(0.08, 1.02, a).mul(smoothstep(0.0, 0.22, d.y).mul(0.56).add(0.44))

@@ -70,7 +70,7 @@ export function readWeather() {
   }
 }
 export const photos = {
-  desktop: { edges: [1920, 2560, 3840], samples: [8, 16] },
+  desktop: { edges: [1920, 2560, 3840], samples: [8, 32] },
   portable: { edges: [1024, 1440, 1920], samples: [4, 8] },
 }
 export function photoSize(width, height, requested, limit) {
