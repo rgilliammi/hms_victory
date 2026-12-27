@@ -7,15 +7,15 @@ import tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-# Approved, already watermarked JPEG masters from commit 6227590.
+# Approved, already watermarked JPEG masters for the wake gallery.
 # Review the visible mark before adding a replacement master and its hash.
 approved = {
-    "battery": "4e99a1e587e2e06fb69309bdea9d9ba497d9369c05afce8ffbe1435b6b45021d",
-    "cabin": "65c4898d6df7acff3a9ed990c0e95c0fce1ec09485133325a55d5038bf51fe99",
-    "galleries": "34c8d32f65cf0c3cfd876918118386ee01777b3a91e33ad5c8b7829425b28423",
-    "helm": "f7d25dbcac1e092c9b3dc60b24f3dc8992b3c671f24251427d20f368563d2bac",
-    "orlop": "77cb2144e379f6481cd1450e9a84c72d7dccc815dfc41768f77611a1b7b7265e",
-    "poop": "c5a5f3097bbe342a670a5352b96f30c93debeb39f675847b3eaf6e802fb7aa63",
+    "battery": "f514521face1b5aab670d2cb55ae7de218f82b42cbe928515eb5e0fd49d9a602",
+    "cabin": "0c45ae05eccbc6f7f3f878a5b319d060d3d8d7829be2b3ca3c86204287b68258",
+    "galleries": "f16937ea3d7a9d83b2599bbe7b62e8372e24366eabfd188e096dcc660bb9fbd2",
+    "helm": "7aaace8097e04355f5ba4aea86b3a2dbc14ac72cd3d206472dd666e1d22b9052",
+    "orlop": "ae8c3c9c71c1c0357eb749b6810c8d32ddbae80ffae5f788da799405841efba9",
+    "poop": "947a93463c8294a6d28d7fc0a806b629870788743de03c68ae8db4336c1c39ba",
 }
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("archive", type=Path, help="external folder containing docs/images/*.jpg")
@@ -32,7 +32,7 @@ for frame in frames:
         parser.error(f"Missing original: {master.name}")
     digest = hashlib.sha256(master.read_bytes()).hexdigest()
     if digest != approved.get(master.stem):
-        parser.error(f"{master.name}: expected the watermarked master from 6227590")
+        parser.error(f"{master.name}: expected the watermarked master for the wake gallery")
     print(digest, master.name)
 
 if args.apply:

@@ -85,7 +85,8 @@ import {
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { S } from './sky.js'
+import { S, rigSun } from './sky.js'
+import { deckWash } from './deckWash.js'
 import { W, halfB } from './ocean.js'
 export const U = {
   side: uniform(0),
@@ -98,13 +99,11 @@ export const U = {
   wet: uniform(0),
   pick: uniform(-1),
 }
+export const soak = Array.from({ length: 21 }, () => new THREE.Vector2())
+const stains = uniformArray(soak, 'vec2')
 const V3 = (a) => new THREE.Vector3(...a)
-export const sheer = (x) => (x < 3 ? 1.6 * ((3 - x) / 31) ** 2 : 0.95 * ((x - 3) / 25) ** 2)
-const ss = (a, b, x) => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
-  return t * t * (3 - 2 * t)
-}
-export const deckY = (x, zz, z = 0) => zz + sheer(x) * ss(-2, 1.2, zz) + 0.16 * (1 - (z / 7.5) ** 2)
+import { deckY, sheer } from './deckLevel.js'
+export { deckY, sheer }
 const shp = varying(W.shipInv.mul(vec4(positionWorld, 1)).xyz, 'vShip')
 const sheerN = Fn(([x]) =>
   select(x.lessThan(3), x.sub(3).div(31).pow(2).mul(1.6), x.sub(3).div(25).pow(2).mul(0.95))
@@ -322,6 +321,8 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         let cc = mix(vec3(0.36, 0.15, 0.065), vec3(0.17, 0.095, 0.05), smoothstep(0.3, 0.55, vd))
         cc = mix(cc, vec3(0.13, 0.24, 0.18), smoothstep(0.62, 0.85, vd))
         cc = mix(cc, vec3(0.03, 0.025, 0.02), cs.mul(0.7))
+        const oxideEdge = cs.mul(smoothstep(0.33, 0.74, vd))
+        cc = mix(cc, vec3(0.086, 0.177, 0.136), oxideEdge.mul(0.48))
         const isC = step(p.y, 0.38)
         col = mix(pc.mul(grain(p.x, p.y).mul(0.43).add(1)), cc, isC)
         rough = mix(float(0.4).add(fade.mul(0.2)).sub(tide.mul(0.2)), float(0.42), isC)
@@ -562,7 +563,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         rough = float(0.07)
         em = vec3(1, 0.56, 0.22).mul(U.lamps).mul(S.day.oneMinus()).mul(t1.x.mul(0.55)).mul(U.flick)
         bump = ream.mul(0.0014).add(seed.mul(0.00034))
-        rough = key.mul(0.065).add(0.073)
+        rough = key.mul(0.095).add(0.065)
       } else if (cls === 'lamp') {
         col = vec3(0.5, 0.45, 0.3)
         rough = float(0.15)
@@ -738,9 +739,54 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         bump = (bump || float(0)).add(finishAt.g.mul(0.00063)).add(brush.mul(0.00088))
       }
       if (cls === 'hull') {
-        const wet = smoothstep(0.42, -0.12, positionWorld.y.add(t2.y.mul(0.15)))
-        col = col.mul(wet.mul(-0.19).add(1))
-        rough = rough.mul(wet.mul(-0.43).add(1))
+        // Moving contact and a wider, dull salt band on the planks above it.
+        const station = shp.x.add(30).div(3).clamp(0, 19.999)
+        const ends = mix(stains.element(int(station)), stains.element(int(station).add(1)), fract(station))
+        const mark = mix(ends.x, ends.y, smoothstep(-0.35, 0.35, shp.z))
+        const line = shp.y.sub(mark).add(t2.y.sub(0.5).mul(0.32))
+        const drain = smoothstep(
+          0.66,
+          0.96,
+          t1.g.mul(0.81).add(sin(shp.x.mul(38).add(t2.x.mul(2))).mul(0.19))
+        )
+        const wet = smoothstep(0.32, -0.12, line.sub(drain.mul(0.42)))
+        const salt = smoothstep(0.3, 0.66, line)
+          .mul(smoothstep(1.54, 0.64, line))
+          .mul(t1.r)
+        col = col.mul(wet.mul(-0.31).add(1)).add(vec3(0.037, 0.034, 0.029).mul(salt))
+        rough = rough.mul(wet.mul(-0.54).add(1)).add(salt.mul(0.16))
+      }
+      if (['wood', 'deck', 'metal', 'glass', 'paint', 'pane'].includes(cls)) {
+        const exposure = smoothstep(7.1, 8.4, shp.y).max(smoothstep(5.9, 7.6, abs(shp.z)))
+        let film = U.wet
+          .mul(exposure)
+          .mul(smoothstep(0.18, 0.68, t1.g))
+          .toVar()
+        if (cls === 'deck') {
+          const wash = deckWash(shp, shp.y.sub(sheerN(shp.x)), T, t2.x).mul(step(0.6, n.y))
+          const pool = wash.g
+          col = mix(col, vec3(0.025, 0.072, 0.089), pool.mul(0.67)).add(
+            vec3(0.27, 0.33, 0.35).mul(wash.b).mul(0.56)
+          )
+          film = film.max(wash.r)
+          rough = rough.mul(pool.mul(-0.73).add(1))
+          // A thin film migrates down the camber into the waterways.
+          const edge = smoothstep(3.8, 7.1, abs(shp.z))
+          const rivulet = sin(abs(shp.z).mul(9).sub(T.mul(3.3)).add(t2.y.mul(6)).add(shp.x.mul(0.7)))
+            .mul(0.5)
+            .add(0.5)
+          film = film
+            .add(
+              U.wet
+                .mul(exposure)
+                .mul(edge)
+                .mul(smoothstep(0.48, 0.96, rivulet))
+                .mul(0.43)
+            )
+            .min(1)
+        }
+        col = col.mul(film.mul(cls === 'wood' || cls === 'deck' ? -0.31 : -0.12).add(1))
+        rough = rough.mul(film.mul(-0.53).add(1))
       }
       m.colorNode = col
       m.roughnessNode = clamp(rough, 0.05, 1)
@@ -816,7 +862,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
             .mul(S.day)
       const field = irradiance(maps.field, shp, normalShip)
       const lampVisibility = field.z.mul(5).min(1).mul(0.61).add(0.39)
-      const diffuse = field.x.mul(2.9).add(field.w.mul(1.67)).min(0.62)
+      const diffuse = field.x.mul(3.05).add(field.w.mul(1.52)).min(0.65)
       const response = below(float(0.035))
         .mul(S.day)
         .mul(mix(0.48, 1, U.ports.max(windows)))
@@ -837,7 +883,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
                   .add(diffuse.mul(response).mul(well.mul(-0.32).add(0.94)))
               )
             )
-            .add(vec3(1, 0.68, 0.41).mul(field.w).mul(response).mul(0.52))
+            .add(vec3(1, 0.68, 0.41).mul(field.w).mul(response).mul(0.64))
             .mul(open)
       m.emissiveNode = em ? em.add(alb.mul(light)) : alb.mul(light)
       if (!out_ && !em) {
@@ -848,6 +894,32 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
             .mul(portPath)
             .mul(well)
             .mul(S.day)
+        )
+      }
+      if (cls === 'hull' || cls === 'carved') {
+        // Sky reflected off the water lifts downward facing edges.
+        const lift = normalShip.y
+          .negate()
+          .max(0)
+          .mul(0.44)
+          .add(0.25)
+          .mul(smoothstep(13, 0, shp.y))
+          .mul(
+            sin(shp.x.mul(1.47).add(shp.y.mul(0.8)).sub(T.mul(1.72)))
+              .mul(0.17)
+              .add(1)
+          )
+        m.emissiveNode = m.emissiveNode.add(
+          col
+            .mul(S.hor)
+            .mul(lift)
+            .mul(vec3(0.84, 0.937, 0.98))
+            .add(
+              col
+                .mul(vec3(0.235, 0.146, 0.073))
+                .mul(S.day)
+                .mul(smoothstep(1, 5, shp.y))
+            )
         )
       }
       if (cls === 'carved' || cls === 'gold') {
@@ -1039,14 +1111,14 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         const r = normalWorld.mul(incidence.mul(2)).sub(eye)
         const waviness = t1.x.sub(0.5).mul(0.052).add(t2.y.sub(0.5).mul(0.017))
         const band = r.y.add(waviness).add(ream).add(key.sub(0.5).mul(0.019))
-        const fresnel = pow(abs(incidence).oneMinus().max(0), 3).mul(0.42).add(0.078)
+        const fresnel = pow(abs(incidence).oneMinus().max(0), 3).mul(0.52).add(0.084)
         const sea = vec3(0.045, 0.097, 0.119)
         const skyTint = mix(S.hor, S.zen, smoothstep(0.0, 0.84, band)).mul(vec3(0.83, 1, 0.98))
         const mirror = mix(sea, skyTint, smoothstep(-0.035, 0.018, band))
         const rim = pow(abs(band).mul(4).add(1), -3).mul(0.06)
         m.emissiveNode = m.emissiveNode.add(
           mirror
-            .mul(fresnel.add(rim).add(seed))
+            .mul(fresnel.add(rim).add(seed).mul(key.mul(0.28).add(0.88)))
             .mul(S.day)
             .mul(mix(0.45, 1, step(shp.x, -26)))
         )
@@ -1152,7 +1224,10 @@ const deform = Fn(([p, b]) => {
       g = s.oneMinus(),
       hang = smoothstep(0, 0.06, vv)
     const breathe = sin(T.mul(0.9).add(b.toFloat().mul(1.7)).add(vv.mul(1.5)))
-        .mul(0.035)
+        .mul(0.041)
+        .mul(gustPh)
+        .mul(vv)
+        .mul(smoothstep(1, 0.78, abs(un)))
         .add(1),
       fold = sin(
         vv
@@ -1185,7 +1260,7 @@ const deform = Fn(([p, b]) => {
     const inset = abs(un).sub(1).abs(),
       drop = vv.oneMinus().max(0)
     const pull = sin(inset.mul(54).sub(drop.mul(19)))
-      .mul(0.108)
+      .mul(0.132)
       .mul(smoothstep(0.62, 0.06, inset.add(drop.mul(0.39))))
       .mul(hang)
       .mul(s)
@@ -1193,7 +1268,16 @@ const deform = Fn(([p, b]) => {
       .add(pull)
       .add(pl)
       .add(n.sub(pl).mul(f).mul(breathe).mul(s.mul(0.75).add(0.25)))
-      .add(wave.mul(s))
+      .add(wave.mul(s).mul(hang))
+      .add(
+        sin(a.mul(2.33).sub(T.mul(4.7)).add(vv.mul(9)))
+          .mul(0.043)
+          .mul(gustPh)
+          .mul(s)
+          .mul(vv)
+          .mul(smoothstep(0.4, 0.86, abs(un)))
+          .mul(smoothstep(1, 0.82, vv))
+      )
       .add(
         g
           .mul(s)
@@ -1509,7 +1593,12 @@ export async function loadShip(noise, onProgress, renderer) {
       const patch = smoothstep(1.69, 1.77, edge.add(rise))
       c = c.mul(reinforce.mul(-0.122).add(1)).mul(patch.mul(-0.067).add(1))
     }
-    m.colorNode = c.mul(tensionLines.mul(0.177).add(1))
+    const damp = U.wet.mul(smoothstep(0.21, 0.73, big.r))
+    const edgeWear = smoothstep(0.56, 0.85, mot.y).mul(seam)
+    m.colorNode = c
+      .mul(tensionLines.mul(0.245).add(1))
+      .mul(damp.mul(-0.22).add(1))
+      .mul(edgeWear.mul(-0.14).add(1))
     const crease = texture(noise, uv.mul(vec2(0.13, 0.06)))
       .bias(3)
       .x.mul(0.03)
@@ -1532,11 +1621,7 @@ export async function loadShip(noise, onProgress, renderer) {
     })()
     const facing = nW.mul(faceDirection),
       thru = max(dot(facing, S.light).negate(), 0)
-    m.emissiveNode = c
-      .mul(vec3(1, 0.8, 0.5))
-      .mul(S.sunCol)
-      .mul(thru.mul(seam.mul(-0.35).add(1)).mul(step(0.25, kind).mul(-0.45).add(1)).mul(0.17))
-    if (squall) {
+    {
       // Backlit flax, with greater optical depth at seams, patches and wet spots.
       const thin = mot.y
         .mul(0.39)
@@ -1546,8 +1631,10 @@ export async function loadShip(noise, onProgress, renderer) {
         .mul(reef.mul(-0.54).add(1))
       m.emissiveNode = c
         .mul(vec3(1, 0.71, 0.36))
-        .mul(S.sunCol)
-        .mul(thru.mul(0.34))
+        .mul(rigSun)
+        .mul(damp.mul(-0.36).add(1))
+        .mul(thru.mul(squall ? 0.39 : 0.33))
+        .mul(step(0.25, kind).mul(-0.45).add(1))
         .mul(thin)
     }
     m.aoNode = float(0.92)
@@ -1726,7 +1813,11 @@ export async function loadShip(noise, onProgress, renderer) {
       A = place(rP.xyz, ca).toVar(),
       Bq = place(rQ.xyz, cb).toVar(),
       L = length(Bq.sub(A)),
-      at = (t) => mix(A, Bq, t).sub(vec3(0, 1, 0).mul(t.mul(t.oneMinus()).mul(4).mul(rQ.w).mul(L))),
+      // Only slack lines move, pinned to both original attachment points.
+      swing = sin(T.mul(1.93).add(A.x.mul(0.36)).add(A.y.mul(0.42)))
+        .mul(gustPh)
+        .mul(0.085),
+      at = (t) => mix(A, Bq, t).sub(vec3(0, 1, swing).mul(t.mul(t.oneMinus()).mul(4).mul(rQ.w).mul(L))),
       p0 = at(rX.x).toVar(),
       p1 = at(rX.y).toVar(),
       ax = p1.sub(p0).toVar(),
@@ -1752,7 +1843,7 @@ export async function loadShip(noise, onProgress, renderer) {
     If(sl.greaterThanEqual(60), () => {
       hid.assign(step(0.5, U.ports))
     })
-    const w = max(rP.w, dist.mul(U.pxk).mul(0.55)).mul(hid)
+    const w = max(rP.w, dist.mul(U.pxk).mul(0.62)).mul(hid)
     vN.assign(sd)
     vS.assign(positionGeometry.y)
     vU.assign(dot(c.sub(A), ax))
@@ -1776,7 +1867,9 @@ export async function loadShip(noise, onProgress, renderer) {
   rm.normalNode = transformNormalToViewW(normalize(rn().add(W.ship.mul(vec4(vN, 0)).xyz.mul(cord))))
   const rc = RC.element(int(vk.add(0.5)))
   rm.colorNode = rc
-    .mul(yarn.mul(0.085).add(1))
+    .mul(U.wet.mul(-0.23).add(1))
+    .mul(yarn.mul(0.124).add(1))
+    .mul(cord.mul(0.26).add(1))
     .mul(
       texture(finish, vec2(vU.mul(1.6), vS.mul(0.24)))
         .r.mul(0.46)
@@ -2097,7 +2190,12 @@ export async function loadShip(noise, onProgress, renderer) {
             .mul(0.62)
             .add(sin(t.mul(19).sub(T.mul(9.7)).add(s.mul(3))).mul(0.2))
             .mul(e)
-            .mul(H * 0.13)
+            .mul(H * 0.123)
+            .mul(
+              sin(T.mul(1.38).sub(t.mul(3)))
+                .mul(0.116)
+                .add(1)
+            )
             .mul(U_[name].y),
           dr = U_[name].x
         return vec3(
@@ -2124,7 +2222,7 @@ export async function loadShip(noise, onProgress, renderer) {
         .x.mul(0.25)
         .add(0.84)
     )
-    m.emissiveNode = c.rgb.mul(S.sunCol).mul(0.07)
+    m.emissiveNode = c.rgb.mul(rigSun).mul(0.07)
     const o = new THREE.Mesh(g, m)
     o.castShadow = true
     o.frustumCulled = false

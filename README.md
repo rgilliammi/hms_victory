@@ -54,6 +54,8 @@ Open the URL printed by Vite. For the desktop launchers, run `npm run build` in 
 
 ## Gallery
 
+Follow the wake from above, then see the bow wave at water level. In the [live viewer](https://rgilliammi.github.io/hms_victory/), open **Weather** to change the wind and swell, or choose **Go to** to step aboard.
+
 | **From above** | **At water level** |
 | --- | --- |
 | [![Looking down across the rig and wake](docs/images/high.jpg)](docs/images/high.jpg) | [![The bow and figurehead in evening light](docs/images/wave.jpg)](docs/images/wave.jpg) |
@@ -64,7 +66,7 @@ Open the URL printed by Vite. For the desktop launchers, run `npm run build` in 
 | **Great Cabin** | **Orlop** |
 | [![The table and stern lights in the Great Cabin](docs/images/cabin.webp)](docs/images/cabin.webp) | [![The surgeon’s table by lantern light](docs/images/orlop.webp)](docs/images/orlop.webp) |
 
-These are in-engine photographs. Each combines 16 samples at 2560 × 1440 in Cinema mode. Select a frame to see it full size.
+These are in-engine photographs. Each combines 32 samples at 2560 × 1440 in Cinema mode. Select a frame to see it full size.
 
 ## Walk the ship
 
@@ -84,7 +86,7 @@ Open **Go to** to jump to a viewpoint. Try the Great Cabin, then visit the chart
 
 ## Photo mode
 
-In the desktop viewer, press **K** or choose **Go to → Photo mode**. The scene freezes at the current viewpoint, including when walking. Adjust zoom and exposure, select a long edge of 1920, 2560 or 3840 pixels and choose 8 or 16 samples. **Save PNG** exports the scene without controls. **Escape** cancels a capture or returns to sailing.
+In the desktop viewer, press **K** or choose **Go to → Photo mode**. The scene freezes at the current viewpoint, including when walking. Adjust zoom and exposure, select a long edge of 1920, 2560 or 3840 pixels and choose 8 or 32 samples. **Save PNG** exports the scene without controls. **Escape** cancels a capture or returns to sailing.
 
 On a phone or tablet, open **Ship → Photo mode** in the WebGL walkthrough. The default is 1440 pixels and 4 samples. For finer rigging, choose 1920 pixels and 8 samples. Rotate the device before shooting to switch between portrait and landscape. Tap **Save PNG**, then **Download again** if the browser blocks the automatic download. **Share PNG** appears when the browser supports file sharing. Tap **Close** to resume. Leave immersive XR before using photo mode.
 
@@ -149,7 +151,7 @@ The model represents Victory around 1805. Dimensions and the 104-gun battery anc
 
 To rebuild the WebP gallery frames, keep the full-resolution JPEGs outside the checkout
 under `docs/images/` in a separate master folder. Run `python3 tools/compress-images.py /path/to/masters`
-to check the files and print their SHA-256 digests. Add `--apply` to encode at quality 88 with
+to check the files and print their SHA-256 digests. Add `--apply` to encode at quality 82 with
 cwebp and verify with dwebp. The tool leaves the animated hero and JPEG gallery frames unchanged.
 
 ## License

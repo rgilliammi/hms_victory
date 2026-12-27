@@ -1,3 +1,4 @@
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import * as T from 'three/webgpu'
 import { components, replaceParts } from './components.js'
 const V = (...v) => new T.Vector3(...v)
@@ -68,7 +69,8 @@ export function broadside(J, node, M, kit, stats, F, deckY) {
       if (Math.abs(shoe.getY(i) + 7.93) < 0.001 && Math.abs(shoe.getZ(i)) < 0.24) shoe.setY(i, -7.94)
     }
   const B = (stats.broadside = { heads: 0, portFrames: 0, canopies: 0 })
-  const box = (p, w, h, d, c) => add(new T.BoxGeometry(w, h, d).translate(...p.toArray()), c)
+  const box = (p, w, h, d, c) =>
+    add(new RoundedBoxGeometry(w, h, d, 1, Math.min(0.009, h * 0.22)).translate(...p.toArray()), c)
   const bead = (pts, r, c, n = 40) => line(pts, r, c, 'paint', n)
   // Station 08. Arched, projecting entry canopy with moulded cornice and scroll knees.
   for (const s of [-1, 1]) {

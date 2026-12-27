@@ -1,3 +1,4 @@
+import { floodSystem } from './deckWash.js'
 import { studding } from './studding.js'
 import { tempest } from './tempest.js'
 import { atlas } from './atlas.js'
@@ -17,6 +18,9 @@ import {
   exp,
   pass,
   screenUV,
+  Fn,
+  If,
+  vec2,
   float,
   smoothstep,
   length,
@@ -28,9 +32,13 @@ import {
 } from 'three/tsl'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { S, setSun, makeSky, Clouds, light } from './sky.js'
+import { S, rigSun, setSun, makeSky, Clouds, light } from './sky.js'
+import raftsURL from './materials/rafts.webp'
+import foamURL from './materials/foam.webp'
+import { stations, sprayBand, hullWidth, impactRate, sprayLaunch, waterMark } from './wake.js'
+import { condition, hullElevation, readKelvin } from './kelvin.js'
 import { W, spec, rebuild, compute, makeOcean, setHull, initWake, height } from './ocean.js'
-import { loadShip, U, T, deckY, sheer, bones } from './ship.js'
+import { loadShip, U, T, gustPh, soak, deckY, sheer, bones } from './ship.js'
 import { Sim } from './sim.js'
 import { controller } from './gamepad.js'
 import { soundSettings } from './soundscape.js'
@@ -90,7 +98,7 @@ async function boot() {
   renderer.shadowMap.type = THREE.PCFShadowMap
   const scene = new THREE.Scene(),
     camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.047, 40000)
-  const [noise, hull, solid, passages] = await Promise.all([
+  const [noise, hull, solid, passages, foam, rafts, field] = await Promise.all([
     new THREE.TextureLoader().loadAsync('noise.webp'),
     fetch('ship/hull.bin').then((r) => {
       if (!r.ok) throw Error('Missing hull field')
@@ -98,6 +106,9 @@ async function boot() {
     }),
     loadSolid('ship/solid.vox'),
     loadSolid('ship/passages.vox'),
+    new THREE.TextureLoader().loadAsync(foamURL),
+    new THREE.TextureLoader().loadAsync(raftsURL),
+    readKelvin(),
   ])
   const hbA = new Float32Array(hull)
   noise.wrapS = noise.wrapT = THREE.RepeatWrapping
@@ -113,7 +124,13 @@ async function boot() {
     renderer
   )
   st(76, 'Bending sail')
-  initWake(noise)
+  foam.wrapS = foam.wrapT = THREE.RepeatWrapping
+  foam.colorSpace = THREE.NoColorSpace
+  rafts.wrapS = rafts.wrapT = THREE.RepeatWrapping
+  rafts.colorSpace = THREE.NoColorSpace
+  initWake(noise, foam, rafts, field)
+  const towLayer = new THREE.Vector2(),
+    towWeights = new THREE.Vector4()
   const sky = makeSky()
   scene.add(sky, ship.root)
   gangways(THREE, ship.root)
@@ -121,6 +138,7 @@ async function boot() {
     snd = new Sound(),
     fx = new Fx(scene, noise)
   const sun = new THREE.DirectionalLight(0xffffff, 1)
+  sun.colorNode = rigSun
   sun.castShadow = true
   sun.shadow.mapSize.set(4096, 4096)
   Object.assign(sun.shadow.camera, { left: -52, right: 52, top: 52, bottom: -52, near: 10, far: 330 })
@@ -145,8 +163,8 @@ async function boot() {
     optics = lens(sp, scene, camera, profile),
     col = optics.color
   const contact = ao(sp.getTextureNode('depth'), null, camera)
-  contact.radius.value = 0.39
-  contact.thickness.value = 0.32
+  contact.radius.value = 0.46
+  contact.thickness.value = 0.23
   contact.scale.value = 1.24
   contact.samples.value = 12
   // Joint bilateral tent. Reject foreground samples at rope / sky boundaries.
@@ -173,13 +191,13 @@ async function boot() {
     weights = weights.add(w)
   }
   const shade = average.div(weights).mul(0.82).add(0.18)
-  const bl = bloom(col, squall ? 0.21 : 0.153, 0.42, squall ? 1.65 : 2.1),
+  const bl = bloom(col, squall ? 0.21 : 0.128, 0.37, squall ? 1.65 : 2.1),
     vg = smoothstep(1.05, 0.35, length(screenUV.sub(0.5).mul(vec3(1.15, 1, 1).xy)))
       .mul(0.28)
       .add(0.72)
   post.outputColorTransform = false
-  const gr = saturation(renderOutput(col.mul(shade).add(bl).mul(vg)).rgb, 1.018)
-  post.outputNode = vec4(mix(gr, smoothstep(0, 1, gr), 0.137), 1)
+  const gr = saturation(renderOutput(col.mul(shade).add(bl).mul(vg)).rgb, 1.046)
+  post.outputNode = vec4(mix(gr, smoothstep(0, 1, gr), 0.19), 1)
   if (squall) {
     // Split tone in display space. Fade the grade away in dark cabins.
     const rgb = gr.toVar(),
@@ -192,7 +210,14 @@ async function boot() {
       .add(vec3(0.009, 0.014, 0.021))
     post.outputNode = vec4(mix(gr, print, smoothstep(0.012, 0.14, luma)), 1)
   }
+  // Restrained aerial perspective between the observer and the ship.
+  // Keep cabin exposures and the analytic sky intact.
+  const air = smoothstep(32, 230, abs(z))
+    .mul(smoothstep(240, 540, abs(z)).oneMinus())
+    .mul(S.day)
+  post.outputNode = vec4(mix(post.outputNode.rgb, vec3(0.633, 0.71, 0.76), air.mul(0.061)), 1)
   const stormLight = uniform(0)
+  const lensWash = uniform(0)
   const gradeEnabled = uniform(1)
   post.outputNode = mix(renderOutput(col.mul(shade)), post.outputNode, gradeEnabled)
   // Mist extinguishes contrast toward the horizon in a gale.
@@ -202,6 +227,36 @@ async function boot() {
     mix(dry.rgb, mix(dry.rgb.mul(vec3(0.69, 0.78, 0.87)), vec3(0.27, 0.33, 0.4), haze.mul(0.64)), stormLight),
     1
   )
+  // Flecks across the eye disperse after a wave sweeps the observer.
+  const filmed = post.outputNode
+  post.outputNode = Fn(() => {
+    const rgb = filmed.rgb.toVar()
+    If(lensWash.greaterThan(0.01), () => {
+      const drops = screenUV.mul(vec2(43, 26)).add(vec2(0, T.mul(0.52)))
+      const cell = drops.floor()
+      const seed = cell.dot(vec2(12.9898, 78.233)).sin().mul(43758.5453).fract()
+      const beads = length(
+        drops.fract().sub(vec2(seed.mul(5.7).fract(), seed.mul(12.3).fract()).mul(0.7).add(0.15))
+      )
+      const speck = smoothstep(0.12, 0.025, beads).mul(smoothstep(0.72, 0.98, seed))
+      rgb.assign(mix(rgb, vec3(0.67, 0.78, 0.81), lensWash.mul(speck.mul(0.34).add(0.09))))
+    })
+    return vec4(rgb, 1)
+  })()
+  // Absorption increases with path length and removes red first.
+  const attenuation = exp(vec3(-0.116, -0.054, -0.047).mul(abs(z).min(110)))
+  const fogSea = vec3(0.034, 0.218, 0.247).mul(S.day.mul(0.85).add(0.15))
+  post.outputNode = vec4(
+    mix(post.outputNode.rgb, mix(fogSea, post.outputNode.rgb, attenuation), W.submerged),
+    1
+  )
+  if (import.meta.env.DEV && new URLSearchParams(location.search).has('exposureDebug')) {
+    const rgb = post.outputNode.rgb
+    const hot = rgb.r.max(rgb.g).max(rgb.b).greaterThan(0.992)
+    const card = renderOutput(vec4(0.18, 0.18, 0.18, 1)).rgb
+    const patch = length(screenUV.sub(0.5)).lessThan(0.038)
+    post.outputNode = vec4(patch.select(card, hot.select(vec3(1, 0, 0.25), rgb)), 1)
+  }
   $('#filter').onclick = () => {
     gradeEnabled.value = 1 - gradeEnabled.value
     $('#filter').setAttribute('aria-pressed', String(!!gradeEnabled.value))
@@ -285,6 +340,7 @@ async function boot() {
     beam: { g: 'sea', t: 'Broadside', p: [2, 14, 146], q: [2, 24, 0], f: 36 },
     galleries: { g: 'sea', t: 'Stern galleries', p: [-51, 7.2, 6.7], q: [-31, 9.65, 0], f: 40 },
     stern: { g: 'sea', t: 'Under the stern', p: [-62, 7, 17], q: [-24, 12, 0], f: 36 },
+    dive: { g: 'sea', t: 'Below the waterline', p: [28, -4.8, 14], q: [14, 2.1, 3], f: 65 },
     wave: { g: 'sea', t: 'From a wave top', p: [44, 3.2, 27], q: [6, 17, 0], f: 58 },
     high: { g: 'sea', t: 'Gull’s eye', p: [-84, 98, -74], q: [6, 12, 0], f: 44 },
     section: { g: 'sea', t: 'Side elevation', p: [0, 5, 96], q: [0, 4.6, 0], f: 34 },
@@ -369,6 +425,7 @@ async function boot() {
     go(k) {
       const v = views[k]
       cur = k
+      ctl.maxPolarAngle = k === 'dive' ? 2.75 : 1.72
       for (const q in views) views[q].b?.setAttribute('aria-current', q === k)
       fly = null
       if (v.b && Array.isArray(v.b)) return
@@ -572,7 +629,7 @@ async function boot() {
       const moon = setSun(app.sunEl, w.cloud, (13 + 180 * THREE.MathUtils.clamp(h, 0, 1)) * D)
       if (Clouds.renderer && relight) Clouds.relight = true
       expoWant = Math.min(5.2, 1.06 * Math.pow(0.62 / Math.max(0.001, light), 0.62))
-      if (relight) exposure = expoWant
+      if (!exposure) exposure = expoWant
       W.foamAmt.value = 0.55 + w.wind * 0.03
       app.moon = moon
     },
@@ -582,6 +639,7 @@ async function boot() {
       if (q === app.q && auto === meter.m.auto) return
       if (!ocean) {
         ocean = makeOcean()
+        optics.water?.(ocean)
         scene.add(ocean)
       }
       if (q !== app.q) {
@@ -1065,6 +1123,35 @@ async function boot() {
   }
   const squallFX = tempest(THREE, scene, camera, calm)
   const plate = atlas(app, sky, fx, () => ocean)
+  // Sample the fitted half breadth near the waterline. Positive rise is
+  // relative motion into the hull, including pitch, heave and roll.
+  // Rainwater leaves between ports on the exposed upper deck. Use the
+  // local beam at each outlet and inherit the ship's velocity on release.
+  const outlets = [1.3, 4.7, 8.1, 11.5].flatMap((x) =>
+    [-1, 1].map((side) => {
+      const y = deckY(x, ship.J.decks.UGD, 7.5) - 0.06
+      const beam = hbA[Math.round((y + 8) * 3.2 - 0.5) * 256 + Math.round((x + 33) * 4 - 0.5)]
+      return { x, y, z: side * (beam + 0.06), side, credit: 0 }
+    })
+  )
+  const flooding = floodSystem(ship, deckY, foam, S.day)
+  sim.flood = flooding.water
+  const probes = [...stations, -26].flatMap((x, index) =>
+    [-1, 1].map((side) => {
+      const i = Math.round((x + 33) * 4 - 0.5)
+      const beam = hbA[25 * 256 + i]
+      const [lo, hi] = x > 0 ? sprayBand(index) : [-27, -25]
+      return {
+        x,
+        side,
+        z: (beam + 0.46) * side,
+        lo,
+        hi,
+        last: null,
+        credit: (index * 0.618 + side * 0.23 + 1) % 1,
+      }
+    })
+  )
   const photo = photoMode(app, post, optics, control, profile.temporal)
   const frame = () => {
     if (photo.active) {
@@ -1093,6 +1180,11 @@ async function boot() {
       for (let i = 0; i < n; i++) sim.step(run / n)
     }
     sim.pose(run)
+    flooding.update(run, sim, height, camera.position, app.cutOn || plate.active)
+    if (run && sim.flood.secure(sim.portsWant)) {
+      app.ports(false)
+      ui.say('Water on the gun deck · Crew closing gunports')
+    }
     extraCanvas(sim.studding === true)
     ship.lightwork.step(run, ship.root)
     if (run && sim.ports >= 0.98)
@@ -1108,7 +1200,13 @@ async function boot() {
     for (const compass of ship.weather.cards) compass.rotation.y = ship.card.rotation.y
     W.time.value = sim.t
     T.value = sim.t
+    W.localWater.value = app.q > 0 ? 1 : 0
     W.speed.value = Math.max(0, sim.u)
+    W.drift.value
+      .set(Math.cos(sim.windDir), Math.sin(sim.windDir))
+      .multiplyScalar(Math.min(0.26, sim.windKn * 0.006))
+    W.wind.value.set(Math.cos(sim.windDir), Math.sin(sim.windDir))
+    W.chop.value = THREE.MathUtils.clamp(spec.swell * 0.45 + sim.windKn * 0.024, 0, 1.5)
     W.ship.value.copy(ship.root.matrixWorld)
     W.shipInv.value.copy(ship.root.matrixWorld).invert()
     {
@@ -1147,26 +1245,145 @@ async function boot() {
     }
     wv.set(Math.cos(sim.windDir), 0, Math.sin(sim.windDir)).multiplyScalar(sim.windKn * 0.5144 * 0.8)
     if (run) {
-      const sp_ = sim.u
-      if (sp_ > 1 && !(fp.on && inside > 0.5) && !app.cutOn && Math.random() < sp_ * dt * 9)
-        for (const s of [-1, 1]) {
-          const p = V(27.4 - Math.random() * 5, 0.5, s * (1.2 + Math.random() * 3.6)).applyMatrix4(
-              ship.root.matrixWorld
-            ),
-            q = V(-1, 0, s).applyAxisAngle(V(0, 1, 0), sim.yaw)
-          p.y = height(p.x, p.z, sim.t) + 0.4
+      gustPh.value = Math.min(1.5, a.v / 10)
+      U.wet.value +=
+        (stormLight.value - U.wet.value) * -Math.expm1(-run * (stormLight.value > U.wet.value ? 0.5 : 0.046))
+      const pose = W.ship.value.elements
+      condition(W.speed.value, -pose[9], -pose[13], -pose[1], towLayer, towWeights)
+      for (let i = 0; i < soak.length; i++) {
+        const x = -30 + 3 * i
+        const z = hbA[25 * 256 + Math.round((x + 33) * 4 - 0.5)] + 0.32
+        for (const side of [-1, 1]) {
+          const p = V(x, 0, z * side).applyMatrix4(ship.root.matrixWorld)
+          const level =
+            height(p.x, p.z, sim.t) - p.y + hullElevation(field, x, z * side, towLayer, towWeights)
+          const k = side < 0 ? 'x' : 'y'
+          soak[i][k] = waterMark(soak[i][k], level, run)
+        }
+      }
+      W.slam.value.multiplyScalar(Math.exp(-run * 3.8))
+      for (const probe of probes) {
+        const { x, z, side } = probe
+        const p = V(x, 0, z).applyMatrix4(ship.root.matrixWorld)
+        const water = height(p.x, p.z, sim.t) + hullElevation(field, x, z, towLayer, towWeights)
+        const depth = water - p.y
+        const rise = (depth - (probe.last ?? depth)) / run
+        probe.last = depth
+        if (x > 23) {
+          const sideKey = side < 0 ? 'x' : 'y'
+          const impact =
+            THREE.MathUtils.smoothstep(rise, 0.42, 2.8) * THREE.MathUtils.smoothstep(depth, -0.45, 0.68)
+          W.slam.value[sideKey] = Math.max(W.slam.value[sideKey], impact)
+        }
+        if ((fp.on && inside > 0.5) || app.cutOn || p.distanceToSquared(camera.position) > 24000) continue
+        const detailed = app.q > 0 && x > 20 && p.distanceToSquared(camera.position) < 6400
+        const rate =
+          impactRate(sim.u, rise, depth) *
+          (detailed ? (x >= 26.8 ? 1.95 : 0.84) : x > 22 ? 0.72 : x > 0 ? 0.26 : 0.13)
+        probe.credit += rate * run
+        while (probe.credit >= 1) {
+          probe.credit--
+          const force = Math.min(2.6, Math.max(0, rise))
+          const fan = detailed && x >= 26 ? THREE.MathUtils.smoothstep(force, 0.4, 2.45) : 0
+          const q = V(
+            sim.u * 0.68 + Math.random() * 0.8,
+            0,
+            side * (1 + Math.random() * (1.25 + fan * 2.4) + force * 0.4)
+          ).applyAxisAngle(V(0, 1, 0), sim.yaw)
+          q.y = 0.68 + Math.random() * (1.32 + force)
+          // Keep the pressure probes fixed, but emit anywhere along the wetted
+          // contour. Sample the local breadth at impact height, including heel.
+          const along = probe.lo + Math.random() * (probe.hi - probe.lo)
+          const beam = hullWidth(hbA, along, depth)
+          if (beam <= 0) continue
+          const at = V(along, depth, side * (beam + 0.18 + Math.random() * 0.27)).applyMatrix4(
+            ship.root.matrixWorld
+          )
+          at.addScaledVector(q, Math.random() * 0.13)
+          at.y += 0.045
+          if (detailed) {
+            at.y += (x >= 26.8 ? 0.13 : 0.01) + force * 0.02
+            const launch = sprayLaunch(sim.u, rise)
+            q.y = launch * (0.51 + (0.46 + fan * 0.39) * Math.random())
+            fx.droplets(at, q, wv, force)
+            // A broad, short-lived plume at the leading edge of hard impacts.
+            if (fan > 0.32 && x >= 26.8 && Math.random() < fan * 0.24) {
+              fx.spray(
+                at.clone(),
+                q.clone().multiplyScalar(1.18),
+                0.55 + fan * 0.52,
+                0.63 + fan * 0.23,
+                0.17 * fan,
+                wv
+              )
+            }
+          }
           fx.spray(
-            p,
-            V(
-              q.x * sp_ * 0.55,
-              1.0 + Math.random() * sp_ * 0.55 + Math.max(0, -(sim.pv ?? 0)) * 60,
-              q.z * sp_ * 0.55
-            ),
-            0.22 + Math.random() * 0.4,
-            0.9 + Math.random() * 0.6,
-            0.3
+            at,
+            q,
+            0.085 + Math.random() * 0.21,
+            detailed ? 0.34 + force * 0.14 : 0.58 + force * 0.15,
+            detailed ? (x >= 26.8 ? 0.076 : 0.05) + fan * 0.19 : 0.16 + force * 0.09,
+            wv
           )
         }
+      }
+      if (app.q > 0 && !app.cutOn && U.wet.value > 0.16 && inside < 0.5) {
+        for (const drain of outlets) {
+          const { x, y, z, side } = drain
+          const at = V(x, y, z).applyMatrix4(ship.root.matrixWorld)
+          if (at.distanceToSquared(camera.position) > 1800) continue
+          const flow =
+            U.wet.value *
+            THREE.MathUtils.clamp(0.48 + sim.roll * side * 3 + 0.14 * Math.sin(sim.t * 3 + x), 0, 1)
+          drain.credit += flow * run * 16
+          while (drain.credit >= 1) {
+            drain.credit--
+            const v = V(sim.u, -0.7, sim.v + side * (0.62 + flow)).applyAxisAngle(V(0, 1, 0), sim.yaw)
+            fx.add({
+              p: at.clone(),
+              v,
+              k: 3,
+              g: 9.81,
+              drag: 0.13,
+              life: 0.93,
+              size: 0.085,
+              grow: 0.18,
+              a: 0.64,
+              breeze: wv,
+            })
+          }
+        }
+      }
+      if (app.q > 0 && !app.cutOn && inside < 0.5 && sim.flood.onDeck > 0.001) {
+        for (const outlet of sim.flood.ports) {
+          if (outlet.drain < 0.001) continue
+          const at = V(outlet.x + 0.76, outlet.deck - 0.06, outlet.z + outlet.side * 0.28).applyMatrix4(
+            ship.root.matrixWorld
+          )
+          if (at.distanceToSquared(camera.position) > 1156) continue
+          outlet.credit += Math.min(18, outlet.drain * 820) * run
+          while (outlet.credit >= 1) {
+            outlet.credit--
+            const v = V(sim.u, -0.46, sim.v + outlet.side * (0.46 + outlet.drain * 28)).applyAxisAngle(
+              V(0, 1, 0),
+              sim.yaw
+            )
+            fx.add({
+              p: at.clone(),
+              v,
+              k: 3,
+              g: 9.81,
+              drag: 0.1,
+              life: Math.sqrt(Math.max(0.01, outlet.deck * 0.2)),
+              size: 0.07,
+              grow: 0.15,
+              a: 0.67,
+              breeze: wv,
+            })
+          }
+        }
+      }
       fx.update(run, camera.position, ship.root.position)
     }
     if (fp.on && (fp.deck === 'ORL' || fp.deck === 'HOLD')) fx.mesh.visible = false
@@ -1295,13 +1512,16 @@ async function boot() {
         const o = camera.position
           .clone()
           .sub(ctl.target)
-          .applyAxisAngle(V(0, 1, 0), dt * 0.018)
+          .applyAxisAngle(V(0, 1, 0), dt * (0.016 + 0.003 * Math.sin(sim.t * 0.23)))
+        // A small periodic vertical drift with zero net change over a cycle.
+        if (!calm) o.y += 0.21 * (Math.sin(sim.t * 0.83) - Math.sin((sim.t - run) * 0.83))
         camera.position.copy(ctl.target).add(o)
       }
       ctl.update()
       const l = camera.position.clone().applyMatrix4(W.shipInv.value),
         hy = height(camera.position.x, camera.position.z, sim.t) + 1.1
-      if (camera.position.y < hy && !W.cut.value) camera.position.y = hy
+      if (cur === 'dive' && !app.cutOn) camera.position.y = Math.max(-18, camera.position.y)
+      else if (camera.position.y < hy && !W.cut.value) camera.position.y = hy
     }
     if (fp.on) camera.updateMatrixWorld()
     if (run) {
@@ -1347,7 +1567,36 @@ async function boot() {
     }
     plate.frame()
     W.section.value = plate.active ? 1 : 0
-    squallFX(dt, app.w, app.paused || plate.active || (fp.on && !['QD', 'POOP', 'TOP'].includes(fp.deck)))
+    // The sightseeing gangway is outside the watertight volume. Never apply
+    // open-water absorption to an observer in the hold or lower batteries.
+    const outsideGangway = fp.on && fp.deck === 'MGD' && Math.abs(fp.p.z) > 7.76
+    const diving = (outsideGangway || (!fp.on && camera.position.y < 9)) && !plate.active && !app.cutOn
+    W.submerged.value = diving
+      ? THREE.MathUtils.smoothstep(
+          height(camera.position.x, camera.position.z, sim.t) - camera.position.y,
+          -0.28,
+          0.32
+        )
+      : 0
+    const splash = outsideGangway
+      ? THREE.MathUtils.smoothstep(
+          height(camera.position.x, camera.position.z, sim.t) - camera.position.y,
+          -1.55,
+          -0.06
+        )
+      : 0
+    lensWash.value =
+      outsideGangway && !calm
+        ? Math.max(splash, lensWash.value * Math.exp(-run * 2.4)) * (1 - W.submerged.value)
+        : 0
+    S.lightning.value = squallFX(
+      dt,
+      app.w,
+      app.paused ||
+        plate.active ||
+        W.submerged.value > 0.5 ||
+        (fp.on && !outsideGangway && !['QD', 'POOP', 'TOP'].includes(fp.deck))
+    )
     camera.updateMatrixWorld()
     sky.position.copy(camera.position)
     W.rs.value = THREE.MathUtils.clamp(camera.position.y * 0.22, 0.6, 60) / 6
@@ -1355,16 +1604,15 @@ async function boot() {
     const under =
       fp.on &&
       fp.deck &&
+      !outsideGangway &&
       !['POOP', 'TOP'].includes(fp.deck) &&
       (fp.deck !== 'QD' || fp.p.x < -17) &&
       !(fp.deck === 'UGD' && fp.p.x > 0.6 && fp.p.x < 12.4)
-    inside += ((under ? 1 : fp.on && fp.deck === 'UGD' ? 0.4 : 0) - inside) * Math.min(1, dt * 2.2)
+    inside += ((under ? 1 : fp.on && fp.deck === 'UGD' ? 0.4 : 0) - inside) * (1 - Math.exp(-dt * 2.2))
     const deepD = under && ['ORL', 'HOLD'].includes(fp.deck) ? 1 : 0,
       cutE = app.cutOn && !fp.on ? 1.25 : 1
     exposure = exposure ? exposure * Math.pow(expoWant / exposure, 1 - Math.exp(-dt * 3.2)) : expoWant // the eye takes a moment to settle
     renderer.toneMappingExposure = exposure * cutE * (1 + inside * (S.day.value * (0.98 + deepD * 1.18)))
-    sun.color.copy(S.sunCol.value)
-    sun.intensity = 1
     sun.position.copy(ship.root.position).addScaledVector(S.light.value, 160)
     sun.position.y += 9
     sun.target.position.copy(ship.root.position)
@@ -1394,9 +1642,30 @@ async function boot() {
     // the displaced surface there, even when a crest passes eye height.
     if (!plate.active) ocean.visible = !(fp.on && deepD && !app.cutOn)
     W.inboard.value = interior && Math.abs(localEye.z) < 7.76 ? 1 : 0
-    ocean.density(interior ? Math.min(app.q, deepD ? 0 : 1) : app.q)
+    // Reduce radial tessellation for aerial views. The horizon and the
+    // fine normal bands are retained. Hysteresis avoids threshold chatter.
+    const aerial = !fp.on && camera.position.y > (ocean.level === 1 ? 76 : 94)
+    const constrained = meter.m.auto && meter.m.scale <= 0.8
+    ocean.density(
+      interior ? Math.min(app.q, deepD ? 0 : 1) : aerial || constrained ? Math.min(app.q, 1) : app.q
+    )
+    ocean.mist.visible =
+      app.q > 0 &&
+      sim.windKn > 18 &&
+      !plate.active &&
+      !app.cutOn &&
+      !interior &&
+      W.submerged.value < 0.5 &&
+      camera.position.y < 78
+    ocean.breakers.visible =
+      W.submerged.value < 0.5 &&
+      app.q > 0 &&
+      !plate.active &&
+      !app.cutOn &&
+      W.speed.value > 0.45 &&
+      (localEye.x - 24) ** 2 + localEye.y ** 2 + localEye.z ** 2 < 10000
     meter.m.seaLevel = ocean.level
-    meter.m.waves = compute(renderer, ship.root.position, run)
+    meter.m.waves = compute(renderer, ship.root.position, run, ocean.level)
     optics.tick(
       [
         cur,

@@ -52,7 +52,7 @@ export function lens(sp, scene, camera, mode) {
     })
     mirror.resolutionScale = 0.5
     mirror.quality.value = 0.46
-    mirror.maxDistance.value = 9
+    mirror.maxDistance.value = 18
     mirror.thickness.value = 0.095
     mirror.maxLuminance.value = 4
     mirror.screenEdgeFade.value = 0.15
@@ -72,6 +72,13 @@ export function lens(sp, scene, camera, mode) {
     reset = 2
   return {
     color: beauty,
+    water(ocean) {
+      if (!reflect) return
+      ocean.material.mrtNode = mrt({
+        surface: vec4(ocean.reflectionNormal, 0.29),
+        velocity: motion(1, 0.62),
+      })
+    },
     tick(stamp) {
       if (
         stamp !== key ||
