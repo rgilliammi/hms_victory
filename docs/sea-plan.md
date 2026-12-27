@@ -89,11 +89,50 @@ Work in this order. Each phase ends on both renderers or records why portable wa
 
 **Exit:** toward the sun at 3° and 15°, troughs keep the body colour and crests carry the glitter. Away from the sun the sea is unchanged in tone. The far sea converges to a sheen without shimmer in motion.
 
+**Status:** done on desktop except discrete glints and a check in motion. The roughness formula, both distance ramps, the low-sun halo and the 0.47 gain are gone from [ocean.js](../web/src/ocean.js).
+
+- Slope variance per pixel comes from the spectrum, not from new textures. The sea material is close to the limit of 16 sampled textures, so [spectrum.js](../web/src/spectrum.js) tabulates the slope variance each patch loses at each mip level and the shader reads the table by filter footprint. This is the average for the sea state and does not vary from place to place. The table is split into slopes along the wind and across it, and the sun term uses both, so glitter is wider along the wind. In the matrix the split changes the frames very little.
+- Ripples the patches cannot hold are added from Cox and Munk, 0.00316 U along the wind and 0.003 + 0.00192 U across it, less what the spectrum carries on each axis. Below about 6 kn the spectrum with its swell already exceeds the measured slope along the wind, so no ripple is added there.
+- The sun term is the Gaussian slope density with Smith shadowing. `sunC` is treated as irradiance, which matches the foam's Lambert term.
+- In the matrix the sun path is broader and more solid near the camera, and at a 40° sun it now reaches the horizon. Clipped pixels toward a 15° sun rose from 2% to 4%. The view through the port is unchanged in saturation. That needs phase 3.
+- Near the camera the glitter is a smooth patch with little sparkle. Real ripples there are below a pixel too. Discrete glints are the published answer and are not done.
+- At 29 kn under a 40° sun the glitter is now a broad pale sheet across much of the near sea. That follows from the measured slopes, but it has less sparkle than before and waits on the glints below.
+- Checks with the final shader: lint, build, 62 Node tests, the four smoke tests, the underway quick, tow, flood and crossing studies and the 36-frame matrix all pass. Stills of the distant sea show no speckle. Shimmer in motion has not been measured. A first attempt at fixed-step frames spaced them too far apart to judge.
+
+**Glints, researched and not started.** The published glint methods cost several hundred shader operations per pixel or need a lookup texture, so the plan is a small routine of our own after Zirr and Kaplanyan 2016 and Deliot and Belcour 2023.
+
+- Multiply the smooth sun term by k / λ. λ is the expected number of glinting facets in a cell, cell area × facet density × the slope probability already computed. k is a random count with that mean. The average stays equal to the smooth lobe, and the far sea turns smooth as λ grows.
+- Cells are fixed to the undisplaced water in metres, never to the screen. Cell size follows the pixel footprint, with two neighbouring sizes blended.
+- Each cell redraws about ten times a second on its own phase. Lynch et al. 2011 measured glint lifetimes under 10 ms, so real glints are unrelated from frame to frame. The slower rate is a choice for looks.
+- Facet density is a look control. The figure of about 77 per m² comes second-hand and was not checked against Longuet-Higgins 1960.
+- Expected cost is 70 to 100 operations for two cell sizes. This is an estimate.
+- Tune by eye for single bright pixels at the edge of the glitter, square cells near the camera and shimmer at grazing angles. Check that the frame average is unchanged.
+
 ### 3. One light scale
 
 - Derive sun colour, sun irradiance and sky irradiance from the existing scattering tables in [atmos.js](../web/src/atmos.js) so that the sun-to-sky ratio comes out near 4 to 5 at high sun and near 9 late in the day. Put the result on one scale shared by the ship, the sea and the interiors.
 - Set exposure from one metered value. Replace the indoor multiplier with separate indoor and outdoor metering and a local compression of blurred log-luminance, so a port shows a sea that is bright but not white.
 - This phase also decides the interior balance. Re-run the gun-bay captures and retire the fixed floors that keep 32 to 48% of daylight with every port shut.
+
+**Research for this phase.** [atmos.js](../web/src/atmos.js) already follows Hillaire 2020 on the CPU, so the model stays. The work is to check it and put its output on one scale.
+
+- Check the aerosol. The reference code's value gives a vertical optical depth near 0.005, too clean for sea air. About 0.1 suits a clear day and 0.3 a hazy one.
+- Check the sun and sky against a measured fit (SERI TR-254-1703): direct sun 127.5 exp(−0.21 / sin h) klx and sky on a horizontal surface 0.8 + 15.5 √(sin h) klx. The value 0.21 is from memory.
+
+| Sun elevation | Direct sun, klx | Sky, klx | Sun to sky on a horizontal surface |
+|---|---|---|---|
+| 3° | 2.3 | 4.4 | 0.03 |
+| 15° | 57 | 8.7 | 1.7 |
+| 40° | 92 | 13 | 4.5 |
+| 60° | 100 | 15 | 5.7 |
+
+- These ratios fall toward sunset. The figure of 9 late in the day in the first bullet above is wrong for a horizontal surface and should be dropped.
+- Set the base exposure from the atmosphere's total illuminance, EV100 = log2(E / 2.5), with one user bias. That gives about 14.8 at 40° and 13.2 at 15°.
+- Before any exposure work, view the sea through a port at a quarter exposure. If it is pale there, the cause is reflection or haze and exposure cannot fix it.
+- Local exposure: a bilateral grid of log-luminance at about 240 × 135 in eight slices two stops apart, blurred, then read per pixel to pull bright regions down before AgX. Unreal and Ghost of Tsushima use this. A plain blur leaves halos round the port frames. Expected cost is three or four small passes. This is an estimate.
+- Proposed targets before the tone curve, in stops from middle grey: interior −2.5 to −1.5, sea through a port +0.3 to +1.3, sky through a port +1.5 to +2.5, glints +4 or more, open deck about 0. These are our own proposals. Photographers quote a window one to two stops over the room, with no standard.
+- three.js AgX has no look control. If the sea is still pale after local exposure, a mild look after the curve is the next step.
+- Portable path: a smaller grid, one blur and the existing fixed exposure. Half-float targets need `EXT_color_buffer_float`.
 
 **Exit:** a sunlit deck patch is several times its shadow under a clear noon sky. The sea through the entry port holds colour at the same exposure as the bay. Exterior gallery views are reviewed side by side.
 
@@ -204,6 +243,9 @@ Opened and read unless marked. *Snippet* means seen only in search results. *Uno
 - [UnrealEngineSkyAtmosphere](https://github.com/sebh/UnrealEngineSkyAtmosphere), MIT per listing. Atmosphere constants.
 - [NeumannKelvin.jl](https://github.com/weymouth/NeumannKelvin.jl), MIT. Offline check of wake amplitude from our hull.
 - [Exposure fusion demo](https://bartwronski.com/2022/02/28/exposure-fusion-local-tonemapping-for-real-time-rendering/), public domain. Local exposure for ports.
+- [Zirr and Kaplanyan glint shader](http://alphanew.net/releases/glints/shading.txt), CC BY 3.0, © 2016 NVIDIA Corporation. Read for the method. Nothing copied.
+- [Open Water](https://github.com/Leonxlnx/open-water), MIT, © 2026 Leonxlnx. WebGL 2 ocean with a per-cell Poisson glint count. Nothing copied.
+- [webgpu-sky-atmosphere](https://github.com/JolifantoBambla/webgpu-sky-atmosphere), MIT, © 2024 Lukas Herzberger. Second reference for the atmosphere.
 - [whitecaps](https://github.com/jdupuy/whitecaps). No licence stated. Reimplement from the paper.
 
 **Papers and talks**
@@ -218,6 +260,10 @@ Opened and read unless marked. *Snippet* means seen only in search results. *Uno
 - Ang et al. 2018, [The Technical Art of Sea of Thieves](https://history.siggraph.org/wp-content/uploads/2022/09/2018-Talks-Ang_The-Technical-Art-of-Sea-of-Thieves.pdf). No wake or gust method.
 - [Interactive Water Simulation in Atlas](https://gpuopen.com/gdc-presentations/2019/gdc-2019-agtd6-interactive-water-simulation-in-atlas.pdf), GDC 2019. *Unopened*. The closest production match. Read it by hand before phase 6.
 - [Filament documentation](https://google.github.io/filament/main/filament.html). Sun and sky illuminance through a clear day, exposure from EV100.
+- Zirr and Kaplanyan 2016, [Real-time Rendering of Procedural Multiscale Materials](https://research.nvidia.com/publication/2016-02_real-time-rendering-procedural-multiscale-materials). Deliot and Belcour 2023, [Real-Time Rendering of Glinty Appearances](https://arxiv.org/abs/2306.05051).
+- Lynch, Dearborn and Lock 2011, [Glitter and glints on water](https://csuohio.elsevierpure.com/ws/portalfiles/portal/39955766/Glitter%20and%20Glints%20on%20Water.pdf). Glint lifetimes and clustering.
+- [SERI TR-254-1703](https://www.osti.gov/servlets/purl/5761122). Fits for direct and sky illuminance against sun elevation.
+- [Unreal local exposure](https://dev.epicgames.com/documentation/en-us/unreal-engine/auto-exposure-in-unreal-engine) and Patry 2021, [Ghost of Tsushima](https://www.advances.realtimerendering.com/s2021/jpatry_advances2021/index.html). Bilateral-grid local exposure.
 - [Coastal Engineering Manual II-2](https://coastalengineeringmanual.tpub.com/Part-II-Chap2/Part-II-Chap20049.htm). Fetch and duration growth. Text was garbled.
 - [Beaufort scale wave heights](https://www.rmets.org/metmatters/beaufort-scale), Royal Meteorological Society.
 

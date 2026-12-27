@@ -27,6 +27,43 @@ export const h0A = new Float32Array(3 * NN * 4),
 const amplitude = new Float32Array(3 * NN),
   goal = new Float32Array(3 * NN),
   rate = new Float32Array(3 * NN)
+// Slope variance a renderer loses when it reads a patch at each mip level,
+// nine levels per patch, and the total the spectrum represents. A texture mip
+// averages the slopes of every wave shorter than its texels. Those slopes
+// must return as roughness, or the distant sea turns into a mirror.
+// The table holds the variance along the wind for every patch and level, then
+// the variance across it. Wind waves are steeper along the wind.
+export const LEVELS = 9
+export const slopeTable = new Float32Array(2 * 3 * LEVELS)
+export const seaSlope = { total: 0, upwind: 0, crosswind: 0 }
+const BANDS = 64,
+  bandOf = new Uint8Array(3 * NN),
+  lost = new Float32Array(3 * LEVELS * BANDS),
+  energy = new Float64Array(2 * 3 * BANDS)
+{
+  // Logarithmic bands from the longest wave of the long patch to the shortest.
+  const low = Math.log((2 * Math.PI) / LS[0]),
+    span = Math.log(CUT[3] * 1.5) - low,
+    sinc = (x) => (x < 1e-6 ? 1 : Math.sin(x) / x)
+  for (let c = 0; c < 3; c++) {
+    for (let level = 0; level < LEVELS; level++)
+      for (let b = 0; b < BANDS; b++) {
+        // A box filter one mip texel wide, for a wave crossing it diagonally.
+        const k = Math.exp(low + ((b + 0.5) / BANDS) * span),
+          half = (k * (LS[c] / N) * 2 ** level) / (2 * Math.SQRT2)
+        // The filter response ripples. A coarser level never loses less.
+        const below = level ? lost[(c * LEVELS + level - 1) * BANDS + b] : 0
+        lost[(c * LEVELS + level) * BANDS + b] = Math.max(below, 1 - sinc(half) ** 4)
+      }
+    const dk = (2 * Math.PI) / LS[c]
+    for (let j = 0; j < N; j++)
+      for (let i = 0; i < N; i++) {
+        const k = Math.hypot((i < N / 2 ? i : i - N) * dk, (j < N / 2 ? j : j - N) * dk)
+        bandOf[c * NN + j * N + i] =
+          k > 0 ? Math.min(BANDS - 1, Math.max(0, Math.floor(((Math.log(k) - low) / span) * BANDS))) : 0
+      }
+  }
+}
 for (let c = 0; c < 3; c++) {
   const dk = (2 * Math.PI) / LS[c]
   for (let j = 0; j < N; j++)
@@ -117,7 +154,33 @@ function write() {
       }
   stamp = NaN
   let variance = 0
-  for (let q = 0; q < 3 * NN; q++) variance += amplitude[q] * amplitude[q]
+  energy.fill(0)
+  const wx = Math.cos(spec.dir),
+    wz = Math.sin(spec.dir)
+  for (let c = 0; c < 3; c++)
+    for (let i = 0; i < NN; i++) {
+      const q = c * NN + i,
+        e = 2 * amplitude[q] * amplitude[q]
+      if (!e) continue
+      variance += e
+      // Slope variance of this wave along the wind and across it.
+      const along = (kA[q * 4] * wx + kA[q * 4 + 1] * wz) ** 2,
+        all = kA[q * 4] ** 2 + kA[q * 4 + 1] ** 2
+      energy[c * BANDS + bandOf[q]] += e * along
+      energy[(3 + c) * BANDS + bandOf[q]] += e * (all - along)
+    }
+  seaSlope.upwind = seaSlope.crosswind = 0
+  for (let axis = 0; axis < 2; axis++)
+    for (let c = 0; c < 3; c++) {
+      const from = (axis * 3 + c) * BANDS
+      for (let level = 0; level < LEVELS; level++) {
+        let sum = 0
+        for (let b = 0; b < BANDS; b++) sum += energy[from + b] * lost[(c * LEVELS + level) * BANDS + b]
+        slopeTable[(axis * 3 + c) * LEVELS + level] = sum
+      }
+      for (let b = 0; b < BANDS; b++) seaSlope[axis ? 'crosswind' : 'upwind'] += energy[from + b]
+    }
+  seaSlope.total = seaSlope.upwind + seaSlope.crosswind
   height.ceiling = 5 * Math.sqrt(variance) + 0.05
 }
 // Build an established sea at once. Tests, captures and the first frame use this.

@@ -11,6 +11,9 @@ import {
   Fn,
   If,
   uniform,
+  uniformArray,
+  sqrt,
+  floor,
   instancedArray,
   instanceIndex,
   vec2,
@@ -66,7 +69,9 @@ export const W = {
   chop: uniform(0),
   bend: uniform(new THREE.Vector3()),
   rs: uniform(1),
-  rough: uniform(0.02),
+  // Mean-square slope of ripples too short for the patches to hold, along the
+  // wind and across it.
+  ripple: uniform(new THREE.Vector2(0.005, 0.005)),
   brk: uniform(0),
   sail: uniform(1),
   foamAmt: uniform(1),
@@ -75,7 +80,21 @@ export const W = {
 }
 const WR = 512,
   WS = 320 // wake map: texels, metres
-import { N, LS, CH, h0A, kA, spectrum, retarget, relax, still, spec } from './spectrum.js'
+import {
+  N,
+  LS,
+  CH,
+  LEVELS,
+  h0A,
+  kA,
+  spectrum,
+  retarget,
+  relax,
+  still,
+  spec,
+  slopeTable,
+  seaSlope,
+} from './spectrum.js'
 export { N, LS, G, CUT, spec, height } from './spectrum.js'
 const h0 = instancedArray(h0A, 'vec4'),
   kb = instancedArray(kA, 'vec4')
@@ -84,8 +103,17 @@ let revision = 0,
   moving = false,
   wait = 0,
   felt = NaN
+// Slope variance lost at each mip of each patch. See spectrum.js.
+const lostSlope = uniformArray(Array.from(slopeTable), 'float')
 const windTerms = (U) => {
-  W.rough.value = 0.011 + 0.0024 * U
+  // Cox and Munk (1954): mean-square slope of a wind-roughened sea, 0.00316 U
+  // along the wind and 0.003 + 0.00192 U across it. Whatever the spectrum does
+  // not carry is added as roughness.
+  W.ripple.value.set(
+    Math.max(0, 0.00316 * U - seaSlope.upwind),
+    Math.max(0, 0.003 + 0.00192 * U - seaSlope.crosswind)
+  )
+  for (let i = 0; i < slopeTable.length; i++) lostSlope.array[i] = slopeTable[i]
   W.brk.value = Math.min(0.236, Math.max(0, U - 7) * 0.022)
 }
 // Set the sea for the current wind and swell. An established sea appears at
@@ -99,19 +127,20 @@ export function rebuild(established = true) {
   moving = !established && !qa.has('tow')
   h0.value.needsUpdate = true
   if (Number.isNaN(felt)) kb.value.needsUpdate = true
-  if (!moving || Number.isNaN(felt)) windTerms((felt = Math.max(1.5, spec.U)))
+  if (!moving || Number.isNaN(felt)) felt = Math.max(1.5, spec.U)
+  windTerms(felt)
 }
 // Advance a changing sea. Amplitudes are uploaded ten times a second.
 export function settle(dt) {
   if (!moving || !dt) return
   // Ripples and whitecaps follow the wind within a few seconds.
   felt += (Math.max(1.5, spec.U) - felt) * (1 - Math.exp(-dt / 4))
-  windTerms(felt)
   wait += dt
   if (wait < 0.1) return
   moving = relax(wait) || Math.abs(Math.max(1.5, spec.U) - felt) > 0.02
   wait = 0
   h0.value.needsUpdate = true
+  windTerms(felt)
 }
 const A = instancedArray(6 * NN, 'vec4'),
   B = instancedArray(6 * NN, 'vec4'),
@@ -823,10 +852,39 @@ export function makeOcean() {
     )
     const Nn = normalize(vec3(s.x.negate(), 1, s.y.negate())).toVar(),
       nv = max(dot(Nn, V), 0.03),
-      sig = W.rough
-        .add(smoothstep(12, 190, dist).mul(0.027))
-        .add(smoothstep(90, 1500, dist).mul(0.097))
-        .toVar()
+      sig = float(0).toVar(),
+      slope2 = float(0).toVar(),
+      axes = vec2(0).toVar()
+    {
+      // Slope variance this pixel cannot resolve. Each patch contributes what
+      // its texture filter averaged away, read from the spectrum by mip level.
+      // The sampler uses up to eight anisotropic taps, so the level follows
+      // the short side of the footprint until the long side is eight times it.
+      const dx = length(vb.dFdx()),
+        dy = length(vb.dFdy()),
+        level = log2(max(max(dx, dy).div(8), min(dx, dy)).max(1e-5))
+      // x is the variance along the wind and y the variance across it.
+      const variance = vec2(W.ripple).toVar()
+      LS.forEach((L, c) => {
+        const at = clamp(level.add(Math.log2(N / L)), 0, LEVELS - 1),
+          low = int(floor(at)),
+          high = min(low.add(1), LEVELS - 1),
+          read = (row) =>
+            mix(
+              lostSlope.element(low.add(row * LEVELS)),
+              lostSlope.element(high.add(row * LEVELS)),
+              fract(at)
+            )
+        variance.addAssign(vec2(read(c), read(3 + c)))
+      })
+      // Where the mean slope still changes across the pixel, that change is
+      // unresolved too. Capped so one steep facet cannot blur the whole view.
+      const aliasing = dot(s.dFdx(), s.dFdx()).add(dot(s.dFdy(), s.dFdy())).mul(0.5).min(0.03)
+      axes.assign(variance.add(aliasing.mul(0.5)).max(1e-5))
+      // Mean variance along one axis, for the terms that ignore direction.
+      slope2.assign(axes.x.add(axes.y).mul(0.5))
+      sig.assign(sqrt(slope2))
+    }
     const F = float(0.02)
       .add(
         pow(nv.oneMinus(), exp(sig.mul(-2.7)).mul(5))
@@ -905,28 +963,56 @@ export function makeOcean() {
     // normals are below a pixel. Use the low band rather than a tiled mask.
     const swell = texture(der[0], vb.div(LS[0]).add(0.5 / N)).xy
     body.mulAssign(dot(swell, swell).mul(9).min(0.42).add(0.88))
-    // sun on the facets
+    // Sun on the facets. Slopes within a pixel are Gaussian about the drawn
+    // slope, wider along the wind than across it.
+    // Reflected radiance is E F p / (4 cos(view) cos^4(half) (1 + Lv + Ll))
+    // with Smith shadowing, after Ross, Dion and Potvin (2005) as used by
+    // Bruneton, Neyret and Holzschuch (2010). sunC is the sun's irradiance.
     const H = normalize(S.light.add(V)),
-      nh = max(dot(Nn, H), 0),
-      a2 = sig.add(0.006).mul(sig.add(0.006)).mul(1.6),
-      dn = nh.mul(nh).mul(a2.sub(1)).add(1),
-      spc = a2.div(dn.mul(dn).mul(Math.PI)),
+      nh = max(dot(Nn, H), 0.05),
+      nh2 = nh.mul(nh),
+      // Slope a facet needs to mirror the sun to the eye, less the drawn slope.
+      need = H.xz.div(max(H.y, 0.02)).negate().sub(s),
+      across = vec2(W.wind.y.negate(), W.wind.x),
+      offset = vec2(dot(need, W.wind), dot(need, across)),
+      density = exp(dot(offset.mul(offset), vec2(1).div(axes)).mul(-0.5)).div(
+        sqrt(axes.x.mul(axes.y)).mul(2 * Math.PI)
+      ),
       vh_ = max(dot(V, H), 0),
-      Fs = float(0.02).add(pow(vh_.oneMinus(), 5).mul(0.98)),
-      glit = sunC.mul(min(spc.mul(Fs).mul(0.47), 36)).mul(smoothstep(-0.01, 0.06, S.light.y))
-    // Widen only the reflection of the low sun.
-    const haloWidth = sig.mul(2.8).add(0.042)
-    const halo = exp(nh.sub(1).div(haloWidth.mul(haloWidth)))
-      .mul(smoothstep(0.48, 0.06, S.light.y))
-      .mul(smoothstep(0, 0.065, S.light.y))
-      .mul(Fs)
-      .mul(1.7)
+      Fs = float(0.02).add(pow(vh_.oneMinus(), 5).mul(0.98))
+    // Fraction of facets hidden from a direction at elevation cosine c.
+    const hidden = (c) => {
+      const cz = clamp(c, 0.01, 0.999),
+        a = cz.div(sqrt(cz.mul(cz).oneMinus().mul(slope2).mul(2)))
+      return select(
+        a.lessThan(1.6),
+        a
+          .mul(a)
+          .mul(0.396)
+          .sub(a.mul(1.259))
+          .add(1)
+          .div(a.mul(a).mul(2.181).add(a.mul(3.535))),
+        0
+      )
+    }
+    const glit = sunC
+      .mul(
+        min(
+          Fs.mul(density).div(
+            nv
+              .mul(4)
+              .mul(nh2.mul(nh2))
+              .mul(hidden(V.y).add(hidden(S.light.y)).add(1))
+          ),
+          80
+        )
+      )
+      .mul(smoothstep(-0.01, 0.06, S.light.y))
     const contact = exp(max(abs(loc.z).sub(wetBeam(loc.x, loc.y)), 0).mul(-0.42)).mul(
       smoothstep(32, 26, abs(loc.x))
     )
     const c = mix(body, sky.mul(vec3(0.94, 0.944, 0.93)), F)
       .add(glit)
-      .add(sunC.mul(halo))
       .add(scatter.mul(F).mul(0.43))
       .mul(contact.mul(-0.29).add(1))
       .toVar()

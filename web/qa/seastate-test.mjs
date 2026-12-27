@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { seaState, target } from './sea-state.mjs'
-import { h0A, height, heightExact, relax, retarget, spec, spectrum } from '../src/spectrum.js'
+import {
+  LEVELS,
+  h0A,
+  height,
+  heightExact,
+  relax,
+  retarget,
+  seaSlope,
+  slopeTable,
+  spec,
+  spectrum,
+} from '../src/spectrum.js'
 
 test('wind sea grows with wind and its energy sits in the long band', () => {
   let last = 0
@@ -100,4 +111,26 @@ test('ship motion samples most of the height variance', () => {
 test('Beaufort targets cover the weather controls', () => {
   assert.equal(target(13 * 0.5144).force, 4)
   assert.equal(target(38 * 0.5144).force, 8)
+})
+
+test('filtered slope variance rises with mip level to each patch total', () => {
+  for (const knots of [8, 19, 31]) {
+    const { slope } = seaState(knots, 0.68)
+    let top = 0
+    // Three patches along the wind, then three across it.
+    for (let row = 0; row < 6; row++) {
+      for (let level = 1; level < LEVELS; level++)
+        assert.ok(slopeTable[row * LEVELS + level] >= slopeTable[row * LEVELS + level - 1])
+      top += slopeTable[row * LEVELS + LEVELS - 1]
+    }
+    // The coarsest level has lost every wave, and the bands add up to the
+    // slope variance measured from the bins. The table holds the expected
+    // energy and the bins one random draw, so a calm sea differs by a few percent.
+    assert.ok(Math.abs(top - seaSlope.total) < seaSlope.total * 0.02)
+    assert.ok(Math.abs(seaSlope.total - slope) < slope * 0.05)
+    // The spectrum stays below the measured sea, leaving ripples as roughness.
+    assert.ok(seaSlope.total < 0.003 + 0.00512 * knots * 0.5144)
+    // Wind waves are steeper along the wind than across it.
+    assert.ok(seaSlope.upwind > seaSlope.crosswind)
+  }
 })
