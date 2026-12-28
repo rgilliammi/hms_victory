@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Victory · Deck observations</title>
+<style>
+body{background:#10191d;color:#f1ede3;font:16px/1.45 system-ui;margin:2em auto;max-width:1540px;padding:0 4vw}
+a,small,output{color:#f3ce8d}
+h1,h2{font:normal clamp(2em,4.5vw,4em) Georgia;margin:.4em 0}
+h2{font-size:1.55em}p{max-width:84ch;color:#c6d2d4}nav,section,header{display:flex;align-items:center;gap:.7em;flex-wrap:wrap}
+header{justify-content:space-between}
+small{letter-spacing:.14em;text-transform:uppercase}
+button,select,input{font:inherit;background:#1a292f;color:inherit;border:1px solid #47616c;padding:.52em;max-width:100%;box-sizing:border-box}
+button,select{cursor:pointer}button:hover,button:focus{background:#35505a}
+canvas{width:100%;height:clamp(170px,18vw,340px);background:#0b1216;display:block;cursor:crosshair}
+main{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:2vw;align-items:start}
+main img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#0b1216}
+article{min-width:0;overflow-wrap:anywhere}article p{margin:.6em 0}
+section{margin:1em 0}section output{margin-left:auto}
+#pick{width:100%}#review{color:#f3ce8d}#note{border-left:2px solid #bd8957;padding-left:.8em}
+@media(max-width:780px){main{display:block}nav>*{width:100%}section{font-size:14px}}
+</style>
+<header><small>Private reference review &nbsp; / &nbsp; 1805</small><a href="ArtBook/index.html">Open the art sheets</a></header>
+<h1>Observations along the gun decks</h1>
+<p>Choose a mark or step through the list. Each dot is an automatic sighting. Check the photograph before trusting its label. The gun stations helped align the survey, so their positions cannot independently verify the fit.</p>
+<nav>
+<select id="deck" aria-label="Deck"><option value="LGD">Lower gun deck</option><option value="MGD">Middle gun deck</option><option value="UGD">Upper gun deck</option></select>
+<select id="kind" aria-label="Review"><option value="work">Review candidates</option><option value="all">All observations</option><option value="outside">Outside walk grid</option></select>
+<input id="search" type="search" placeholder="Find gun, block, rope…" aria-label="Find a label or frame">
+<button id="clear">Clear filters</button>
+</nav>
+<section><button id="prev">Previous</button><button id="next">Next</button><output id="count" aria-live="polite"></output></section>
+<canvas aria-label="Plan with the bow to the right. Use the list below for keyboard selection."></canvas>
+<p>White ticks show model gun stations, boxes mark hatches and circles mark capstan positions. The shaded band is the width of the walk grid. Marks beyond it are suspect. The plot expands to keep them visible.</p>
+<main>
+<a id="photo" target="_blank" rel="noopener"><img alt="Selected source photograph"></a>
+<article>
+<select id="pick" aria-label="Select an observation"></select>
+<h2 id="review"></h2>
+<p id="frame"></p><p id="where"></p><p id="note"></p>
+<p>Coordinates are in ship metres. Allow roughly a metre of registration drift. Repeated frames from one tour are one source. Placement, finish and use in 1805 require separate evidence.</p>
+<a href="ArtBook/leads.json">Review data</a>
+</article>
+</main>
+<script>
+const {rows,guns,hatches,capstans}=@DATA
+const el=id=>document.getElementById(id)
+const deck=el('deck'),kind=el('kind'),pick=el('pick'),search=el('search')
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d')
+const image=document.querySelector('img')
+let selected=0, visible=[], points=[]
+for(const name of new Set(rows.map(r=>r.review)))kind.add(new Option(name,name))
+function draw(){
+  const w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio
+  canvas.width=w*d;canvas.height=h*d
+  ctx.scale(d,d)
+  const zmax=Math.max(9,...visible.map(r=>Math.abs(r.position[2])+.7))
+  const X=x=>14+(x+33)*(w-28)/68,Z=z=>h/2+z*(h-38)/(2*zmax)
+  ctx.fillStyle='#1a292f';ctx.fillRect(X(-33),Z(-8),X(35)-X(-33),Z(8)-Z(-8))
+  ctx.fillStyle='#92a7ae';ctx.font='12px system-ui'
+  ctx.fillText('Aft',12,15);ctx.fillText('Bow →',w-56,15)
+  for(let i=-30;i<=30;i+=10){
+    ctx.fillStyle='#2f414a';ctx.fillRect(X(i),Z(-8),1,Z(8)-Z(-8))
+    ctx.fillStyle='#92a7ae';ctx.fillText(i+' m',X(i)-12,h-5)
+  }
+  ctx.strokeStyle='#9daeb7'
+  for(const [a,b,r] of Object.values(hatches))ctx.strokeRect(X(a),Z(-r),X(b)-X(a),Z(r)-Z(-r))
+  for(const x of Object.values(capstans)){
+    ctx.beginPath();ctx.arc(X(x),Z(0),5,0,2*Math.PI);ctx.stroke()
+  }
+  ctx.fillStyle='#fff'
+  for(const [x,z] of guns[deck.value])ctx.fillRect(X(x)-1,Z(z)-5,2,10)
+  points=visible.map(r=>[X(r.position[0]),Z(r.position[2])])
+  points.forEach(([x,y],i)=>{
+    ctx.fillStyle=visible[i].outside?'#eb8b74':'#70c9bd'
+    ctx.beginPath();ctx.arc(x,y,3,0,2*Math.PI);ctx.fill()
+  })
+  if(points.length){
+    const [x,y]=points[selected]
+    ctx.lineWidth=3;ctx.strokeStyle='#ffca6e';ctx.beginPath();ctx.arc(x,y,8,0,2*Math.PI);ctx.stroke()
+  }
+}
+function show(index){
+  selected=visible.length?(index+visible.length)%visible.length:0
+  pick.selectedIndex=selected
+  draw()
+  const r=visible[selected]
+  el('count').textContent=r?(selected+1)+' of '+visible.length:'No matching observations'
+  for(const button of [el('prev'),el('next'),pick])button.disabled=!r
+  if(!r){
+    image.removeAttribute('src');el('photo').removeAttribute('href')
+    for(const key of ['review','where','frame','note'])el(key).textContent=''
+    return
+  }
+  el('photo').href=image.src=r.src
+  el('review').textContent=r.review
+  el('frame').textContent=r.evidence
+  const [x,,z]=r.position
+  el('where').textContent='X '+x+' m  ·  Z '+z+' m'+(r.near?'  ·  '+r.distance_m+' m from '+r.near:'')
+  el('note').textContent=r.disposition||(r.outside?'Outside the walk grid. Reject this coordinate.':
+    r.review.startsWith('Exclude')?'Exclude from the 1805 reconstruction.':
+    r.review.startsWith('Defer')?'One sighting. Find another viewpoint before assigning work.':
+    'Check the label, ship configuration and period evidence before assigning work.')
+}
+function filter(){
+  const q=search.value.toLowerCase().trim().replaceAll(' ','_')
+  visible=rows.filter(r=>r.deck===deck.value&&(r.id+' '+r.evidence).toLowerCase().includes(q)&&
+    (kind.value==='all'||kind.value===r.review||(kind.value==='outside'&&r.outside)||
+     (kind.value==='work'&&!r.outside&&!/^(Exclude|Defer)/.test(r.review))))
+  visible.sort((a,b)=>Number(!!b.disposition)-Number(!!a.disposition)||a.position[0]-b.position[0])
+  pick.replaceChildren(...visible.map(r=>new Option(r.id.replaceAll('_',' '))))
+  show(0)
+}
+deck.onchange=kind.onchange=search.oninput=filter
+el('clear').onclick=()=>{kind.value='all';search.value='';filter()}
+el('prev').onclick=()=>show(selected-1)
+el('next').onclick=()=>show(selected+1)
+pick.onchange=()=>show(pick.selectedIndex)
+canvas.onclick=e=>{
+  let closest=Infinity,n=0
+  points.forEach(([x,y],i)=>{
+    const dist=Math.hypot(x-e.offsetX,y-e.offsetY)
+    if(dist<closest){closest=dist;n=i}
+  })
+  if(closest<18)show(n)
+}
+window.onresize=draw
+filter()
+</script></html>

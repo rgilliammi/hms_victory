@@ -132,6 +132,41 @@ export function channels(F, node, M, add, stats) {
       }
     }
   }
+  // Each chain is forged iron: long links from the deadeye strop to the plate on the hull.
+  for (const { i } of rows) {
+    const a = read(i + 38 * 12),
+      b = read(i + 38 * 12 + 4),
+      c = read(i + 39 * 12 + 4)
+    const path = new T.CurvePath()
+    path.add(new T.LineCurve3(a, b))
+    path.add(new T.LineCurve3(b, c))
+    const total = path.getLength(),
+      count = Math.max(2, Math.round(total / 0.36))
+    for (let j = 0; j < count; j++) {
+      const p = path.getPointAt(j / count),
+        q = path.getPointAt((j + 1) / count)
+      const run = q.clone().sub(p),
+        half = run.length() / 2 + 0.012
+      const along = run.normalize()
+      const across = (j % 2 ? V(1, 0, 0) : V(0, 0, 1)).addScaledVector(along, -(j % 2 ? along.x : along.z))
+      across.normalize()
+      const ring = Array.from({ length: 16 }, (_, k) => {
+        const t = (k / 16) * Math.PI * 2,
+          s = Math.sin(t)
+        return p
+          .clone()
+          .lerp(q, 0.5)
+          .addScaledVector(across, 0.036 * Math.cos(t))
+          .addScaledVector(along, Math.sign(s) * Math.abs(s) ** 0.45 * half)
+      })
+      add(
+        new T.TubeGeometry(new T.CatmullRomCurve3(ring, true), 30, 0.0135, 6, true),
+        [0.03, 0.028, 0.026],
+        'metal'
+      )
+    }
+    F[i + 38 * 12 + 3] = F[i + 39 * 12 + 3] = 0
+  }
   // Move the shroud ends and the ratlines that cross the affected shrouds.
   const shrouds = []
   for (let i = 0; i < F.length; i += 12) {

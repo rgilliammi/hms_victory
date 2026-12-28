@@ -445,10 +445,11 @@ export function details({ node, body, M, deckY, cutMask, U, time, lightwork }) {
       'paint'
     )
   const glow = new T.MeshBasicNodeMaterial()
+  glow.name = 'Galley fire'
   glow.maskNode = cutMask()
   // Irregular dark fuel against the hot bed, independent of the pitch of the bars.
   const u = positionGeometry.z,
-    v = positionGeometry.y.sub(y + 0.49)
+    v = positionGeometry.y.sub(deckY(18.34, 2.9) + 0.49)
   const f = u.mul(39).add(time.mul(4))
   const fissure = sin(u.mul(81).add(v.mul(113))).add(sin(v.mul(72).sub(u.mul(137))))
   const clinker = sin(u.mul(65).add(v.mul(14)).add(fissure.mul(0.74)))
@@ -471,6 +472,7 @@ export function details({ node, body, M, deckY, cutMask, U, time, lightwork }) {
         .add(1.14)
     )
     .mul(U.lamps)
+    .mul(2.47)
   mesh(body, new T.BoxGeometry(0.026, 0.215, 0.96).translate(17.872, y + 0.49, 0), glow)
   for (let j = -6; j <= 6; j++) box(17.9, y + 0.49, j * 0.082, 0.024, 0.255, 0.028, iron, 0.006, 'metal')
   for (const h of [0.346, 0.631, 1.203]) box(17.885, y + h, 0, 0.089, 0.05, 1.42, iron, 0.008, 'metal')

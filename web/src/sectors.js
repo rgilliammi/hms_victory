@@ -1,5 +1,9 @@
 import * as T from 'three/webgpu'
+import { clusterStream, casterVolume } from './clusterStream.js'
+import { earlyDepth } from './earlyDepth.js'
+import { batchSectors } from './batchSectors.js'
 import { MeshoptSimplifier as simplifier } from 'meshoptimizer/simplifier'
+import { boreMask } from './messBoards.js'
 
 // Hash positions, compare every component before welding. In particular UV0 and
 // UV1 hold irradiance and surface properties, not disposable texture coordinates.
@@ -56,18 +60,35 @@ function compact(src, faces) {
 function index(g, a) {
   g.setIndex(new T.BufferAttribute(g.attributes.position.count < 65535 ? new Uint16Array(a) : a, 1))
 }
-function simplify(src, stats) {
+function simplify(src, stats, protect) {
   if (!simplifier.supported || src.index.count < 3000) return src
   const reduced = new T.BufferGeometry()
   reduced.attributes = { ...src.attributes }
-  const [ids, error] = simplifier.simplify(
-    new Uint32Array(src.index.array),
-    src.attributes.position.array,
-    3,
-    Math.floor((src.index.count * 0.32) / 3) * 3,
-    0.012,
-    ['ErrorAbsolute', 'LockBorder', 'Prune']
-  )
+  const positions = src.attributes.position.array
+  const ids32 = new Uint32Array(src.index.array)
+  const target = Math.floor((src.index.count * 0.32) / 3) * 3
+  const flags = ['ErrorAbsolute', 'LockBorder', 'Prune']
+  let pins
+  if (protect)
+    for (let i = 0; i < positions.length; i += 3) {
+      if (!protect(positions[i], positions[i + 1], positions[i + 2])) continue
+      pins ??= new Uint8Array(positions.length / 3)
+      pins[i / 3] = 1
+    }
+  const [ids, error] = pins
+    ? simplifier.simplifyWithAttributes(
+        ids32,
+        positions,
+        3,
+        new Float32Array(),
+        0,
+        [],
+        pins,
+        target,
+        0.012,
+        flags
+      )
+    : simplifier.simplify(ids32, positions, 3, target, 0.012, flags)
   if (ids.length === 0 || ids.length > src.index.count * 0.86) return src
   index(reduced, ids)
   reduced.boundingBox = src.boundingBox
@@ -154,6 +175,9 @@ function cableLevel(mesh) {
   const { n, k } = mesh.userData.cableGrid,
     near = mesh.geometry,
     far = new T.BufferGeometry()
+  // Section photography can look in the opposite direction from the
+  // viewer. Retain the fine cable indices even for an occluded cell.
+  mesh.userData.sectionGeometry = near
   if (k % 2) return () => {}
   const Index = near.attributes.position.count > 65535 ? Uint32Array : Uint16Array
   const ids = new Index(Math.ceil(n / 2) * k * 3 + (k / 2 - 2) * 6)
@@ -189,7 +213,8 @@ function cableLevel(mesh) {
     mesh.geometry = hide || distant ? far : near
   }
 }
-export async function sectors(body, M, node) {
+export async function sectors(body, M, node, leads = []) {
+  const protect = boreMask(leads)
   if (simplifier.supported) await simplifier.ready
   const report = {
     batches: 0,
@@ -215,6 +240,7 @@ export async function sectors(body, M, node) {
     const box = geo.boundingBox,
       center = box.getCenter(new T.Vector3()),
       size = box.getSize(new T.Vector3())
+    mesh.userData.sectionGeometry = geo
     const cell = { mesh, geo, low, box, center, size, score: 0, far: false }
     cells.push(cell)
     if (geo.index.count >= 240000 && size.y < 10) {
@@ -303,7 +329,9 @@ export async function sectors(body, M, node) {
           report.bytesSaved += (geo.index.count - a.count) * a.itemSize * a.array.BYTES_PER_ELEMENT
       }
       geo.boundingSphere = geo.boundingBox.getBoundingSphere(new T.Sphere())
-      const low = imported ? geo : simplify(geo, report)
+      const low = imported
+        ? geo
+        : simplify(geo, report, [M.metal, M.wood].includes(parent.material) ? protect : null)
 
       sum += geo.index.count
       if (!imported) {
@@ -388,29 +416,123 @@ export async function sectors(body, M, node) {
   batches.clear()
   report.attributeBytesSaved = 0
   const store = packSurfaces(body, eligible, report)
+  // Fixed rope returns span both sides and three batteries. Their custom
+  // index stream bypasses the workshop welder above.
+  const returns = body.children.find((o) => o.name === 'Breeching returns')
+  if (returns?.geometry.index && !returns.material.positionNode) {
+    returns.geometry.computeBoundingBox()
+    returns.geometry.computeBoundingSphere()
+    add(returns, returns.geometry, returns.geometry)
+  }
+  const sunMeshes = body.children.filter((o) => o.name === 'Sun proxy')
   // Both levels share attributes with the sun pass. Pack each source once.
-  for (const cell of cells) store(cell.low)
+  for (const cell of cells) {
+    store(cell.low)
+    // Imported meshes double as casters and must retain geometry behind the eye.
+    if (cell.mesh.castShadow || cell.geo.index.count < 60000) continue
+    cell.fineStream = clusterStream(cell.geo)
+    cell.lowStream = cell.low === cell.geo ? cell.fineStream : clusterStream(cell.low)
+  }
+  const shellDepth = earlyDepth(cells, node, M)
+  const submit = batchSectors(cells, report)
+  const casters = sunMeshes
+    .filter((o) => o.geometry.index.count >= 60000)
+    .map((mesh) => ({ mesh, full: mesh.geometry, select: clusterStream(mesh.geometry, 384) }))
+  const volume = new T.Frustum(),
+    sunDir = new T.Vector3()
+  const budget = { remaining: 0, trim: true },
+    sunBudget = { remaining: 0, trim: true }
+  // The sun pass includes surfaces behind the eye. Refit even when
+  // paused if moving the camera changes the potential caster set.
+  function updateCasters(sun, fullScene) {
+    casterVolume(
+      volume,
+      frustum,
+      sunDir.copy(sun.position).sub(sun.target.position).transformDirection(matrix)
+    )
+    for (const { mesh, full, select } of casters) {
+      const before = mesh.geometry,
+        version = before.index.version,
+        start = before.drawRange.start,
+        count = before.drawRange.count
+      const next = fullScene ? full : select(volume, null, null, sunBudget)
+      if (
+        before !== (next ?? full) ||
+        mesh.visible !== !!next ||
+        before.index.version !== version ||
+        start !== before.drawRange.start ||
+        count !== before.drawRange.count
+      )
+        sun.shadow.needsUpdate = true
+      mesh.geometry = next ?? full
+      mesh.visible = !!next
+    }
+    report.sunFallback = sunBudget.fallback
+    report.sunIndices = sunBudget.indices
+  }
   const cables = body.children.filter((o) => o.userData.cableGrid).map(cableLevel)
   const optics = body.children.filter((o) => o.userData.opticalBounds)
+  // Cabin screens share a material and one distant bounding sphere. A
+  // false positive forces an MSAA resolve and framebuffer copy even for
+  // a single off-camera pane. Test the original quads in ship space.
+  const windows = body.children
+    .filter((o) => o.name === 'Cabin lights' || o.name === 'Gallery lights')
+    .map((mesh) => {
+      const p = mesh.geometry.attributes.position
+      const panes = []
+      for (let i = 0; i < p.count; i += 6) {
+        const box = new T.Box3()
+        for (let j = i; j < Math.min(i + 6, p.count); j++) box.expandByPoint(v.fromBufferAttribute(p, j))
+        panes.push(box.expandByScalar(0.02))
+      }
+      return { mesh, panes }
+    })
   const frustum = new T.Frustum(),
     matrix = new T.Matrix4(),
     last = new T.Vector3(),
     forward = new T.Vector3(),
     dir = new T.Vector3()
   const ballast = body.children.filter((o) => o.userData.shingle)
+  let stillFrames = 0
   function step(camera, p, cut, blocked) {
+    budget.indices = budget.fallback = sunBudget.indices = sunBudget.fallback = 0
+    shellDepth(cut)
     matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(body.matrixWorld)
     frustum.setFromProjectionMatrix(matrix, camera.coordinateSystem, camera.reversedDepth)
     camera.getWorldDirection(dir).transformDirection(matrix.copy(body.matrixWorld).invert())
-    const reset = cut || last.distanceToSquared(p) > 0.012 || dir.dot(forward) < 0.999
+    const travel = last.distanceToSquared(p),
+      facing = dir.dot(forward)
+    // During motion a full immutable stream is cheaper than uploading
+    // megabytes of slightly different indices every frame. A proven-valid
+    // previous crop can still be used. Resume refinement after settling.
+    stillFrames = travel < 0.000025 && facing > 0.9999995 ? stillFrames + 1 : 0
+    budget.remaining = stillFrames >= 3 ? 4200 : 0
+    sunBudget.remaining = stillFrames >= 3 ? 4800 : 0
+    const reset = cut || travel > 0.012 || facing < 0.999
     last.copy(p)
     forward.copy(dir)
     report.hidden = report.culled = report.far = report.queries = 0
     const pixel = (2 * Math.tan((camera.fov * Math.PI) / 360)) / Math.max(1, innerHeight)
     for (const update of cables) update(p, pixel, blocked)
+    const canSeePane = (box) => {
+      if (!frustum.intersectsBox(box)) return false
+      const { min: a, max: b } = box
+      return !blocked(
+        (a.x + b.x) * 0.5,
+        (a.y + b.y) * 0.5,
+        (a.z + b.z) * 0.5,
+        (b.x - a.x) * 0.5,
+        (b.y - a.y) * 0.5,
+        (b.z - a.z) * 0.5
+      )
+    }
+    for (const { mesh, panes } of windows) mesh.layers.set(panes.some(canSeePane) ? 0 : 2)
     for (const mesh of optics) {
-      const { center: b, extent: d, box } = mesh.userData.opticalBounds
-      mesh.visible = frustum.intersectsBox(box) && !blocked(b.x, b.y, b.z, d.x, d.y, d.z)
+      const { center: b, extent: d, box, panes } = mesh.userData.opticalBounds
+      mesh.visible =
+        frustum.intersectsBox(box) &&
+        !blocked(b.x, b.y, b.z, d.x, d.y, d.z) &&
+        (!panes || panes.some(canSeePane))
     }
     for (const c of cells) {
       const { mesh, geo, low, box, center: b, size: d, proxy } = c
@@ -426,9 +548,22 @@ export async function sectors(body, M, node) {
       if (!reject && hidden) report.culled++
       mesh.layers.set(hidden ? 2 : 0)
       c.far = geo !== low && dist * pixel > (c.far ? 0.01 : 0.014)
-      mesh.geometry = c.far ? low : geo
+      const full = c.far ? low : geo
+      const stream = c.far ? c.lowStream : c.fineStream
+      const draw = stream && !hidden && !cut ? stream(frustum, p, blocked, budget) : full
+      if (!draw) mesh.layers.set(2)
+      mesh.geometry = draw ?? full
+      if (c.depth) {
+        const { item, near, far } = c.depth
+        const depth = c.far ? far : near
+        item.visible = !!depth && !cut && !hidden && !!draw
+        if (item.visible) item.geometry = depth
+      }
       if (c.far) report.far++
     }
+    report.cameraFallback = budget.fallback
+    report.cameraIndices = budget.indices
+    submit(cut, stillFrames < 3)
     for (const o of ballast) {
       const s = o.boundingSphere
       o.visible =
@@ -437,5 +572,5 @@ export async function sectors(body, M, node) {
         !blocked(s.center.x, -6.15, s.center.z, s.radius, 0.35, s.radius)
     }
   }
-  return { report, step }
+  return { report, step, updateCasters }
 }

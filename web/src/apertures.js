@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { components, replaceParts } from './components.js'
+import { helmFront } from './steering.js'
 
 // The two aftermost upper battery carriages run directly through the
 // outboard screens in the original export. Strike those removable panels
@@ -196,6 +197,7 @@ export function apertures(body, node, M, shop, panes, returns, deckY) {
   const bow = panes.filter((b) => b.mid[0] > 26)
   const roof = panes.filter((b) => Math.abs(b.mid[0] + 24.5) < 0.01)
   if (wheel.length !== 10 || bow.length !== 6 || roof.length !== 2) throw Error('Unexpected glazing layout')
+  helmFront(shop, wheel, deckY)
   // Replace the three solid bays and the solid skylight curb with framed openings.
   const panels = components(paint).filter(
     ({ mid: [x, y], size: [w, h] }) =>

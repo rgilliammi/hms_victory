@@ -21,12 +21,13 @@ import {
   positionWorld,
   cameraPosition,
   screenUV,
-  viewportSharedTexture,
   length,
   varying,
 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { paneTexture } from './paneTexture.js'
 import { workshop } from './battery.js'
+import { chartTableY } from './cabinDetails.js'
 import { components, replaceParts } from './components.js'
 import { S } from './sky.js'
 const V = (...v) => new T.Vector3(...v)
@@ -44,6 +45,19 @@ function data(g, key, values) {
 const brass = [0.59, 0.316, 0.073],
   char = [0.019, 0.012, 0.008],
   wax = [0.82, 0.645, 0.366]
+// An interpreted, shielded light at the head of the starboard ladder.
+// Bed the iron socket on the existing rail, above a vertical stanchion.
+export const watchLights = [
+  [12.4, 9.496, 3.164, 8.567],
+  [0.6, 9.462, 3.504, 8.451],
+]
+// The 2019 capstan sequence shows suspended lights along the hatch.
+// Both ceiling plates meet the beam at 5.285 m. The lamps are outside
+// the working circle and stand clear of the pillars and stair.
+export const landingLights = [
+  [-10.91, 4.981, -1.105],
+  [-10.91, 4.981, 1.105],
+]
 export function optics({ body, node, M, cutMask, U, time }) {
   let parts = workshop()
   const loose = [],
@@ -52,6 +66,7 @@ export function optics({ body, node, M, cutMask, U, time }) {
     panes = [],
     liquid = [],
     targets = { lamps: [], bottles: [], candles: [] }
+  const refractors = []
   const mesh = (geos, mat, order = 0) => {
     if (!geos.length) return
     for (const entry of [...loose, ...pendants]) {
@@ -59,6 +74,12 @@ export function optics({ body, node, M, cutMask, U, time }) {
       if (pieces.length) {
         const item = new T.Mesh(mergeGeometries(pieces), mat)
         item.renderOrder = order
+        // Clear glass transmits the sun, the liquid inside interrupts it.
+        if (mat.name === 'Drink') item.castShadow = true
+        if (order === 3) {
+          item.geometry.computeBoundingBox()
+          refractors.push({ object: item, boxes: [item.geometry.boundingBox] })
+        }
         entry.obj.add(item)
       }
     }
@@ -83,10 +104,14 @@ export function optics({ body, node, M, cutMask, U, time }) {
       const o = new T.Mesh(g, mat)
       o.name = 'Fixed ' + (order === 3 ? 'glass' : order === 4 ? 'flames' : 'liquid')
       o.userData.opticalBounds = {
+        // A single visible batch triggers a full-resolution refraction copy.
+        // Retain the individual panes' bounds across the static merge.
+        panes: order === 3 ? group.map((piece) => piece.boundingBox.clone().expandByScalar(0.02)) : null,
         box,
         center: box.getCenter(new T.Vector3()),
         extent: box.getSize(new T.Vector3()).multiplyScalar(0.5),
       }
+      if (order === 3) refractors.push({ object: o, boxes: o.userData.opticalBounds.panes })
       o.userData.decorative = true
       o.renderOrder = order
       o.frustumCulled = !mat.positionNode
@@ -311,6 +336,39 @@ export function optics({ body, node, M, cutMask, U, time }) {
   for (const z of [-1.952, 1.952]) {
     lamp(-16.39, 9.43, z, 1.29, true)
     fire(-16.39, 9.361, z, 0.142, 0.023)
+  }
+  for (const [x, y, z] of landingLights) {
+    lamp(x, y, z, 0.953, true)
+    fire(x, y - 0.049, z, 0.099, 0.019)
+    metal(new T.CylinderGeometry(0.053, 0.049, 0.014, 20).translate(x, 5.281, z))
+    metal(new T.CylinderGeometry(0.011, 0.009, 0.028, 10).translate(x, 5.266, z))
+    metal(new T.TorusGeometry(0.0225, 0.005, 7, 21).translate(x, 5.24, z))
+    paint(new T.CylinderGeometry(0.014, 0.016, 0.024, 16).translate(x, y - 0.056, z), wax)
+  }
+  for (const [x, y, z, base] of watchLights) {
+    const s = 1.55,
+      foot = y - 0.16 * s
+    const iron = [0.041, 0.035, 0.024]
+    const upright = [
+      [0.089, base - 0.02],
+      [0.089, base + 0.02],
+      [0.053, base + 0.037],
+      [0.043, base + 0.104],
+      [0.027, base + 0.144],
+      [0.023, foot - 0.103],
+      [0.04, foot - 0.074],
+      [0.048, foot - 0.056],
+      [0.113, foot - 0.023],
+      [0.124, foot - 0.017],
+      [0.124, foot],
+      [0.048, foot + 0.002],
+    ]
+    metal(lathe(x, 0, z, upright, 28), iron)
+    for (const h of [base + 0.087, foot - 0.071]) ring(x, h, z, 0.045, 0.006)
+    lamp(x, y, z, s, true)
+    fire(x, y - 0.081, z, 0.172, 0.029)
+    paint(new T.CylinderGeometry(0.024, 0.027, 0.028, 18).translate(x, y - 0.091, z), wax)
+    paint(new T.CylinderGeometry(0.002, 0.002, 0.022, 8).translate(x, y - 0.071, z))
   }
   const lampGeo = geo(M.lamp)
   const frames = components(lampGeo)
@@ -568,14 +626,19 @@ export function optics({ body, node, M, cutMask, U, time }) {
       small = type === 'vial'
     const mobile = x < -27.15 && x > -27.36 && z > 1.45 && z < 2.05 && y > 7.4 && y < 7.6
     const first = panes.length
-    if (mobile) y = 7.4759
+    if (mobile) y = chartTableY + 0.00005
     const green = near(b.r, 0.141) && b.g > 0.2,
       amber = near(b.r, 0.141) && b.g < 0.2
     const tint = green ? [0.214, 0.494, 0.246] : amber ? [0.54, 0.272, 0.094] : [0.872, 0.95, 0.961]
     const r = Math.max(b.size[0], b.size[2]) * 0.5
     const profile = wine
       ? [
-          [0, 0],
+          // Shallow kick under the stem and a rolled rim bearing on the table.
+          [0, 0.026],
+          [0.2, 0.022],
+          [0.6, 0.009],
+          [0.785, 0.002],
+          [0.827, 0],
           [0.89, 0],
           [0.947, 0.004],
           [0.963, 0.012],
@@ -902,7 +965,7 @@ export function optics({ body, node, M, cutMask, U, time }) {
   const base = mix(vec3(0.16, 0.32, 0.95), gold, smoothstep(0.005, 0.19, level))
   fireMat.colorNode = mix(base, vec3(1, 0.73, 0.216), core.mul(core))
     .mul(level.mul(-0.58).add(1))
-    .mul(3.38)
+    .mul(13.6)
     .mul(U.lamps)
     .mul(varying(flare).add(1))
   fireMat.maskNode = cutMask().and(U.lamps.greaterThan(0.015))
@@ -926,6 +989,7 @@ export function optics({ body, node, M, cutMask, U, time }) {
     .add(dot(q, modes.zw).mul(dot(q, q).sub(0.5)).mul(-0.1))
     .clamp(-0.12, 0.12)
   const fluidMat = new T.MeshBasicNodeMaterial({ side: T.DoubleSide })
+  fluidMat.name = 'Drink'
   fluidMat.positionNode = positionGeometry.add(vec3(0, wave.mul(slope.w).mul(edge), 0))
   // Evaluate the meniscus per pixel. Interpolating a vertex mask over the
   // tall wall turns the whole top of the drink into a milky band.
@@ -938,18 +1002,33 @@ export function optics({ body, node, M, cutMask, U, time }) {
   const path = mix(facing.mul(1.75).add(0.58), 1.31, cap)
   const absorption = pow(dye.rgb, path)
   const wineRim = pow(facing.oneMinus(), 5)
-  fluidMat.colorNode = absorption
-    .mul(0.45)
-    .add(dye.rgb.mul(0.225))
-    .add(cap.mul(glint.mul(0.13).add(0.005)))
-    .add(cap.mul(smoothstep(0.97, 0.997, length(q))).mul(vec3(0.042, 0.011, 0.005)))
-    .add(wineRim.mul(0.024))
-    .mul(ambient)
+  const ruby = smoothstep(0.024, 0.009, dye.g)
+  const chord = mix(facing.mul(3.25).add(0.27), 2.3, cap)
+  const lip = smoothstep(0.93, 0.995, length(q)).mul(cap)
+  const transmitted = pow(vec3(0.323, 0.007, 0.002), chord)
+    .mul(0.76)
+    .add(
+      vec3(0.086, 0.002, 0.001)
+        .mul(smoothstep(0.46, 0.87, rel.y.div(slope.w).negate()))
+        .mul(facing)
+    )
+    .add(vec3(1, 0.74, 0.52).mul(lip.mul(0.23).add(glint.mul(cap).mul(0.17))))
+  fluidMat.colorNode = mix(
+    absorption
+      .mul(0.45)
+      .add(dye.rgb.mul(0.225))
+      .add(cap.mul(glint.mul(0.13).add(0.005)))
+      .add(cap.mul(smoothstep(0.97, 0.997, length(q))).mul(vec3(0.042, 0.011, 0.005)))
+      .add(wineRim.mul(0.024)),
+    transmitted,
+    ruby
+  ).mul(ambient)
   fluidMat.maskNode = cutMask()
   mesh(liquid, fluidMat)
   // Screen-space refraction samples the opaque pass, including liquid, wick and flame.
   const glassMat = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.FrontSide })
   const tint = attribute('tint', 'vec4')
+  const crystal = smoothstep(0.79, 0.86, tint.r).mul(tint.w.oneMinus())
   const fresnel = pow(facing.oneMinus(), 3).mul(0.87).add(0.042)
   const dist = max(length(cameraPosition.sub(positionWorld)), 0.16)
   // Small gather marks, stronger in the lantern chimneys than table crystal.
@@ -962,12 +1041,12 @@ export function optics({ body, node, M, cutMask, U, time }) {
     .sub(
       normalView.xy
         .add(vec2(wavyPane, wavyPane.mul(0.63)))
-        .mul(mix(0.0062, 0.0016, tint.w))
+        .mul(mix(0.0062, 0.0016, tint.w).add(crystal.mul(0.01)))
         .div(dist)
         .mul(facing.mul(0.75).add(0.25))
     )
     .clamp(0.001, 0.999)
-  const scene = viewportSharedTexture(bent).rgb
+  const scene = paneTexture(bent, refractors).rgb
   const refl = normalize(
     N.mul(dot(N, eye).mul(2))
       .sub(eye)
@@ -1001,30 +1080,65 @@ export function optics({ body, node, M, cutMask, U, time }) {
   const radiance = vec3(1, 0.404, 0.066)
     .mul(tint.w)
     .mul(U.lamps)
-    .mul(facing.mul(0.099).add(0.057).add(lampEdge))
+    .mul(facing.mul(0.22).add(0.139).add(lampEdge))
+    .mul(S.night.mul(2.35).add(1))
+    .mul(
+      S.day
+        .mul(smoothstep(7.28, 5.12, positionGeometry.y))
+        .mul(1.39)
+        .add(1)
+    )
+    .mul(smoothstep(2.5, 15, dist).mul(1.49).add(1))
+    // Retain the colour of a flame smaller than a pixel. The real pane
+    // is depth tested first, so a sail or a shutter still occludes it.
+    .mul(
+      smoothstep(16, 74, dist)
+        .mul(S.night)
+        .mul(smoothstep(8.6, 9, positionGeometry.y))
+        .mul(smoothstep(-1, 0, positionGeometry.x))
+        .mul(12)
+        .add(1)
+    )
     .mul(U.flick)
   // Alternate bright glazing and dark timber on curved clear glass.
   // Suppress the bands on heated lantern panes.
-  const crystal = smoothstep(0.79, 0.86, tint.r).mul(tint.w.oneMinus())
+  const panesLight = smoothstep(0.45, 0.51, refl.y)
+    .mul(smoothstep(0.84, 0.78, refl.y))
+    .mul(smoothstep(0.53, 0.36, abs(refl.x)))
+    .mul(smoothstep(0.019, 0.045, abs(refl.y.sub(0.63))))
+    .mul(mullions.oneMinus())
+    .mul(crystal)
+    .mul(S.day)
   const frame = smoothstep(0.065, 0.019, abs(abs(refl.x).sub(0.72)))
   const reflection = mix(env, vec3(0.015, 0.009, 0.004), frame.mul(crystal).mul(0.69))
   const grazing = pow(facing.oneMinus(), 1.45).mul(crystal)
+  // The facet looking back through the foot and stem sees bright and
+  // dark parts of the stern lights, even close to normal incidence.
+  const facet = smoothstep(0.38, 0.06, abs(refl.y.sub(0.14)))
+    .mul(smoothstep(0.067, 0.01, abs(abs(refl.x).sub(0.785))))
+    .mul(crystal)
+    .mul(S.day)
+  const rim = smoothstep(0.16, 0.03, facing).mul(crystal)
   glassMat.colorNode = mix(
     scene
       .mul(tint.rgb)
       .mul(mix(tint.rgb, vec3(1), facing))
       .mul(grazing.mul(-0.85).add(1)),
     reflection,
-    fresnel
+    fresnel.add(crystal.mul(0.043)).min(0.98)
   )
     .add(bars.mul(crystal).mul(ambient).mul(0.47))
     .add(grazing.mul(frame.oneMinus()).mul(ambient).mul(0.052))
-    .add(glimmer)
+    .add(glimmer.mul(crystal.mul(1.6).add(1)))
+    .add(vec3(0.87, 0.94, 1).mul(panesLight).mul(0.69))
+    .add(vec3(1, 0.909, 0.768).mul(facet.mul(0.72).add(rim.mul(ambient).mul(0.36))))
     .add(radiance)
   // The shallow foot sits on dark timber. Limit the false sky reflection
   // there, retaining the steep rolled rim and the bowl's grazing glint.
   const flatFoot = smoothstep(0.55, 0.89, normalGeometry.y).mul(crystal)
-  glassMat.opacityNode = clamp(fresnel.mul(0.46).add(0.62), 0.55, 1).mul(flatFoot.mul(-0.91).add(1))
+  glassMat.opacityNode = clamp(fresnel.mul(0.46).add(0.62).add(crystal.mul(0.166)), 0.55, 1).mul(
+    flatFoot.mul(-0.72).add(1)
+  )
   glassMat.maskNode = cutMask()
   mesh(panes, glassMat, 3)
   const state = [0, 0, 0, 0],

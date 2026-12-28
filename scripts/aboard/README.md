@@ -44,6 +44,22 @@ The WebGL 2 renderer runs the shared sailing and ordnance model, using cheaper l
 
 Run from the project root using installed web dependencies and Node 22+. Use a new, unused output directory. The exporter loads the fully fitted desktop model, so run it on a computer with enough memory.
 
+### Automated bake and review
+
+Install Chrome and Python with NumPy and OpenCV. Choose a new folder under an existing scratch directory outside the checkout. For example, with an existing sibling directory called `captures`, run
+
+    node web/qa/bake-portable.mjs ../captures/portable-01
+
+The script serves the exporter on loopback, downloads the default fitted model with slung hammocks, generates the lighting data and checks the packed mesh. It then serves the current viewer sources with all three candidate binaries substituted in memory. It leaves the installed assets and web/dist alone.
+
+Inspect `review/report.json` and the High and Low images in `review/` under the output directory. The review uses desktop Chrome with emulated touch at 390 × 844 and checks a ladder transition between gun decks. Physical device performance and VR require separate tests. To repeat just the browser review, supply another unused run name
+
+    node web/qa/bake-portable.mjs ../captures/portable-01 --review review-02
+
+Keep the three files in `packed/` together for the promotion step below. The raw `walkship.bin`, `exporter/` and per-run `vite-cache-*` folders are intermediates. After verification, remove the intermediates and disposable captures from this run.
+
+### Manual bake
+
     node scripts/aboard/build-exporter.mjs NEW_DIRECTORY
     python -m http.server 8108 --bind 127.0.0.1 --directory NEW_DIRECTORY
 

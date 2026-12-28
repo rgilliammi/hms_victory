@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { components, replaceParts } from './components.js'
 import { workshop } from './battery.js'
+import { battensAt, boredBoard } from './messBoards.js'
 
 // Retain the exported crown, end rake and flat top bearing. Only the two
 // exposed lower arrises are eased. Reject unfamiliar or partial sections.
@@ -69,16 +70,94 @@ export function beamProfile(g, part) {
   return beam
 }
 
+// Tour 2019, middle gun deck, 40m23s. The transverse end boards rake
+// outwards, with a diagonal under the seat. Fit the feet to the local
+// crown instead of leaving two rectangular deck-textured supports.
+export function messTrestle(shop, seat, side, deckY) {
+  const [x, , z] = seat.mid
+  const top = seat.lo[1],
+    foot = z + side * 0.76
+  const level = top - deckY(x, 2.9, z) < 0 ? 0.62 : 2.9
+  const oak = [0.243, 0.133, 0.061]
+  const plank = new RoundedBoxGeometry(0.197, 1, 0.042, 1, 0.004)
+  const p = plank.attributes.position
+  for (let i = 0; i < p.count; i++) {
+    const t = 0.5 - p.getY(i),
+      X = x + p.getX(i),
+      Z = foot + side * 0.06 * (t - 1) + p.getZ(i)
+    p.setXYZ(i, X, top + (deckY(X, level, Z) - 0.002 - top) * t, Z)
+  }
+  plank.computeVertexNormals()
+  shop.part('wood', plank, oak, 0.57, 0, 0.06)
+  // Cut the ends of the brace against the two bearing faces.
+  const brace = new T.BoxGeometry(0.047, 1, 1)
+  const q = brace.attributes.position
+  for (let i = 0; i < q.count; i++) {
+    const u = q.getY(i) + 0.5,
+      v = q.getZ(i)
+    const h = 0.27 + 0.066 * v
+    const run = 0.366 + 0.092 * v
+    const start = 0.681 + (0.06 * h) / (top - deckY(x, level, foot))
+    q.setXYZ(i, x + q.getX(i), top - h * (1 - u), z + side * (start - u * run))
+  }
+  if (side > 0) brace.setIndex(Array.from(brace.index.array).reverse())
+  brace.computeVertexNormals()
+  shop.part('wood', brace, [0.214, 0.117, 0.051], 0.59, 0, 0.06)
+  for (const s of [-1, 1]) {
+    const peg = new T.CylinderGeometry(0.007, 0.007, 0.009, 10).translate(
+      x + s * 0.062,
+      seat.hi[1] - 0.004,
+      z + side * 0.7
+    )
+    shop.part('wood', peg, [0.159, 0.083, 0.034], 0.56, 0, 0.08)
+  }
+}
+
 export function dressBattery(group, M, body, deckY) {
   const shop = workshop(),
-    stats = { beams: 0, benches: 0, tables: 0 }
+    stats = { beams: 0, benches: 0, tables: 0, trestles: 0 }
   for (const item of group.children) {
     const paint = item.material === M.paint
     if (!paint && item.material !== M.deck) continue
     const g = item.geometry
     if (!g.index) continue
     const parts = components(g, (r) => Math.abs(r - (paint ? 0.787 : 0.65)) < 0.012)
+    const retired = new Set()
+    if (!paint) {
+      const feet = parts.filter(
+        // The hull contact pass has already trimmed the lower corners.
+        (b) =>
+          b.faces.length === 12 &&
+          b.size.every((v, i) => Math.abs(v - [0.2, 0.4, 0.04][i]) < (i === 1 ? 0.085 : 0.002))
+      )
+      for (const b of parts) {
+        if (
+          b.faces.length !== 12 ||
+          Math.abs(b.mid[2]) < 2.8 ||
+          !b.size.every((v, i) => Math.abs(v - [0.24, 0.04, 1.8][i]) < 0.002)
+        )
+          continue
+        const supports = feet.filter(
+          (f) =>
+            Math.abs(f.mid[0] - b.mid[0]) < 0.002 &&
+            Math.abs(f.hi[1] - b.lo[1]) < 0.002 &&
+            Math.abs(Math.abs(f.mid[2] - b.mid[2]) - 0.7) < 0.002
+        )
+        if (
+          supports.length !== 2 ||
+          supports.every((f) => f.mid[2] > b.mid[2]) ||
+          supports.every((f) => f.mid[2] < b.mid[2])
+        )
+          continue
+        for (const f of supports) {
+          messTrestle(shop, b, Math.sign(f.mid[2] - b.mid[2]), deckY)
+          retired.add(f)
+          stats.trestles++
+        }
+      }
+    }
     replaceParts(g, parts, (b) => {
+      if (retired.has(b)) return true
       const [w, h, d] = b.size,
         [x, y, z] = b.mid
       if (paint) {
@@ -106,11 +185,9 @@ export function dressBattery(group, M, body, deckY) {
           y < 0.9
         )
           return false
-        const board = new RoundedBoxGeometry(top ? w + 0.008 : w, h, d, 1, seat ? 0.009 : 0.008).translate(
-          x,
-          y,
-          z
-        )
+        const board = top
+          ? boredBoard(x, y, z, w + 0.008, h, d, battensAt(x, z), 0.006)
+          : new RoundedBoxGeometry(w, h, d, 1, 0.009).translate(x, y, z)
         // Worn hand edges on the long sides, with an intact bearing surface.
         const n = board.attributes.normal,
           p = board.attributes.position

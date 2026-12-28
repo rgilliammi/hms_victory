@@ -1,0 +1,40 @@
+[
+  {"groups":[[["Aftercast","firstlight","First light off the port quarter"]]]},
+  {
+    "title":"Through the hatch",
+    "medium":"I  /  Upper deck",
+    "note":"Look along the line of turned posts. Light from above picks out the ladder and the edges of the beams before it reaches the deck.",
+    "stations":{"vault":"companionway","avast":"lanes"},
+    "groups":[
+      [["Skylight","vault","The open hatch"]],
+      [["SickBerth","daycot","The sick berth"],["Skylight","avast","Light on iron"]]
+    ]
+  },
+  {
+    "title":"Along the battery",
+    "medium":"II  /  Middle deck",
+    "note":"Follow the heavy rope through the loop behind the gun. The smaller lines lead through the blocks on either side of the carriage. The open ports show a different configuration from the sailing views.",
+    "stations":{"coil":"train","bay":"batterywalk"},
+    "groups":[[["GunStudy","coil","The breeching and side tackle"]],[["Battery","bay","Between the guns"]]]
+  },
+  {
+    "title":"Below the waterline",
+    "medium":"III  /  Orlop",
+    "note":"The tools hang above the bench. Farther aft the light falls on an open book, leaving the far side of the partitions in shadow.",
+    "stations":{"bench":"augers","lights":"writing"},
+    "groups":[[["Below","bench","At the workbench"],["Below","lights","The writing table"]]]
+  },
+  {
+    "title":"Aft in the great cabin",
+    "medium":"IV  /  Stern lights",
+    "note":"The ledge follows the curve of the stern under nine windows. On the table, the brass dividers cast a shadow across the chart.",
+    "stations":{"crosslight":"panels","meridian":"astrolabe"},
+    "groups":[[["ChartLight","crosslight","Across the great cabin"]],[["ChartLight","meridian","Dividers and chart"]]]
+  },
+  {
+    "title":"The last light",
+    "medium":"V  /  Under sail",
+    "note":"From the starboard quarter, the last sunlight catches the sails. Later, viewed from ahead, the hull is almost a silhouette.",
+    "groups":[[["Aftercast","watchfire","Light on the quarter galleries"]],[["BlueWatch","lunar","Under the moon"]]]
+  }
+]

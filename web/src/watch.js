@@ -1,4 +1,5 @@
 import { fitLeaf, frameZ, diningSurface } from './cabinFit.js'
+import { deskShift, onCockpitDesk, looseStock } from './cockpitDesk.js'
 import { facsimile } from './bellin.js'
 import * as T from 'three/webgpu'
 import { workshop } from './battery.js'
@@ -160,18 +161,11 @@ export function refurnish(node, M) {
         shift(g, b, 0, -0.54)
         continue
       }
-      if (
-        x < -19.39 ||
-        x > -17.41 ||
-        Math.abs(z) > 0.42 ||
-        b.lo[1] < -1.64 ||
-        b.hi[1] > -0.15 ||
-        h > 1.12 ||
-        w > 1.94 ||
-        d > 0.83
-      )
-        continue
-      shift(g, b, 0.438, 0)
+      if (onCockpitDesk(b)) {
+        if (looseStock(b, o.material === M.paint ? 'paint' : o.material === M.cloth ? 'cloth' : ''))
+          extra.push(b)
+        else shift(g, b, deskShift, 0)
+      }
     }
     replaceParts(g, extra, () => true)
   }

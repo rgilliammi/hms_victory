@@ -39,6 +39,7 @@ function inspect({ mode, mm, fixture, targets = [] }) {
     const labels = new Map(Object.entries(app.ship?.materials ?? {}).map(([k, m]) => [m, k]))
     const cache = new Map()
     root.traverse((o) => {
+      if (o.userData.drawOnly) return
       if (!o.isMesh || !o.layers.mask || ['Visibility bounds', 'Sun proxy'].includes(o.name)) return
       const g = o.geometry,
         a = g.attributes.position

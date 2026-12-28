@@ -302,7 +302,7 @@ export function stores(group, M, body) {
     pos.needsUpdate = true
     // Rounded flint and darker chips along the foot of each tier.
     const chip = workshop()
-    chip.part('paint', new T.IcosahedronGeometry(1, 0), [0.211, 0.179, 0.139], 0.96, 0, 0.029)
+    chip.part('paint', new T.IcosahedronGeometry(1, 0), [0.127, 0.111, 0.092], 0.96, 0, 0.029)
     const geo = chip.finish()[0][1],
       piles = [],
       color = []
@@ -319,11 +319,11 @@ export function stores(group, M, body) {
             clearanceAt(a, -6.32) < Math.abs(z) + 0.29
           )
             continue
-          const r = 0.025 + 0.045 * rand(),
-            v = 0.016 + 0.024 * rand()
+          const r = 0.016 + 0.031 * rand(),
+            v = 0.012 + 0.017 * rand()
           const m = new T.Matrix4()
             .makeRotationY(rand() * 6.28)
-            .scale(new T.Vector3(r, v, 0.03 + rand() * 0.037))
+            .scale(new T.Vector3(r, v, 0.019 + rand() * 0.027))
           piles.push(m.setPosition(a, level(a, z) - 0.006, z))
           color.push(0.017, 0.038 + 0.114 * rand())
         }
@@ -495,6 +495,9 @@ export function stores(group, M, body) {
         mesh.castShadow = false
         mesh.userData.cooperage = far ? 'far' : 'near'
         streams.push({ mesh, far, matrices: mesh.instanceMatrix.array.slice(), values: light.slice() })
+        // Section photography can use the existing full stream even when
+        // this camera sees only the far tier. Do not mutate the live LOD.
+        if (!far) mesh.userData.stowage = streams.at(-1).matrices
         if (!far && type === 'wood') mesh.userData.cull = cull
         mesh.frustumCulled = false
         mesh.visible = !far

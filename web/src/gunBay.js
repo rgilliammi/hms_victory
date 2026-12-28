@@ -10,9 +10,13 @@ export function fallContact(T, guns) {
   const pos = [],
     uv = [],
     idx = []
+  let previous = false
   for (let i = 0; i < points.length; i++) {
     const p = points[i]
-    if (p.y - deck(p.x, p.z) > 0.026) continue
+    if (p.y - deck(p.x, p.z) > 0.026) {
+      previous = false
+      continue
+    }
     const d = points[Math.min(i + 1, points.length - 1)].clone().sub(points[i - 1] ?? p)
     const k = 0.029 / Math.max(0.001, Math.hypot(d.x, d.z))
     const j = pos.length / 3
@@ -22,7 +26,8 @@ export function fallContact(T, guns) {
       pos.push(x, deck(x, z) + 0.0025, z)
       uv.push((s + 1) / 2, 0.5)
     }
-    if (j) idx.push(j - 2, j - 1, j, j, j - 1, j + 1)
+    if (previous) idx.push(j - 2, j - 1, j, j, j - 1, j + 1)
+    previous = true
   }
   const geo = new T.BufferGeometry()
   geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3))

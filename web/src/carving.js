@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { workshop } from './battery.js'
+import { cockpitBars } from './orlopJoinery.js'
 import { components, replaceParts } from './components.js'
 import file from './materials/chisel.bin?url'
 
@@ -47,7 +48,7 @@ export async function chisel() {
   return { leaf, scroll, divider }
 }
 export function finishCarvings(body, node, M, deckY, assets) {
-  const { leaf, scroll, divider } = assets,
+  const { leaf, scroll } = assets,
     stats = { screens: 0, eyes: 0, pendants: 0 }
   const shop = workshop()
   const part = (g, c, t = 'paint', sky = 0.14) =>
@@ -182,16 +183,7 @@ export function finishCarvings(body, node, M, deckY, assets) {
   }
   color.needsUpdate = true
   for (const s of [-1, 1]) {
-    for (let i = 0; i < 4; i++) {
-      const x = -19.875 + i * 2.1,
-        z = s * 2.54,
-        y = deckY(x, -1.75, z) + 1.39
-      for (let j = -3; j <= 3; j++)
-        part(divider.clone().translate(x + j * 0.067, y - 0.214, z - s * 0.058), tar)
-      for (const k of [-1, 1])
-        shop.box(x + k * 0.266, y, z - s * 0.056, 0.035, 0.45, 0.036, blue, 0.004, 'paint', 0.06)
-      stats.screens++
-    }
+    stats.screens += cockpitBars(s, deckY, part)
     // Project onto the existing spiral terminals. The nameboard stays clear.
     const fixed = (x, y, z, model, size, face, slope, tint) => {
       const g = model.clone().scale(...size)

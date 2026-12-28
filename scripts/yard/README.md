@@ -41,3 +41,43 @@ node scripts/yard/inspect.mjs http://127.0.0.1:18963/ survey01 19412 quarter,qd,
 ```
 
 The final argument is an optional comma-separated list of view keys. Include medicine for the cabinet open/close test. Look at the captures as well as inspection.json. A nonzero exit signals a failed check. Walk coverage lists tested and navigable samples, not a pathfinding guarantee. The scan of static components uses bounds and deck-specific filters, then compares vertices with deck sheer and camber. The review arrays keep candidate crossings and unsupported slender shapes. A row contains mesh ID, nominal deck, XYZ centre, XYZ size, face count and minimum signed clearance in metres. Rings, coamings, the galley flue, ladders and attached fittings can legitimately cross a nominal surface. Review these by eye. This is not an exhaustive mesh intersection test.
+## Interior light and physical fit
+
+Work from the repository root. Install the Python dependencies above plus Numba in an isolated environment. Keep a dedicated external parent in `$root`. Use a fresh name for each stage. The QA exports use the real viewer and require the normal build, the existing camera records and the scratch budget described in [photography](../../web/qa/photography.md#light-below-decks).
+
+```powershell
+Set-Location web
+node qa/lighting-run.mjs $root Shell '^Survey_mast$' 1792 0 1 --shell --landmarks --watch
+Set-Location ..
+python -B scripts/yard/slings.py "$root/Shell"
+python -B scripts/yard/slings.py "$root/Shell" --pendants
+python -B web/qa/registration.py $library "$root/lenses.json" "$root/Shell" --output "$root/Registration"
+python -B scripts/yard/structure_review.py "$root/Shell" --original "$root/OriginalShell" --output "$root/Registration/structure.json"
+python -B scripts/yard/interior.py "$root/Shell" "$root/Sky" --samples 1536 --paths 256 --bounces 4
+python -B scripts/yard/daylight.py "$root/Shell" "$root/Sky" "$root/Returns" "$root/Combined" --samples 120 --paths 192 --bounces 4
+python -B scripts/yard/point_lights.py "$root/Shell" "$root/Lamps"
+```
+
+The first shell records the assembled opaque triangles. The structural comparison uses an independently exported earlier shell containing the missed defects. Without that control omit `--original` for a current-only inspection. The comparison book requires the two-sided evidence. Keep the model, shell and lamp data together. A change to a panel, port, ladder opening or light may require rebaking.
+
+When a mounting point changes, use `slings.py --output` and `slings.py --pendants --output` with new JSON paths. Review the endpoints before updating `messEyes.json` and `hangers.json`, re-export the assembled shell, then rerun both in verification mode. Each mess board needs four clear leads, open bores and collars. A clear centreline alone can hide a rim collision.
+
+The current field uses a 20 cm lattice with up to six directional lobes per location. The assembled bake included 1,437,900 probes, 48 lights and 37 additional daylight sources. The 640-pixel octahedral maps cover eight close lights. Check the source digest in the field and lamp reports, compare the output digests and review the matched positions before installing `Combined/interior.bin` and `Lamps/occlusion.bin` under `web/src/materials`. The light coordinates in `pointLights.json` also drive the shader. Portable geometry and lighting use the separate `qa/bake-portable.mjs` path.
+
+### Free painting tools
+
+The editable graph [brush.ptex](brush.ptex) uses built-in nodes in [Material Maker 1.8](https://github.com/RodZill4/material-maker/releases/tag/1.8). The editor's Auto Export node worked in the tested Windows build. Its command-line material exporter crashed in that build. The wrapper makes a temporary graph in an unused destination and checks the maps. It never writes to the master.
+
+```powershell
+python -B scripts/yard/brush.py $maker "$root/Brush"
+```
+
+The viewer reads the packed `brush.png` in linear space. Red controls stain, green the raised brush marks and blue the change in roughness. Inspect the maps, sample statistics and wrap in the editor before replacing the shipped PNG. Changing a procedural graph does not automatically refresh the app.
+
+For painting on the actual galley screen, use Blender 5.3 with [Ucupaint 3.0.2](https://github.com/ucupumar/ucupaint/releases/tag/3.0.2). With the extension enabled and a new `ForwardSection` available, build the editable study outside the repository.
+
+```powershell
+& $blender --background --offline-mode --disable-autoexec --python-exit-code 13 --python scripts/yard/paint.py -- "$root/ForwardSection" "$root/Galley.blend"
+```
+
+The study contains the screen, side returns and actual glazing bars with a dedicated UV map. It excludes the glass, provisions and counter. Use Material Preview and select a Ucupaint layer for colour or roughness. Pack any edits before saving. The sample remains an independent art file. The viewer uses the procedural materials directly and has no dependency on either editor.

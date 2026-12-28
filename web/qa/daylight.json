@@ -1,0 +1,31 @@
+[
+  {"groups":[[["Skylight","vault","Daylight from the open hatch"]]]},
+  {
+    "title":"Along the upper deck",
+    "medium":"I  /  Side light",
+    "note":"At the open ports, a low sun catches the edge of the blacking. On the opposite side of the aisle the light from the hatch reaches the feet of the posts.",
+    "groups":[
+      [["Skylight","daybreak","The turned pillars and casks"]],
+      [["Skylight","wakeful","Across the battery"]],
+      [["Skylight","haze","The light over the breech"],["Skylight","avast","A reflection on the barrel"]]
+    ]
+  },
+  {
+    "title":"The great cabin",
+    "medium":"II  /  Stern lights",
+    "note":"A continuous ledge follows the curve of the stern. As the angle of the sun changes, the window bars throw long shadows across the floorcloth.",
+    "groups":[
+      [["ChartLight","crosslight","Looking across the cabin"]],
+      [["ChartLight","seaair","The stern seat"],["ChartLight","noon","The table at the edge of the sunlight"]]
+    ]
+  },
+  {
+    "title":"On the chart",
+    "medium":"III  /  Glass and brass",
+    "note":"The shadows fall across the instruments and the folds in the chart. Seen from the other side, the table is only a few steps from the guns.",
+    "groups":[
+      [["ChartLight","meridian","A line across the chart"]],
+      [["ChartLight","compass","Light through the decanter"],["ChartLight","service","Looking back towards the battery"]]
+    ]
+  }
+]

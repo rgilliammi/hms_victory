@@ -1,3 +1,9 @@
+import { pillarStations } from './pillarStations.js'
+import { bittStations, standardProfile } from './bittStations.js'
+import { deskCentre } from './cockpitDesk.js'
+import { stampDoors } from './thresholds.js'
+import { stampGalley } from './pantry.js'
+import { stampBeds } from './capstanBeds.js'
 // Hull and fitted-out mesh are baked on 1/16 m centres. Moving guns stay in local coordinates.
 const R = 0.166,
   ring = [
@@ -13,8 +19,8 @@ export const capstanReach = 1.72
 // 1.68 m stature less 0.11 m from crown to eyes.
 export const eyeHeight = 1.57
 export class Walker {
-  constructor(bits, upper) {
-    stampFittings(bits)
+  constructor(bits, upper, fitted = true) {
+    stampFittings(bits, fitted)
     this.g = bits
     this.upper = upper
     this.p = { x: 0, y: 0, z: 0 }
@@ -46,9 +52,9 @@ export class Walker {
         (x > 25.76 && y >= 3.73 && y < 5.99))
     )
       return 1
-    if (x > -19.72 && x < -16.92 && y > -1.58 && y < -0.33 && Math.abs(z) < 0.68) {
+    if (x > -19.72 && x < -16.65 && y > -1.58 && y < -0.33 && Math.abs(z) < 0.68) {
       if (Math.abs(x + 18.3) < 0.12 && Math.abs(z + 0.54) < 0.13) return 1
-      if (Math.abs(x + 17.962) < 0.96 && Math.abs(z) < 0.409 && y < -0.803) return 1
+      if (Math.abs(x - deskCentre) < 0.96 && Math.abs(z) < 0.409 && y < -0.803) return 1
     }
     if (this.furniture?.contains(x, y, z)) return 1
     if (y < 0.18 && y > -0.64 && x < -13.3 && x > -15.16 && this.press?.contains(x, y, z)) return 1
@@ -80,6 +86,11 @@ export class Walker {
         v = (dx * e[4] + dy * e[5] + dz * e[6]) / s,
         w = Math.abs(dx * e[8] + dz * e[10]) / s
       const short = g.k === 'carronade'
+      if (short && v < -0.4 * s && v + h > -1.03 * s) {
+        const { x: bx, z: bz, dx: fx, dz: fz } = g.base
+        const a = (x - bx) * fx + (z - bz) * fz
+        if (a > -1.79 * s - R && a < 0.924 * s + R && w < 0.435 * s + R) return true
+      }
       if (
         u > -0.4 * s - R &&
         u < (short ? 0.85 : 1.56) * s + R &&
@@ -279,7 +290,7 @@ export function fittings(level, rail, bucket) {
     }
   }
 }
-function stampFittings(bits) {
+function stampFittings(bits, fitted) {
   const deck = (x, h, z) => {
     const f = Math.min(1, Math.max(0, (h + 2) / 3.2))
     return (
@@ -296,6 +307,32 @@ function stampFittings(bits) {
           bits[q >> 3] |= 1 << (q & 7)
         }
   }
+  if (fitted) {
+    stampDoors(bits, block)
+    stampGalley(bits, block, deck)
+  }
+  bittStations((x, z) => {
+    for (let i = 1; i < standardProfile.length; i++) {
+      const [a, h] = standardProfile[i - 1],
+        [b, k] = standardProfile[i]
+      block(x + (a + b) / 2, deck(x + a, 0.62, z) - 0.03, z, (b - a) / 2, Math.max(h, k) + 0.05, 0.135)
+    }
+  })
+  // Carpenter's bench under the tool rack, including the chest at its end.
+  block(18.245, deck(18, -1.75, 0), -0.377, 0.704, 0.825, 0.225)
+  block(18.62, deck(18, -1.75, 0) + 0.825, -0.35, 0.283, 0.314, 0.21)
+  // Rear cask removed from the path of the P05 carriage.
+  for (let i = 356; i < 369; i++)
+    for (let k = 69; k < 84; k++) {
+      const x = (i + 0.5) / 16 - 33,
+        z = (k + 0.5) / 16 - 8
+      if (x <= -10.74 || x >= -9.99 || z <= -3.64 || z >= -2.76) continue
+      const base = deck(x, 5.1, z) + 6.75
+      for (let j = Math.ceil((base + 0.065) * 16 - 0.5); j + 0.5 < (base + 1.2) * 16; j++) {
+        const q = (j * 256 + k) * 1088 + i
+        bits[q >> 3] &= ~(1 << (q & 7))
+      }
+    }
   // Remove only the old screen voxels outside the two door jambs.
   for (let k = 40; k < 216; k++) {
     const z = (k + 0.5) / 16 - 8
@@ -323,7 +360,8 @@ function stampFittings(bits) {
     block(-23, deck(-23, 5.1, 2.8), s * 2.8, 0.3, 0.95, 0.68)
   }
   block(-25.2, deck(-25.2, 5.1, 4.05), 4.05, 0.19, 0.83, 0.19)
-  // Leave the middle battery capstan passable, including the drum.
+  // Clear the old sweep of the middle battery capstan. stampBeds
+  // reinstates the fixed drum, bearings and raised grating below.
   // Only clear cells bounded by air above and below, retaining posts.
   for (let i = 278; i < 382; i++)
     for (let k = 76; k < 180; k++) {
@@ -340,6 +378,7 @@ function stampFittings(bits) {
         bits[bit >> 3] &= ~(1 << (bit & 7))
       }
     }
+  if (fitted) stampBeds(block)
   // Aft margin boards return to the lower transom.
   for (let z = -4.48; z <= 4.48; z += 0.056) {
     const h = deck(-31.6, 9.45, z),
@@ -350,6 +389,10 @@ function stampFittings(bits) {
   // The sides of the weather hood extend to head height. Keep the two ends open.
   for (const s of [-1, 1])
     for (let x = -9.41; x <= -7.08; x += 0.05) block(x, deck(x, 7.25, s), s * 1.055, 0.031, 1.85, 0.04)
+  pillarStations((x, z, floor, overhead) => {
+    const y = deck(x, floor, z)
+    block(x, y, z, 0.105, deck(x, overhead, z) - y - 0.2, 0.105)
+  }, fitted)
   fittings(
     deck,
     (a, b, d, z) => {

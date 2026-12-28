@@ -1237,11 +1237,12 @@ export function passageWorks(body, node, M, deckY, guns) {
       // Hide only when the full projected bounds pass through a closed deck patch.
       // Include the range of deck camber and sheer in the projection. Cutaways bypass it.
       let hidden = 0
-      const blocked = (x, y, z, rx, ry, rz) => {
+      const blocked = (x, y, z, rx, ry, rz, guard = 0) => {
         if (cut) return false
         for (const h of [-1.75, 0.62, 2.9, 5.1, 7.25]) {
-          const low = h - 0.05,
-            high = h + (h < 0 ? 0.22 : 1.52)
+          // Expand the deck and its openings for cached eye movement.
+          const low = h - 0.05 - guard,
+            high = h + (h < 0 ? 0.22 : 1.52) + guard
           if (!((p.y > high && y + ry < low) || (p.y < low && y - ry > high))) continue
           let a = Infinity,
             b = -Infinity,
@@ -1257,6 +1258,10 @@ export function passageWorks(body, node, M, deckY, guns) {
               c = Math.min(c, Z - u * rz)
               d = Math.max(d, Z + u * rz)
             }
+          a -= guard
+          b += guard
+          c -= guard
+          d += guard
           if (a < -24 || b > 21 || c < -4.4 || d > 4.4) continue
           if (a < -6.78 && b > -9.75 && c < 1.32 && d > -1.32) continue
           if (a < 15.46 && b > 12.48 && c < 1.32 && d > -1.32) continue

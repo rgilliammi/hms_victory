@@ -36,6 +36,7 @@ function inspect({ mode, fixture, mm, min }) {
       if (
         !o.isMesh ||
         !o.layers.mask ||
+        o.userData.drawOnly ||
         o.name === 'Ordnance shadows' ||
         o.parent?.name.includes('studding sail') ||
         o.name.includes('studding sail') ||

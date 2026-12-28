@@ -1,0 +1,130 @@
+import * as T from 'three/webgpu'
+
+// The sector builder stores a material's vertices together. Combine only
+// compatible identity-transform draws, without duplicating vertex buffers.
+// Keep the original meshes and their shadow selection for camera changes.
+export function batchSectors(cells, report = {}, limit = 2400000) {
+  const byPosition = new Map()
+  for (const c of cells) {
+    if (!c.mesh.name.startsWith('Section ') || c.mesh.material.transparent) continue
+    const p = c.geo.attributes.position
+    if (p !== c.low.attributes.position) continue
+    if (!byPosition.has(p)) byPosition.set(p, [])
+    byPosition.get(p).push(c)
+  }
+  const runs = []
+  // Keep each upload bounded. Large single draws stay on the original path.
+  const groups = []
+  for (const source of byPosition.values()) {
+    let size = 0,
+      group = []
+    for (const cell of source) {
+      const count = Math.max(cell.geo.index.count, cell.low.index.count)
+      if (size + count > limit) {
+        if (group.length >= 3) groups.push(group)
+        size = 0
+        group = []
+      }
+      if (count <= limit) {
+        group.push(cell)
+        size += count
+      }
+    }
+    if (group.length >= 3) groups.push(group)
+  }
+  for (const group of groups) {
+    const first = group[0]
+    if (
+      group.length < 3 ||
+      group.some(
+        (c) =>
+          c.mesh.parent !== first.mesh.parent ||
+          c.mesh.material !== first.mesh.material ||
+          Object.entries(first.geo.attributes).some(
+            ([k, a]) => c.geo.attributes[k] !== a || c.low.attributes[k] !== a
+          )
+      )
+    )
+      continue
+    for (const depth of [false, true]) {
+      const meshes = group.map((c) => (depth ? c.depth?.item : c.mesh)).filter(Boolean)
+      if (meshes.length < 3) continue
+      const capacity = group.reduce(
+        (n, c) =>
+          n +
+          (depth
+            ? Math.max(c.depth?.near?.index.count ?? 0, c.depth?.far?.index.count ?? 0)
+            : Math.max(c.geo.index.count, c.low.index.count)),
+        0
+      )
+      const g = new T.BufferGeometry()
+      g.attributes = { ...meshes[0].geometry.attributes }
+      g.setIndex(new T.BufferAttribute(new Uint32Array(capacity), 1))
+      const item = new T.Mesh(g, meshes[0].material)
+      item.frustumCulled = false
+      item.renderOrder = meshes[0].renderOrder
+      item.receiveShadow = meshes[0].receiveShadow
+      item.userData.drawOnly = true
+      item.name = depth ? 'Depth batch' : 'Sector batch'
+      item.visible = false
+      item.raycast = () => {}
+      first.mesh.parent.add(item)
+      const slots = meshes.map((mesh) => ({ mesh, prev: null, version: 0 }))
+      let stable = 0
+      runs.push((cut, budget) => {
+        item.visible = false
+        let n = 0,
+          needed = 0
+        for (const slot of slots) {
+          const m = slot.mesh
+          const index =
+            m.visible && m.layers.isEnabled(0) && !m.geometry.userData.rangeOnly ? m.geometry.index : null
+          if (index) {
+            n++
+            needed += Math.min(m.geometry.drawRange.count, index.count)
+          }
+          if (slot.prev !== index || slot.version !== index?.version) {
+            stable = 0
+            slot.prev = index
+            slot.version = index?.version
+          }
+        }
+        if (cut || n < 3 || stable++ < 2) return budget
+        if (stable === 3) {
+          if (budget < needed) {
+            report.deferred++
+            stable--
+            return budget
+          }
+          let offset = 0
+          for (const { mesh, prev } of slots) {
+            if (!prev) continue
+            const count = Math.min(mesh.geometry.drawRange.count, prev.count)
+            g.index.array.set(prev.array.subarray(0, count), offset)
+            offset += count
+          }
+          g.index.clearUpdateRanges()
+          g.index.addUpdateRange(0, offset)
+          g.index.needsUpdate = true
+          g.setDrawRange(0, offset)
+          budget -= offset
+          report.batchIndices += offset
+          report.rebuilds++
+        }
+        item.visible = true
+        report.batched += n - 1
+        for (const { mesh, prev } of slots)
+          if (prev) {
+            if (depth) mesh.visible = false
+            else mesh.layers.set(2)
+          }
+        return budget
+      })
+    }
+  }
+  return (cut, moving = false) => {
+    report.batchIndices = report.rebuilds = report.batched = report.deferred = 0
+    let budget = moving ? Math.min(600000, limit) : limit
+    for (const draw of runs) budget = draw(cut, budget)
+  }
+}

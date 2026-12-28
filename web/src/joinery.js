@@ -1,6 +1,7 @@
 import { leafCenter, leafWidth } from './cabinFit.js'
 import * as T from 'three/webgpu'
 import { workshop } from './battery.js'
+import { components, replaceParts } from './components.js'
 const V = (...p) => new T.Vector3(...p)
 const amber = [0.65, 0.366, 0.095],
   mahogany = [0.224, 0.066, 0.019],
@@ -18,24 +19,73 @@ export function wheelRims(wheel, M, J, body, deckY) {
     cabin = workshop()
   const brass = (g) => wheelShop.part('metal', g, amber, 0.24, 0.74, 0.82)
   const xring = (x, r, t) => brass(new T.TorusGeometry(r, t, 8, 72).rotateY(Math.PI / 2).translate(x, 0, 0))
+  // Replace the two concentric polygonal hoops of the master with one
+  // turned wooden rim per wheel. Keep the wheel node and its pivot intact.
+  for (const mesh of wheel.getObjectByName('Wheel').children) {
+    const g = mesh.geometry
+    const hoops = components(g).filter(
+      (b) =>
+        b.faces.length === 512 &&
+        Math.abs(Math.abs(b.mid[0] - J.wheel[0]) - 0.42) < 0.003 &&
+        [1.06, 1.67].some((d) => Math.abs(b.size[1] - d) < 0.003)
+    )
+    replaceParts(g, hoops, () => true)
+  }
+  const rim = [
+    [0.708, -0.049],
+    [0.717, -0.059],
+    [0.726, -0.059],
+    [0.731, -0.053],
+    [0.808, -0.053],
+    [0.814, -0.059],
+    [0.824, -0.059],
+    [0.835, -0.051],
+  ]
+  const rimProfile = [
+    ...rim,
+    ...rim
+      .slice()
+      .reverse()
+      .map(([r, h]) => [r, -h]),
+    rim[0],
+  ]
   for (const s of [-1, 1]) {
     const x = 0.42 * s
-    for (const r of [0.751, 0.81]) xring(x + s * 0.043, r, 0.009)
-
-    xring(s * 0.694, 0.153, 0.019)
-    brass(new T.CylinderGeometry(0.138, 0.138, 0.022, 48).rotateZ(Math.PI / 2).translate(0.706 * s, 0, 0))
     wheelShop.part(
       'wood',
-      new T.CylinderGeometry(0.102, 0.102, 0.017, 36).rotateZ(Math.PI / 2).translate(0.72 * s, 0, 0),
-      ebony,
-      0.4,
-      0,
-      0.48
+      new T.LatheGeometry(
+        rimProfile.map(([r, h]) => new T.Vector2(r, h)),
+        80
+      )
+        .rotateZ(-Math.PI / 2)
+        .translate(x, 0, 0),
+      [0.146, 0.042, 0.015],
+      0.32
     )
-    xring(s * 0.729, 0.083, 0.005)
-    brass(new T.CylinderGeometry(0.05, 0.05, 0.031, 8).rotateZ(Math.PI / 2).translate(s * 0.743, 0, 0))
+
+    // A dark cap over the bearing. Keep the bright metal to the edge
+    // and fasteners, as seen from the quarterdeck in 014378.
+    wheelShop.part(
+      'paint',
+      new T.CylinderGeometry(0.16, 0.172, 0.042, 48).rotateZ((-s * Math.PI) / 2).translate(0.696 * s, 0, 0),
+      ebony,
+      0.34,
+      0,
+      0.68
+    )
+    xring(s * 0.716, 0.151, 0.004)
+    wheelShop.part(
+      'metal',
+      new T.CylinderGeometry(0.037, 0.042, 0.022, 8).rotateZ((-s * Math.PI) / 2).translate(0.727 * s, 0, 0),
+      [0.076, 0.057, 0.034],
+      0.39,
+      0.61
+    )
     for (let i = 0; i < 10; i++) {
       const a = (i * Math.PI) / 5
+      brass(
+        new T.SphereGeometry(0.0075, 8, 5).translate(s * 0.716, 0.133 * Math.sin(a), -0.133 * Math.cos(a))
+      )
       const turn = (g) => g.rotateX(a - Math.PI / 2).translate(x, 0, 0)
       const profile = [
         [0.128, 0.055],
@@ -51,13 +101,14 @@ export function wheelRims(wheel, M, J, body, deckY) {
         [0.71, 0.052],
         [0.746, 0.052],
         [0.85, 0.043],
-        [0.877, 0.034],
-        [0.943, 0.048],
-        [0.983, 0.046],
-        [1.017, 0.033],
+        [0.877, 0.029],
+        [0.914, 0.028],
+        [0.963, 0.042],
+        [0.991, 0.043],
+        [1.017, 0.031],
         [1.028, 0],
       ]
-      wheelShop.part(
+      const grip = wheelShop.part(
         'wood',
         turn(
           new T.LatheGeometry(
@@ -70,30 +121,34 @@ export function wheelRims(wheel, M, J, body, deckY) {
         0,
         0.72
       )
-      for (const h of [0.211, 0.718, 0.853])
-        brass(
+      // Pale rubbed ends, leaving the protected necks dark.
+      const { position, color } = grip.attributes
+      for (let k = 0; k < position.count; k++) {
+        const reach = position.getY(k) * Math.sin(a) - position.getZ(k) * Math.cos(a)
+        const wear = T.MathUtils.smoothstep(reach, 0.9, 1.02) * (0.22 + 0.07 * Math.sin(i * 7.5 + s))
+        color.setXYZ(k, color.getX(k) + wear * 0.55, color.getY(k) + wear * 0.52, color.getZ(k) + wear * 0.28)
+      }
+      for (const h of [0.211, 0.69, 0.853])
+        wheelShop.part(
+          'wood',
           turn(
-            new T.CylinderGeometry(h > 0.8 ? 0.049 : 0.06, h > 0.8 ? 0.049 : 0.06, 0.017, 18).translate(
+            new T.CylinderGeometry(h > 0.8 ? 0.049 : 0.059, h > 0.8 ? 0.049 : 0.059, 0.014, 18).translate(
               0,
               h,
               0
             )
-          )
+          ),
+          [0.107, 0.032, 0.013],
+          0.3
         )
       brass(
-        new T.SphereGeometry(0.021, 10, 8).translate(x + s * 0.052, 0.78 * Math.sin(a), -0.78 * Math.cos(a))
+        new T.SphereGeometry(0.012, 10, 6)
+          .scale(0.45, 1, 1)
+          .translate(x + s * 0.053, 0.78 * Math.sin(a), -0.78 * Math.cos(a))
       )
     }
   }
-  for (let i = -7; i <= 7; i++)
-    wheelShop.part(
-      'wood',
-      new T.TorusGeometry(0.179, 0.022, 8, 40).rotateY(Math.PI / 2).translate(i * 0.044, 0, 0),
-      [0.39, 0.24, 0.112],
-      0.75,
-      0,
-      0.45
-    )
+  wheelShop.part('wood', new T.CylinderGeometry(0.161, 0.161, 0.754, 48).rotateZ(Math.PI / 2), mahogany, 0.39)
   install(wheelShop, wheel, M)
   const metal = (g) => cabin.part('metal', g, amber, 0.26, 0.77, 0.07)
   const rail = (x, y, z, w, h, d, c = mahogany) => cabin.box(x, y, z, w, h, d, c, 0.004, 'wood', 0.04)
@@ -189,6 +244,35 @@ export function layCable(F, body, M) {
     const lead = runs.find((r) => Math.abs(r.at(-1).x - 9) < 0.01 && Math.sign(r.at(-1).z) === side)
     const coil = runs.find((r) => r[0].x > 11 && r[0].x < 12 && Math.sign(r[0].z) === side)
     if (!lead || !coil) throw Error('Missing forward cable tier')
+    // The original spline crossed the forward bitt instead of bearing on
+    // its crown. Carry the full 196 mm cable over that rail and lead it
+    // below the after rail, just outside the two upright timbers.
+    const first = lead.findIndex((p) => p.x < 19.6)
+    const last = lead.findIndex((p) => p.x < 15.6)
+    if (first < 0 || last <= first) throw Error('Missing riding bitts')
+    lead.splice(
+      first,
+      last - first,
+      ...[
+        [19.55, 1.76, 1.54],
+        [19.2, 1.91, 1.56],
+        [18.96, 2.095, 1.57],
+        [18.79, 2.231, 1.57],
+        [18.67, 2.267, 1.57],
+        [18.5, 2.261, 1.57],
+        [18.33, 2.269, 1.57],
+        [18.2, 2.204, 1.57],
+        [18.08, 2.139, 1.568],
+        [17.89, 2.043, 1.565],
+        [17.63, 1.923, 1.562],
+        [17.08, 1.719, 1.565],
+        [16.84, 1.657, 1.568],
+        [16.61, 1.61, 1.57],
+        [16.47, 1.586, 1.57],
+        [16.19, 1.485, 1.56],
+        [15.86, 1.377, 1.56],
+      ].map(([x, y, z]) => V(x, y, side * z))
+    )
     const end = coil.at(-1)
     // The lead settles onto the top layer after emerging from the hatch.
     lead.splice(lead.findIndex((p) => p.x < 7.5 && p.y < 0.1))

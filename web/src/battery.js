@@ -1,7 +1,10 @@
 import { inhaul, carriageShade, boreHeight, trucks } from './gunBay.js'
+import { breechingLoop, capKey, neck } from './cascabel.js'
+import { tackleBlock } from './tackle.js'
+import { seatCarronade, carronadeSlide } from './carronadeSlide.js'
 import * as T from 'three/webgpu'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js'
 
 const V = (x, y, z) => new T.Vector3(x, y, z)
 export function workshop() {
@@ -37,6 +40,7 @@ export const carriageOchre = [0.492, 0.232, 0.052]
 const height = (short) => (short ? 0.99 : boreHeight)
 export function ordnance(short, far = false, fitted = false) {
   const { part, box: rounded, finish } = workshop()
+  if (short) return carronadeSlide({ part, finish, far })
   // At the far tier a 9 mm edge bevel is approximately one pixel. Keep
   // the carriage dimensions and colour but omit its hidden bevel strips.
   const box = far
@@ -82,14 +86,20 @@ export function ordnance(short, far = false, fitted = false) {
     )
   const h = height(short),
     tr = short ? 0.62 : 1.18
+  // Preserve the split corners of the optional P09 atlas exactly.
+  const blomefield = !short && !fitted
   const tube = lathe([
-    [-0.34, 0],
-    [-0.33, 0.047],
-    [-0.3, 0.078],
-    [-0.26, 0.089],
-    [-0.222, 0.077],
-    [-0.193, 0.048],
-    [-0.155, 0.065],
+    ...(blomefield
+      ? neck(far)
+      : [
+          [-0.34, 0],
+          [-0.33, 0.047],
+          [-0.3, 0.078],
+          [-0.26, 0.089],
+          [-0.222, 0.077],
+          [-0.193, 0.048],
+          [-0.155, 0.065],
+        ]),
     [-0.142, 0.13],
     [-0.115, 0.19],
     [-0.079, 0.235],
@@ -126,6 +136,7 @@ export function ordnance(short, far = false, fitted = false) {
           [1.91, 0],
         ]),
   ])
+  if (blomefield) part('metal', breechingLoop(far), iron, tubeFinish, 0.64)
   // Ambient visibility in the bore falls off within about one diameter.
   // Bake before stretching the chase so all four barrel lengths share the same lip.
   const { position, uv } = tube.attributes
@@ -157,7 +168,9 @@ export function ordnance(short, far = false, fitted = false) {
     if (!far || w > 0.02)
       lathe(
         [
-          [x - w, r - 0.009],
+          // The base ring crosses the domed breech. Sink its aft lip
+          // into the casting so a backlight cannot shine through the joint.
+          [x - w, r - (blomefield && x === 0 ? 0.019 : 0.009)],
           [x - w * 0.84, r + 0.01],
           [x - w * 0.5, r + 0.017],
           ...(!far && w > 0.02
@@ -191,7 +204,10 @@ export function ordnance(short, far = false, fitted = false) {
       bevelThickness: edge,
       bevelSize: edge,
     }).translate(0, 0, z - width / 2 + edge)
-    part(metal ? 'metal' : 'wood', geo, pigment, metal ? 0.34 : 0.45, metal ? 0.63 : 0)
+    // Keep the iron strap smooth around the bearing without softening
+    // the corners of its two flat seats or its side bevels.
+    const shapeWithNormals = metal && blomefield ? toCreasedNormals(geo, Math.PI / 8) : geo
+    part(metal ? 'metal' : 'wood', shapeWithNormals, pigment, metal ? 0.34 : 0.45, metal ? 0.63 : 0)
   }
   spindle(tr, -0.054, 0, 0.081, 0.96, iron)
   if (!short) {
@@ -355,8 +371,7 @@ export function ordnance(short, far = false, fitted = false) {
         oak
       )
     }
-    // A broad iron cap follows the trunnion, with a hinge at the
-    // muzzle end and a keeper at the breech end.
+    // The long carriage has its pivot aft and the captive key forward.
     if (!far) {
       const arc = (r, i) => [tr + r * Math.cos((i * Math.PI) / 12), -0.054 + r * Math.sin((i * Math.PI) / 12)]
       const cap = [
@@ -368,23 +383,39 @@ export function ordnance(short, far = false, fitted = false) {
       for (let i = 0; i <= 12; i++) cap.push(arc(0.081, i))
       cap.push([tr - 0.081, -0.081])
       profile(cap, z, 0.174, strap, true)
-      spindle(tr + 0.145, -0.055, z, 0.024, 0.191, iron)
-      for (const x of [tr - 0.14, tr + 0.145]) {
+      const hinge = tr + (blomefield ? -0.145 : 0.145)
+      const keeper = tr + (blomefield ? 0.14 : -0.14)
+      spindle(hinge, -0.055, z, 0.024, 0.191, iron)
+      for (const x of [keeper, hinge]) {
         box(x, -0.108, s * 0.406, 0.048, 0.111, 0.02, iron, 0.005, 'metal')
         spindle(x, -0.139, s * 0.42, 0.014, 0.018, strap)
       }
       part(
         'metal',
-        new T.CylinderGeometry(0.021, 0.021, 0.032, 6).translate(tr - 0.14, -0.043, z),
+        new T.CylinderGeometry(0.021, 0.021, 0.032, 6).translate(keeper, -0.043, z),
         iron,
         0.38,
         0.6
       )
       spindle(tr, -0.054, s * 0.481, 0.062, 0.012, strap)
+      if (blomefield) capKey(s, tr, (geometry) => part('metal', geometry, strap, 0.36, 0.61))
     }
     spindle(0.15, -0.42, s * 0.407, 0.045, 0.09)
     ring(0.15, -0.455, s * 0.457, 0.061, 0.014)
-    ring(0.38, -0.247, s * 0.412, 0.077, 0.015)
+    if (blomefield && !far) {
+      // The rope runs along the carriage. Turn the eye across its lead
+      // and project it beyond the strap so the bight clears the timber.
+      spindle(0.38, -0.247, s * 0.41, 0.019, 0.05, iron)
+      part(
+        'metal',
+        new T.TorusGeometry(0.064, 0.014, 8, 32)
+          .rotateY(Math.PI / 2 - s * 0.16)
+          .translate(0.38, -0.247, s * 0.484),
+        strap,
+        0.32,
+        0.63
+      )
+    } else ring(0.38, -0.247, s * 0.412, 0.077, 0.015)
     box(0.38, -0.35, s * 0.397, 0.044, 0.22, 0.034, strap, 0.006, 'metal')
   }
   if (far) return finish()
@@ -438,23 +469,26 @@ export function ordnance(short, far = false, fitted = false) {
       const z = s * 0.327
       box(-0.232, -0.519, z, 0.085, 0.012, 0.067, strap, 0.003, 'metal')
       ring(-0.232, -0.479, z, 0.036, 0.009, iron)
-      // Timber cheeks with hooked iron strops for the hauling falls.
-      const block = new T.SphereGeometry(1, 18, 10)
-        .scale(0.098, 0.071, 0.054)
-        .rotateY(-s * 0.33)
-        .translate(0.268, -0.455, s * 0.501)
-      part('wood', block, [0.267, 0.11, 0.031], 0.42, 0)
-      part(
-        'metal',
-        new T.TorusGeometry(0.069, 0.009, 8, 26)
-          .scale(1.39, 1, 1)
+      if (blomefield) tackleBlock(part, s)
+      else {
+        // Preserve the UV corner order of the optional foundry atlas.
+        const block = new T.SphereGeometry(1, 18, 10)
+          .scale(0.098, 0.071, 0.054)
           .rotateY(-s * 0.33)
-          .translate(0.268, -0.455, s * 0.501),
-        strap,
-        0.38,
-        0.54
-      )
-      spindle(0.257, -0.455, s * 0.548, 0.016, 0.036, brass)
+          .translate(0.268, -0.455, s * 0.501)
+        part('wood', block, [0.267, 0.11, 0.031], 0.42, 0)
+        part(
+          'metal',
+          new T.TorusGeometry(0.069, 0.009, 8, 26)
+            .scale(1.39, 1, 1)
+            .rotateY(-s * 0.33)
+            .translate(0.268, -0.455, s * 0.501),
+          strap,
+          0.38,
+          0.54
+        )
+        spindle(0.257, -0.455, s * 0.548, 0.016, 0.036, brass)
+      }
       // Iron roves and peened ends tie the cheeks to the bed.
       for (const x of [-0.17, 0.56, 1.1])
         for (const y of [-0.723, -0.586]) {
@@ -477,8 +511,11 @@ export function ordnance(short, far = false, fitted = false) {
 export function mount(g, back, out) {
   const { x, z, dx, dz, scale, level, deckY } = g.base,
     mid = g.k === 'gun' ? 0.5925 : 0.245
-  const a = x + (mid - back) * scale * dx,
-    b = z + (mid - back) * scale * dz
+  // The rider follows the fixed straight slide through recoil. Trucks
+  // follow the camber of the deck under their current position.
+  const run = g.k === 'carronade' ? 0 : back
+  const a = x + (mid - run) * scale * dx,
+    b = z + (mid - run) * scale * dz
   const fx = deckY(a + 0.5, level, b) - deckY(a - 0.5, level, b)
   const fz = deckY(a, level, b + 0.5) - deckY(a, level, b - 0.5)
   const up = V(-fx, 1, -fz).normalize(),
@@ -486,6 +523,7 @@ export function mount(g, back, out) {
   const p = V(a, deckY(a, level, b) - 0.0019, b)
     .addScaledVector(fwd, -mid * scale)
     .addScaledVector(up, height(g.k === 'carronade') * scale)
+  if (g.k === 'carronade') p.addScaledVector(fwd, -back * scale)
   out
     .makeBasis(fwd, up, V().crossVectors(fwd, up))
     .scale(V(scale, scale, scale))
@@ -542,6 +580,7 @@ export function battery(J, body, M, deckY, fitting = null) {
       }
       base.x -= shift * base.scale * base.dx
       base.z -= shift * base.scale * base.dz
+      if (k === 'carronade') seatCarronade(base, n)
       const g = {
         name: n,
         trial,
@@ -564,7 +603,7 @@ export function battery(J, body, M, deckY, fitting = null) {
     const tiers = []
     let offset = 0
     for (const far of [false, true])
-      for (const [type, geo] of ordnance(k === 'carronade', far, trial && !far)) {
+      for (const [type, geo] of ordnance(k === 'carronade', far, trial)) {
         if (shift && type === 'metal') {
           // Lengthen the chase alone, keeping the muzzle mouldings and trunnions intact.
           const p = geo.attributes.position
@@ -583,7 +622,7 @@ export function battery(J, body, M, deckY, fitting = null) {
         im.frustumCulled = false
         im.castShadow = false
         im.receiveShadow = true
-        im.instanceMatrix.setUsage(T.DynamicDrawUsage)
+        // Keep the default usage. Upload only when visibility, tier or recoil changes.
         group.forEach((g) => im.setMatrixAt(g.i, g.m))
         if (far) {
           // Muzzles and chase can project outside a port. Shadow even when the
@@ -594,9 +633,15 @@ export function battery(J, body, M, deckY, fitting = null) {
           caster.frustumCulled = false
           caster.layers.set(2)
           caster.name = 'Ordnance shadows'
+          // Offline cameras need the fine mesh at every recoil transform,
+          // including guns outside the interactive camera's frustum.
+          caster.userData.sectionGeometry = tiers.find(
+            ({ im }) => im.material === M[type + (trial ? 'F' : 'I')]
+          )?.im.geometry
           ms.push(caster)
           body.add(caster)
         }
+        im.userData.ordnanceTier = true
         tiers.push({ im, far })
         body.add(im)
       }
@@ -604,11 +649,21 @@ export function battery(J, body, M, deckY, fitting = null) {
     if (tiers.length) {
       // Pack the two instance streams from the live recoil matrices. Keep a
       // small hysteresis band so the ships motion cannot flicker the detail.
+      // The old broad sphere spans several decks. Follow recoil with the
+      // measured envelope of both detail levels before submitting instances.
+      const localBounds = new T.Box3(),
+        liveBounds = new T.Box3()
+      for (const { im } of tiers) {
+        im.geometry.computeBoundingBox()
+        localBounds.union(im.geometry.boundingBox)
+      }
+      localBounds.expandByScalar(0.015)
       const point = V(),
-        nearSet = new Set()
+        nearSet = new Set(),
+        previous = group.map(() => new T.Matrix4())
+      let lastCounts = null
       batteries.push((p, blocked) => {
-        const counts = [0, 0]
-        let changed = false
+        let changed = !lastCounts
         for (const g of group) {
           const near = point.setFromMatrixPosition(g.live).distanceToSquared(p) < (nearSet.has(g) ? 225 : 169)
           const e = g.live.elements
@@ -618,6 +673,7 @@ export function battery(J, body, M, deckY, fitting = null) {
           sphere.radius = 1.4 + (1.88 + shift * 0.5) * g.base.scale
           if (
             !frustum.intersectsSphere(sphere) ||
+            !frustum.intersectsBox(liveBounds.copy(localBounds).applyMatrix4(g.live)) ||
             blocked(
               sphere.center.x,
               sphere.center.y,
@@ -631,10 +687,17 @@ export function battery(J, body, M, deckY, fitting = null) {
             g.hidden = true
             continue
           }
-          if (g.hidden || near !== nearSet.has(g)) changed = true
+          if (g.hidden || near !== nearSet.has(g) || !previous[g.i].equals(g.live)) changed = true
           g.hidden = false
           if (near) nearSet.add(g)
           else nearSet.delete(g)
+        }
+        if (!changed) return lastCounts
+        const counts = [0, 0]
+        for (const g of group) {
+          if (g.hidden) continue
+          previous[g.i].copy(g.live)
+          const near = nearSet.has(g)
           const index = counts[+!near]++
           for (const { im, far } of tiers)
             if (far !== near) {
@@ -646,8 +709,9 @@ export function battery(J, body, M, deckY, fitting = null) {
           im.count = counts[+far]
           im.visible = im.count > 0
           im.instanceMatrix.needsUpdate = true
-          if (changed) im.geometry.attributes.iLight.needsUpdate = true
+          im.geometry.attributes.iLight.needsUpdate = true
         }
+        lastCounts = counts
         return counts
       })
     }

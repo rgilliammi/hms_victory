@@ -68,6 +68,8 @@ for (const sign of [-1, 1]) {
   assert(stairs.step(tr, tr.duration))
   for (let i = 0; i < 60; i++) W.step(1 / 60, 0, sign * 2.36, false)
   assert(sign * W.p.z > 1.9, 'Blocked at the main capstan')
+  for (let i = 0; i < 115; i++) W.step(1 / 60, -2.36, 0, false)
+  assert(W.p.x < -13.65 && !W.outside(), 'Cannot walk clear past the capstan')
 }
 let checked = 0
 for (const d of Object.values(decks)) {
@@ -85,5 +87,5 @@ assert(W.put(3, 3, 11.4))
 const tr = stairs.begin(cap.b, { link: cap, down: true, to: cap.a })
 assert(stairs.step(tr, tr.duration))
 for (let i = 0; i < 145; i++) W.step(1 / 60, -2.36, 0, false)
-assert(W.p.x < -13, 'Cannot pass directly through the capstan ' + JSON.stringify(W.p))
+assert(W.p.x > -11.72 && W.p.x < -11.32, 'Must reach the drum and stop against it ' + JSON.stringify(W.p))
 console.log(checked, 'aft footings and both capstan exits passed')

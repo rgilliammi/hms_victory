@@ -1,0 +1,93 @@
+// Reference renderer from the last committed viewer. No checkout, no changes
+// to dist. Build into memory and mount those assets on a loopback preview.
+import { execFileSync } from 'node:child_process'
+import { relative, sep } from 'node:path'
+import { build } from 'vite'
+
+function git(...args) {
+  return execFileSync('git', args, { maxBuffer: 96 * 1024 * 1024 })
+}
+export async function previousViewer(revision) {
+  if (!/^[0-9a-f]{7,40}$/.test(revision)) throw Error('Supply a Git commit ID')
+  const commit = git('rev-parse', '--verify', revision + '^{commit}')
+    .toString()
+    .trim()
+  const names = new Set(git('ls-tree', '-r', '--name-only', commit, 'src').toString().trim().split('\n'))
+  const diff = git('diff', '--relative', '--no-renames', '--name-only', commit, '--', '.')
+    .toString()
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+  const changed = new Set()
+  for (const path of diff) {
+    if (path.startsWith('qa/') || path === 'README.md') continue
+    // New modules cannot be imported by the baseline. The load hook also
+    // rejects them if they appear through a glob in the earlier source.
+    if (path.startsWith('src/') && !names.has(path)) continue
+    if (!/^src\/.*\.(js|bin)$/.test(path)) throw Error('Check input ' + path + ' before comparing revisions')
+    changed.add(path)
+  }
+  const loaded = new Set()
+  const source = {
+    name: 'victory-from-git',
+    enforce: 'pre',
+    load(id) {
+      const [full, query] = id.split('?')
+      const path = relative(process.cwd(), full).split(sep).join('/')
+      if (!path.startsWith('src/')) return null
+      if (!names.has(path)) throw Error('Unexpected input ' + path)
+      if (!changed.has(path)) return null
+      const bytes = git('show', commit + ':web/' + path)
+      loaded.add(path)
+      if (path.endsWith('.bin') && query === 'url') {
+        const ref = this.emitFile({ type: 'asset', name: path.split('/').at(-1), source: bytes })
+        return 'export default import.meta.ROLLUP_FILE_URL_' + ref
+      }
+      if (!path.endsWith('.js') || query) throw Error('Cannot substitute ' + id)
+      return bytes.toString('utf8')
+    },
+  }
+  const built = await build({
+    plugins: [source],
+    build: { write: false, copyPublicDir: false },
+    logLevel: 'error',
+  })
+  const files = new Map()
+  for (const result of [built].flat())
+    for (const asset of result.output) {
+      files.set('/' + asset.fileName, Buffer.from(asset.type === 'chunk' ? asset.code : asset.source))
+    }
+  if (!files.has('/index.html') || !loaded.has('src/main.js')) throw Error('Baseline entry point missing')
+  const mime = {
+    html: 'text/html',
+    css: 'text/css',
+    js: 'text/javascript',
+    json: 'application/json',
+    woff2: 'font/woff2',
+    woff: 'font/woff',
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    webp: 'image/webp',
+    svg: 'image/svg+xml',
+  }
+  const plugin = {
+    name: 'victory-baseline-preview',
+    configurePreviewServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const path = req.url.split('?')[0]
+        const key = path === '/' ? '/index.html' : path
+        const file = files.get(key)
+        if (!file) {
+          if (!key.startsWith('/assets/')) return next()
+          res.writeHead(404)
+          return res.end()
+        }
+        res.setHeader('Content-Type', mime[key.split('.').at(-1)] || 'application/octet-stream')
+        res.setHeader('Cache-Control', 'no-store')
+        res.end(file)
+      })
+    },
+  }
+  console.log('Baseline', commit, loaded.size, 'substitutions', files.size, 'outputs')
+  return { info: { commit, substituted: [...loaded].sort() }, plugin }
+}

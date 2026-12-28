@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import * as T from 'three/webgpu'
+import { earlyDepth } from '../src/earlyDepth.js'
+import { batchSectors } from '../src/batchSectors.js'
+import { paneExtent } from '../src/paneTexture.js'
+
+function setup() {
+  const body = new T.Group(),
+    m = new T.MeshBasicNodeMaterial({ side: T.DoubleSide })
+  const p = new T.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0.0001, 0.0001, 0], 3)
+  const cells = Array.from({ length: 4 }, (_, i) => {
+    const geo = new T.BufferGeometry()
+    geo.setAttribute('position', p)
+    geo.setIndex(i % 2 ? [0, 1, 2, 0, 1, 4] : [2, 3, 0, 0, 1, 4])
+    const mesh = new T.Mesh(geo, m)
+    mesh.name = 'Section ' + i
+    body.add(mesh)
+    return { mesh, geo, low: geo }
+  })
+  return { body, cells, m }
+}
+const empty = { Static_inside: new T.Group(), Static_outside: new T.Group() }
+test('glass copy retains the projected pane, refraction and filtering footprint', () => {
+  const p = new T.Float32BufferAttribute([-1, 1, 0, 0.25, -0.5, 0, -0.3, 0.3, 0], 3)
+  const m = new T.Matrix4()
+  const cropped = paneExtent(p, m, 4531, 2548, new T.Vector4())
+  assert.equal(cropped.x, 0)
+  assert.equal(cropped.y, 0)
+  assert.ok(cropped.z >= 0.628 * 4531 + 2 && cropped.z < 0.64 * 4531)
+  assert.ok(cropped.w >= 0.753 * 2548 + 2 && cropped.w < 0.77 * 2548)
+  m.elements[15] = -1
+  assert.equal(paneExtent(p, m, 4531, 2548, new T.Vector4()), null)
+  m.identity()
+  p.setXY(0, 1, -1)
+  assert.equal(paneExtent(p, m, 4531, 2548, new T.Vector4()), null)
+})
+test('occluders retain exact large faces and cannot introduce a cap over an opening', () => {
+  const { cells, m } = setup()
+  cells[3].mesh.material = m.clone()
+  cells[3].mesh.material.transparent = true
+  earlyDepth(cells, empty, {})
+  for (const { geo, depth } of cells.slice(0, 3)) {
+    assert.equal(depth.near.attributes.position, geo.attributes.position)
+    assert.deepEqual([...depth.near.index.array], [...geo.index.array.slice(0, 3)])
+    assert.equal(depth.item.material.colorWrite, false)
+    assert.ok(depth.item.material.polygonOffsetUnits > 0)
+    assert.equal(depth.item.castShadow, false)
+  }
+  assert.equal(cells[3].depth, undefined)
+})
+test('batching permits no stale triangles after a cut, mask change or partial re-upload', () => {
+  const { cells, body } = setup()
+  earlyDepth(cells, empty, {})
+  const submit = batchSectors(cells)
+  const batch = body.getObjectByName('Sector batch')
+  const depth = body.getObjectByName('Depth batch')
+  function step(cut = false, count = 4) {
+    cells.forEach((c, i) => {
+      c.mesh.layers.set(i < count ? 0 : 2)
+      c.depth.item.visible = i < count && !cut
+    })
+    submit(cut)
+  }
+  step()
+  step()
+  step()
+  assert.ok(batch.visible && depth.visible)
+  assert.equal(batch.geometry.drawRange.count, 24)
+  assert.equal(depth.geometry.drawRange.count, 12)
+  assert.ok(cells.every((c) => c.mesh.layers.isEnabled(2)))
+  step(true)
+  assert.ok(!batch.visible && !depth.visible)
+  assert.ok(cells.every((c) => c.mesh.layers.isEnabled(0)))
+  step(false, 3)
+  assert.equal(batch.visible, false)
+  step(false, 3)
+  step(false, 3)
+  assert.equal(batch.geometry.drawRange.count, 18)
+  cells[0].geo.setDrawRange(0, 3)
+  cells[0].geo.index.needsUpdate = true
+  step(false, 3)
+  assert.equal(batch.visible, false)
+  step(false, 3)
+  step(false, 3)
+  assert.equal(batch.geometry.drawRange.count, 15)
+  step(false, 2)
+  assert.ok(!batch.visible && !depth.visible)
+})

@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HMS Victory · Matched cameras</title>
+<style>
+:root{color-scheme:dark;background:#10191c;color:#faf4e7;--gold:#e5c28c;--quiet:#c2cbcb;--rule:#3d4b4e;font:16px/1.45 system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0}
+[hidden]{display:none!important}
+a{color:var(--gold);text-decoration-color:#978263;text-underline-offset:.3em}
+a:hover{color:#fff1c6}
+:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+#desk{padding:0 clamp(13px,2.5vw,58px) 32px;margin:auto;max-width:3800px}
+header,nav,footer,.row,.head,.bar,.controls,.shorts,.credit,.sub{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+header{padding:16px 0;border-bottom:1px solid var(--rule);gap:1.4em}
+header a:first-child{font:normal 1.3rem Georgia;text-decoration:none;color:#fff0d3}
+header a:last-child{margin-left:auto}
+header,.sub,.shorts,.controls,.credit,footer{font-size:.875rem}
+header,small,output,.tag{font-variant-numeric:tabular-nums}
+small,.tag{font:600 .725rem/1.4 system-ui;color:var(--gold);letter-spacing:.16em;text-transform:uppercase}
+.head{justify-content:space-between;padding:1em 0 .75em;gap:1em}
+h1,h2,h3,p,figure{margin:0}
+h1,h2,h3{font:normal 1.8rem/1.12 Georgia,serif}
+h1{font-size:clamp(1.8rem,2.45vw,4rem);margin-top:.16em;letter-spacing:-.01em}
+select,button{background:#192629;color:inherit;border:1px solid #566367;font:inherit;letter-spacing:inherit;padding:.56em .79em;cursor:pointer;min-height:38px;border-radius:4px;max-width:100%}
+button:hover,button[aria-pressed=true]{background:#344244;border-color:var(--gold);color:#fff0d6}
+button:disabled{opacity:.42;cursor:auto}
+select{min-width:0}
+nav{font-size:.94rem;flex-wrap:nowrap;max-width:100%}
+#shots{max-width:min(31vw,425px)}
+nav button{font-size:1.02rem;line-height:1.2}
+.bar{justify-content:space-between;border-bottom:1px solid var(--rule);padding:0 0 13px}
+.shorts{gap:1.1em;row-gap:.45em}
+.shorts a{text-decoration:none;color:var(--quiet)}
+.shorts a.active{color:var(--gold);text-decoration:underline}
+#mode{font-size:.94rem;background:#223133}
+.controls{margin-left:auto}
+.controls span{margin-right:.4em;color:var(--quiet)}
+.controls .row{gap:.32em;flex-wrap:nowrap}
+main{position:relative;min-height:200px}
+#frame{display:grid;grid-template-columns:repeat(var(--n,2),minmax(0,1fr));gap:12px}
+.credit{align-items:baseline;padding:13px 0 10px;gap:.8em}
+.credit h2{font-size:clamp(1.23rem,1.61vw,2.7rem);margin-right:auto;color:#fff4db}
+.credit a{white-space:nowrap}
+.viewport{width:100%;aspect-ratio:16/9;background:#0a1214;overflow:hidden;position:relative;cursor:zoom-in}
+.viewport img{width:100%;height:100%;display:block;transform:translate(var(--dx,0%),var(--dy,0%)) scale(var(--z,1));transform-origin:0 0;pointer-events:none;user-select:none}
+main.zoom .viewport{cursor:grab;touch-action:none}
+main.zoom .viewport:active{cursor:grabbing}
+main:not([data-ready]) .viewport{visibility:hidden}
+#status{position:absolute;top:44%;left:50%;transform:translate(-50%,-50%);color:var(--gold)}
+#frame.wiping{display:grid;grid-template-columns:minmax(0,1fr);gap:0}
+.wiping figure{display:contents}
+.wiping figure .credit{grid-area:1/1;width:49%}
+.wiping figure:last-child .credit{justify-self:end;flex-direction:row-reverse}
+.wiping figure:last-child h2{margin:0 0 0 auto}
+.wiping .viewport{grid-area:2/1;cursor:ew-resize;touch-action:none}
+.wiping figure:last-child .viewport{clip-path:inset(0 0 0 var(--cut,50%));pointer-events:none}
+.wiping figure:first-child .viewport::after{content:"";position:absolute;left:calc(var(--cut,50%) - 3px);top:0;height:100%;width:3px;background:#fff8e8;box-shadow:-1px 0 3px #000}
+#slide{display:flex;align-items:center;gap:1em;color:var(--gold);font-size:.85rem;padding:.6em 0 0}
+#split{accent-color:#e1bc84;flex:1}
+.sub{justify-content:space-between;color:var(--quiet);padding:.8em 0;border-bottom:1px solid var(--rule)}
+.notes{display:grid;grid-template-columns:1fr 1fr;gap:1em 2.7em;padding:1.15em 0}
+.notes p{max-width:89ch;color:#e1e4de;line-height:1.55;margin-top:.4em}
+details{border-top:1px solid var(--rule);padding:1.05em 0;color:var(--quiet);font-size:.92em}
+summary{cursor:pointer;color:var(--gold)}
+details p{max-width:116ch;margin:.65em 0}
+footer{border-top:1px solid var(--rule);padding:1.15em 0;gap:.7em 1.5em}
+@media(min-width:1750px){:root{font-size:clamp(17px,1vw,29px)}}
+@media(max-width:1000px){.shorts{width:100%;order:3;margin-top:.35em}.credit{row-gap:.4em}.credit h2{width:100%}.head{gap:.8em}#shots{max-width:65vw}.notes{grid-template-columns:1fr}.wiping .credit h2{width:auto}}
+@media(max-width:810px){#frame[data-three]{grid-template-columns:minmax(0,1fr)}.tag{font-size:.68rem}
+header a:last-child{margin-left:0}header{gap:.6em 1em}.wiping .credit h2{width:100%}.wiping figure:last-child h2{text-align:right}}
+@media(max-width:650px){
+  #frame{grid-template-columns:minmax(0,1fr);gap:.4em}
+  .credit h2{width:auto}.credit{gap:.7em;padding:9px 0}
+  .bar{gap:.5em}.controls{width:100%;margin-left:0}.controls span{display:none}
+  .controls .row{margin-left:auto}#mode{width:100%}nav{width:100%;gap:.4em}#shots{max-width:none;flex:1;width:0}
+  nav button{padding:9px}.shorts{gap:.45em .85em}.shorts a{font-size:.82rem}
+  header{padding:12px 0}.head{padding:.6em 0}
+  .wiping .credit{font-size:.75rem}.wiping .credit h2{font-size:1rem}
+  .notes{font-size:.95rem}.notes p{margin-top:.3em}.sub{font-size:.8rem}
+}
+#sheet{--margin:32px;background:#10191c;padding:18px var(--margin) 22px;width:1800px;font:22px/1.28 system-ui}
+#sheet.trio{width:2100px;--margin:30px}
+#sheet .columns{display:grid;gap:10px;grid-template-columns:repeat(var(--n),minmax(0,1fr))}
+#sheet h2{font:normal 35px/1.12 Georgia;color:#fff6e7;margin:3px 0 16px}
+#sheet .columns span,#sheet .signature{letter-spacing:.13em;font:600 16px/1.4 system-ui;text-transform:uppercase;color:var(--gold)}
+#sheet .signature{display:flex;justify-content:space-between;align-items:center;padding-bottom:14px;border-bottom:1px solid #617174}
+#sheet .columns:first-of-type{margin-top:16px}
+#sheet img{display:block;width:100%;height:auto;aspect-ratio:16/9}
+#sheet .label{padding:11px 0 8px;display:flex;align-items:baseline;gap:20px;line-height:1.2}
+#sheet .label strong{font:normal 25px Georgia;color:#ffedcc}
+#sheet .label span{font-size:19px;color:var(--quiet)}
+#sheet .bottom{font-size:18px;letter-spacing:.016em;color:#c8d3d2;margin:18px 0 0}
+</style>
+</head>
+<body>
+<div id="desk">
+<header><a href="../Victory1805.html">HMS <i>Victory</i> &nbsp; / &nbsp; 1805</a>
+<small>Matched cameras</small>
+<a href="side-by-side.jpg" id="pairProof">Viewer &amp; Cycles</a>
+<a href="@trio" id="trioProof">Three views</a>
+<a href="@companion" id="companion">WebGPU at sea</a>
+<a href="#method">Capture notes</a></header>
+<div class="head"><div>
+<div class="tag" id="number"></div><h1 id="caption"></h1>
+</div>
+<nav aria-label="Camera">
+<button id="prev" aria-label="Previous camera">←</button>
+<select id="shots" aria-label="Choose a camera"></select>
+<button id="next" aria-label="Next camera">→</button>
+</nav></div>
+<div class="bar">
+<select id="mode" aria-label="Compare renderers">
+<option value="pair">WebGPU now  /  Cycles</option>
+<option value="trio">WebGPU before  /  Now  /  Cycles</option>
+<option value="refit">WebGPU before  /  Now</option>
+<option value="watch">WebGPU day watch  /  Cycles</option>
+<option value="fit">WebGPU now  /  Day watch</option>
+<option value="portable">WebGL 2 now  /  Cycles</option>
+<option value="both">WebGL 2 now  /  WebGPU now</option>
+<option value="bake">WebGL 2 before  /  Now</option>
+<option value="all">WebGL 2  /  WebGPU  /  Cycles</option>
+</select>
+<div id="shorts" class="shorts" aria-label="Selected cameras"></div>
+<div class="controls">
+<button id="wipe" aria-pressed="false">Wipe</button>
+<div class="row"><span>Zoom</span>
+<button id="fit" aria-pressed="true">1×</button><button id="twice" aria-pressed="false">2×</button><button id="four" aria-pressed="false">4×</button></div>
+</div>
+</div>
+<main><div id="frame"></div><span id="status" role="status">Loading photographs…</span>
+<label id="slide" hidden>Divide<input id="split" type="range" min="0" max="100" value="50" aria-label="Wipe position"><output id="percent">50%</output></label>
+</main>
+<div class="sub"><span id="lens"></span><span id="help"></span><a id="reader" hidden>Open panorama ↗</a></div>
+<div class="notes">
+<div><small>Look for</small><p id="look"></p></div>
+<div><small>What changes</small><p id="light"></p></div>
+</div>
+<details id="method"><summary>Capture notes, controls and limits</summary>
+<p id="totals"></p>
+<div id="captureDetails">
+<p>Desktop images come from Chrome on an NVIDIA RTX 5090, with standard WebGPU at high detail, open ports and a 3840 × 2160 viewport. The sky is clear. Each camera is placed in ship coordinates after the simulation settles and pauses. Some close-ups sit beyond normal walking reach. The viewer sets its own exposure.</p>
+<p>The day watch preset stows the hammocks and the capstan bars and removes the modern gangways. Some rooms look the same in both states. WebGL 2 is the portable build running at high detail in desktop Chrome at 1792 × 1008. Its fixed daylight, baked shadows and reduced meshes are the ones used by the portable viewer. This is a visual comparison on a PC.</p>
+<p>Cycles uses exported sections of the ship, so distant objects can disappear. It has separate surface shaders, indirect light, optical focus and a different tone curve. Selected plates add fibres or scattering in the air. Four gun views are repeated at different settings. The panorama comparisons use the opening directions of the 360° pages.</p>
+</div><p>Each picture keeps the full frame. No matching grade has been applied. Use the image and record links for the originals and technical data. The left and right arrow keys change the view. Click an image to zoom, then drag either image to move both. Use 1× to recenter. The browser address records your camera and comparison.</p>
+</details>
+<footer><small>More in real time</small><a href="../Sea.html">Under sail</a><a href="../Counter.html">The stern</a><a href="../Night.html">Night watch</a><a href="../Changes.html">Earlier comparisons</a><a href="../Victory1805.html">All studies</a></footer>
+</div>
+<section id="sheet" hidden></section>
+<script>
+const {stats,book}=@data
+const $=id=>document.getElementById(id)
+const make=(tag,cls='',copy='')=>{const e=document.createElement(tag);if(cls)e.className=cls;e.textContent=copy;return e}
+const modes={pair:['now','cycles'],trio:['before','now','cycles'],refit:['before','now'],watch:['watch','cycles'],fit:['now','watch'],portable:['mobile','cycles'],both:['mobile','now'],bake:['prior','mobile'],all:['mobile','now','cycles']}
+const titles={before:'WebGPU before',now:'WebGPU now',watch:'Day watch',cycles:'Blender Cycles',prior:'WebGL 2 before',mobile:'WebGL 2 now'}
+const places={upper:'Upper gun deck',stern:'Great cabin',battery:'Middle gun deck',sickbay:'Sick berth',lower:'Lower gun deck',orlop:'Orlop',gunroom:'Gunroom',hold:'Hold',forecastle:'Forecastle'}
+const names={Skylight:'The hatch',ChartLight:'Cabin daylight',GunStudy:'Gun details',Hatchway:'Stairs and beams',Infirmary:'Suspended cots',Battery:'Guns and mess tables',Copper:'Galley',Riding:'Cables and shot',LowerRun:'Lower battery',Gunroom:'Gunroom',Below:'Orlop',Orlop:'Cockpit',Shingle:'Hold',QuarterGallery:'Stern windows',SickBerth:'Bedding',Forecastle:'Forecastle',DeckSphere:'Upper deck · 360°',GunSphere:'Middle deck · 360°',OrlopSphere:'Orlop · 360°',SternSphere:'Great cabin · 360°'}
+const notes={
+  Skylight:'Follow the new pillars from the square feet up to the deck beams. The stairs and nearby casks give a useful scale for judging the shadows.',
+  ChartLight:'Check the moulded frames below the stern windows, the reflections on the floorcloth and the way light reaches the table.',
+  GunStudy:'Follow the breeching through the ring and around the carriage. Look closely at the darker edges where the rope touches the wooden block.',
+  Hatchway:'Compare the feet of the turned pillars, the carlings at the hatch and the timber supports beneath the casks.',
+  Infirmary:'Look at the battens and cords suspending the canvas, and the shape of the bedding inside the cot.',
+  Battery:'The painted carriage, breeching and block share this space with the mess tables. Check how the timber feet meet the deck.',
+  Copper:'Look for the chain drive on the iron hearth, the hanging gear above it and the light inside the firebox.',
+  Riding:'Follow the heavy cables past the shot garlands. In the normal viewer, slung gear can hang in front of the camera. Try Day watch to clear the sightline.',
+  LowerRun:'Watch the outlines of the heavy gun, the trucks and the tackle. Compare the light at the port with the shadow underneath the carriage.',
+  Gunroom:'Look at the stretched canvas, suspension lines and the way the corners of the room recede into shade.',
+  Below:'Follow the edges of the timber screens and doors. Compare the light around the candles with the falloff on the wall behind them.',
+  Orlop:'Check the partitions and the position of the writing desk. Notice how the pool of light changes the apparent colour of the wood.',
+  Shingle:'Look at the edges of the casks and the light coming through the enclosure. The darkest corners show the difference in ambient light.',
+  QuarterGallery:'Check the panelling at the stern, the ledge under the windows, and the highlights on the furniture.',
+  SickBerth:'Follow the folds along the blanket and the hanging edge of the canvas. The close Cycles study adds raised fibres to the cloth.',
+  Forecastle:'Look at the forecastle fittings and the shadows where they meet the planking. The Cycles section omits much of the skyward rigging.',
+  DeckSphere:'Follow the row of white pillars and the casks beside the hatch. Use Open panorama to turn around in the Cycles view.',
+  GunSphere:'Follow the guns and the mess tables down the aisle. Notice where the open ports cast narrow patches of light.',
+  OrlopSphere:'Look across the screens and the work surfaces. The nearby lanterns change how much of the surrounding space you can see.',
+  SternSphere:'Look along the window ledge and down to the chart table. The glass and checked floorcloth respond differently to the light.'
+}
+const focus={
+  Skylight_vault:'The refit added the turned pillars, beam ends and cask cradles. Compare the light on the stairs with the dark port side of the deck.',
+  Forecastle_carriage:'The short, stepped carriage has become a long sliding bed with a central slot and elevating screw. This is a change to the working model.',
+  GunStudy_coil:'Trace the longer coil on the deck and the new tackle at the left. Then look at the shadows inside each loop and beneath the wheels.',
+  ChartLight_meridian:'Watch the edge of the shadow on the chart and the wine in the decanter. The fine print and instruments are already in the viewer.',
+  Below_lights:'The barred screens and door hardware have changed. The tabletop, cups and pages reveal just how different the candlelight is.',
+  GunStudy_purchase:'Look at the oval wooden block and its rope strop. Switch to WebGL 2 for the lower detail version of this fitting.',
+  Forecastle_strike:'Compare the highlights along the bell rim, the clapper and the timbers supporting the bell. Check the distant rigging behind it.'
+}
+if(stats.sea){
+  modes.pair=['before','now']
+  modes.trio=['before','now','plate']
+  modes.original=['now','plate']
+  titles.plate='Gallery WebGPU'
+  Object.assign(names,{Scud:'Under sail',Inspection:'Forward fittings',CleanWard:'On the forecastle',Prints:'At sea',Aftercast:'The stern',BlueWatch:'Night watch'})
+  Object.assign(notes,{
+    Scud:'Compare the water, the sky behind the sails and the silhouette at the waterline. The wind, clock, camera and simulation time agree.',
+    Inspection:'Look for the chainplates and cables, then trace the shape of the bow around the waterline. Compare the timber and painted fittings at 2×.',
+    CleanWard:'Check the bed under the carronade. The sliding timber and adjusting screw changed in the viewer. The camera stayed put.',
+    Prints:'Compare the shape of the clouds, the short waves and the ship’s wake. The prints retain their original resolution.',
+    Aftercast:'Check the window bars, the spacing of the lettering and the reflections on the sea. Compare the flag and rigging against the sky.',
+    BlueWatch:'Follow the moonlight across the water and look at the contrast between the dark side of the hull and the lanterns.'
+  })
+  Object.assign(focus,{
+    Scud_helm:'Watch the hub and spokes of the wheel, the fittings behind it and the grain of the deck planks.',
+    Scud_poop:'Compare the seams between the planks and the shadows of the rigging on the sail.',
+    Aftercast_counter:'Look at the revised spacing of the letters and the faces of the bars dividing the stern windows.',
+    Scud_firstlight:'Compare the cloud bank behind the mizzen and the pattern of reflected light to port. Both photographs use the running ship and sea.',
+    Inspection_larboard:'Trace the tackle from the projecting beam to the anchor ring and check how the lines connect at the block.'
+  })
+  $('pairProof').textContent='Before and after'
+  $('companion').textContent='Viewer and Cycles'
+  $('mode').replaceChildren(new Option('WebGPU before  /  Now','pair'),new Option('WebGPU now  /  Gallery','original'),new Option('Before  /  Now  /  Gallery','trio'))
+  $('captureDetails').replaceChildren(
+    make('p','','Both controls use standard WebGPU at high detail in desktop Chrome on an NVIDIA RTX 5090 at 2560 × 1440. They retain the normal ship configuration and automatic sky resolution. The earlier build is revision '+stats.commit+'.'),
+    make('p','','The gallery frames are the original 4K, 5760-pixel or 8K WebGPU captures. All use day watch, which stows hammocks and bars and removes the modern gangways. The sailing views also select the full sky setting. The galleries span several stages of the refit. The original camera, ship clock, weather and simulation time have been checked against both controls.')
+  )
+}
+function picture(view,kind){
+  const pic=make('img')
+  pic.alt=titles[kind]+' · '+view.caption
+  pic.dataset.kind=kind
+  pic.draggable=false
+  pic.src='../'+view.paths[kind][0]
+  return pic
+}
+function sheet(mode){
+  $('desk').hidden=true
+  const s=$('sheet'),ids=modes[mode],trio=mode==='trio'
+  s.hidden=false
+  if(trio)s.className='trio'
+  s.style.setProperty('--n',ids.length)
+  const bar=make('header','signature')
+  bar.append(make('span','','HMS VICTORY   /   1805'),make('span','','Matched cameras    ·    '+(stats.sea?'All WebGPU':trio?'The refit':'Light and materials')))
+  s.append(bar)
+  const top=make('div','columns')
+  for(const id of ids){
+    const v=make('div')
+    v.append(make('span','',id==='before'?'Original build  ·  '+stats.commit:id==='now'?'Current viewer  ·  High detail':id==='plate'?'Day watch  ·  Original image':'Offline  ·  Path traced'),
+      make('h2','',id==='before'?'WebGPU before the refit':id==='now'?'Real-time WebGPU':id==='plate'?'Gallery WebGPU':'Blender Cycles'))
+    top.append(v)
+  }
+  s.append(top)
+  const rows=stats.sea?[
+    ['Scud_firstlight','01   /   First light','The clouds behind the sails and the glint on the sea.'],
+    ['Scud_helm','02   /   At the wheel','The hub, spokes and fittings at the helm.'],
+    ['Aftercast_counter','03   /   The stern','The lettering and the glazing bars.'],
+    ['CleanWard_traverse','04   /   The short gun','The sliding bed and the deck fittings.']
+  ]:trio?[
+    ['Skylight_vault','01   /   Upper gun deck','Follow the new row of pillars beside the hatch.'],
+    ['Forecastle_carriage','02   /   Forecastle','The carronade now sits on a long sliding bed.'],
+    ['GunStudy_coil','03   /   Middle gun deck','Compare the coil, carriage and shadows under the wheels.'],
+    ['SickBerth_daycot','04   /   Sick berth','The new blankets are visible in the viewer.'],
+    ['ChartLight_crosslight','05   /   Great cabin','Look at the panelling and the fall of light across the floorcloth.']
+  ]:[
+    ['Skylight_vault','01   /   Upper gun deck','The hatch, the turned pillars and the shadow beside the guns.'],
+    ['GunStudy_coil','02   /   Middle gun deck','The rope, the iron barrel and the contact with the deck.'],
+    ['ChartLight_meridian','03   /   Great cabin','The chart, the shadow from the window and the glass decanter.']
+  ]
+  for(const [key,title,copy] of rows){
+    const view=book.find(f=>f.name===key)
+    const label=make('div','label')
+    label.append(make('strong','',title),make('span','',copy))
+    const cells=make('div','columns')
+    for(const id of ids)cells.append(picture(view,id))
+    s.append(label,cells)
+  }
+  s.append(make('p','bottom',stats.sea?'All views are WebGPU. The cameras, ship clock and weather match. The before and after views both use the normal ship configuration.':'Same position, lens and sun direction. Each renderer keeps its own materials, exposure and lighting. Full frames shown without colour matching.'))
+  Promise.all([...s.querySelectorAll('img')].map(pic=>pic.decode())).then(()=>{s.dataset.ready='yes'})
+}
+
+function gallery(){
+  let index=-1,mode='pair',generation=0,wipe=false,zoom=1,dx=0,dy=0,held=null
+  const main=document.querySelector('main'),frame=$('frame'),shots=$('shots'),select=$('mode')
+  const pad=n=>String(n).padStart(2,'0')
+  let group
+  book.forEach((view,i)=>{
+    if(!group||group.label!==names[view.folder]){
+      group=make('optgroup')
+      group.label=names[view.folder]
+      shots.append(group)
+    }
+    const o=make('option','',pad(i+1)+'   '+view.caption)
+    o.value=view.name
+    group.append(o)
+  })
+  const shortcuts=stats.sea?[['Scud_firstlight','Dawn'],['Inspection_larboard','Anchor'],['Scud_helm','Helm'],['Aftercast_counter','Stern'],['CleanWard_traverse','Gun'],['BlueWatch_lunar','Night']]:[['Skylight_vault','Hatch'],['Forecastle_carriage','Carronade'],['GunStudy_coil','Gun'],['SickBerth_daycot','Cots'],['ChartLight_meridian','Chart'],['Below_lights','Candles']]
+  $('totals').textContent=stats.sea?('All '+stats.views+' gallery photographs in this group were made in the real-time viewer. There are '+stats.angles+' distinct camera and weather settings. Some recur as larger prints.'):'The earlier viewer uses Git revision '+stats.commit+'. These '+stats.views+' comparisons cover '+(stats.views-stats.panoramas)+' Cycles stills and '+stats.panoramas+' panorama openings. The desktop captures match the direction of the Cycles sun in '+stats.sun+' of them. The remaining '+(stats.views-stats.sun)+' have no direct sun in Cycles.'
+  function hash(name,current){return '#'+name+(current==='pair'?'':'/'+current)}
+  function describe(view){
+    if(stats.sea){
+      if(mode==='pair')return 'The earlier viewer at '+stats.commit+' and the current viewer use identical camera, weather and quality settings. Choose the three views to see the original photograph too.'
+      return 'Every image here comes from WebGPU. The gallery uses the day-watch configuration'+(view.sky==='full'?' and full sky resolution':'')+'. The gallery exposure and details can differ because the photographs were taken as the refit progressed.'
+    }
+    if(mode==='refit'||mode==='bake')return 'The left image is the earlier build at '+stats.commit+'. The right image is the current build. Both use the same viewer, camera and weather settings. This comparison isolates the refit.'
+    if(mode==='fit')return 'Both images use the current desktop renderer. Day watch stows slung hammocks and the capstan bars and removes the modern boarding gangways. It leaves the rendering method unchanged.'
+    if(mode==='both')return 'Both are real-time builds on this PC. The portable viewer uses simpler shapes, baked lighting and fixed daylight. Desktop WebGPU renders more fine detail at 4K.'
+    let msg=mode==='portable'?'The portable build keeps its own fixed daylight. ':view.sun?'The desktop camera and sun direction match Cycles. ':'Cycles uses no direct sun here. The viewer retains its own daytime light. '
+    if(mode==='all')msg+='WebGL 2 keeps its fixed daylight. '
+    if(view.loose)msg+='The offline rope study adds '+view.loose.toLocaleString('en-GB')+' loose fibre ends across the section, along with contact shadows and optical focus.'
+    else if(view.folder==='Skylight'||view.folder==='ChartLight')msg+='Cycles adds light scattered in the air, bounce from nearby surfaces and light sources at the openings.'
+    else if(view.folder==='SickBerth')msg+='The offline study adds thread relief and wool fibres. The shape and colour of the bedding can be compared in the viewer.'
+    else if(view.sun)msg+='The renderers differ in material response, bounce light, shadows and exposure. The offline view uses a section of the ship.'
+    else msg+='The offline section uses lantern light and reflected light from the hatches. Look at how quickly the light fades with distance.'
+    return msg
+  }
+  function updateZoom(){
+    dx=Math.min(0,Math.max(dx,1-zoom))
+    dy=Math.min(0,Math.max(dy,1-zoom))
+    frame.style.setProperty('--z',zoom)
+    frame.style.setProperty('--dx',100*dx+'%')
+    frame.style.setProperty('--dy',100*dy+'%')
+    main.classList.toggle('zoom',zoom>1)
+    for(const [id,value] of [['fit',1],['twice',2],['four',4]])$(id).setAttribute('aria-pressed',String(zoom===value))
+    $('help').textContent=zoom>1?'Drag either picture to pan both. Choose 1× to reset.':wipe?'Drag the divider or use the slider.':'Select a picture to zoom. Use ← and → to change views.'
+  }
+  function scale(z,x=.5,y=.5){
+    dx=x-(x-dx)*z/zoom
+    dy=y-(y-dy)*z/zoom
+    zoom=z
+    updateZoom()
+  }
+  function divide(n){
+    $('split').value=n
+    const t=$('split').value+'%'
+    frame.style.setProperty('--cut',t)
+    $('percent').textContent=t
+  }
+  function setWipe(value){
+    wipe=value&&modes[mode].length===2
+    frame.classList.toggle('wiping',wipe)
+    $('wipe').setAttribute('aria-pressed',String(wipe))
+    $('wipe').disabled=modes[mode].length!==2
+    $('slide').hidden=!wipe
+    updateZoom()
+  }
+  async function show(i,nextMode){
+    const id=++generation
+    i=(i+book.length)%book.length
+    const changed=index!==i
+    index=i
+    mode=nextMode
+    const view=book[i],ids=modes[mode]
+    const addr=hash(view.name,mode)
+    if(location.hash!==addr)history.replaceState(null,'',addr)
+    document.title=view.caption+' · HMS Victory'
+    held=null
+    delete main.dataset.ready
+    $('status').textContent='Loading photographs…'
+    $('status').hidden=false
+    shots.value=view.name
+    select.value=mode
+    $('number').textContent=pad(i+1)+'   /   '+book.length+'     ·     '+(stats.sea?'WebGPU':places[view.zone])+'     /     '+names[view.folder]
+    $('caption').textContent=view.caption
+    const settings=stats.sea?pad(Math.floor(view.weather.time/60))+':'+pad(view.weather.time%60)+' ship time   ·   '+view.weather.wind+' kn wind':view.panorama?'360° opening view':view.lens+' mm'
+    $('lens').textContent=settings+'   ·   '+view.fov.toFixed(1)+'° vertical   ·   '+(stats.sea?'World':'Ship')+' metres  ('+view.eye.map(v=>v.toFixed(2)).join(', ')+')'
+    $('reader').hidden=!view.panorama
+    if(view.panorama)$('reader').href='../Turn/'+view.key+'.html'
+    else $('reader').removeAttribute('href')
+    $('look').textContent=focus[view.name]||notes[view.folder]
+    $('light').textContent=describe(view)
+    $('shorts').replaceChildren()
+    for(const [name,caption] of shortcuts){
+      const link=make('a',view.name===name?'active':'',caption)
+      link.href=hash(name,mode)
+      $('shorts').append(link)
+    }
+    frame.replaceChildren()
+    frame.style.setProperty('--n',ids.length)
+    frame.toggleAttribute('data-three',ids.length===3)
+    const waiting=[]
+    for(const kind of ids){
+      const [file,record,w]=view.paths[kind]
+      const fig=make('figure'),label=make('figcaption','credit'),viewport=make('div','viewport')
+      const img=picture(view,kind)
+      const raw=make('a','',w+' × '+(w*9/16)+' ↗')
+      raw.href='../'+file
+      raw.setAttribute('aria-label',titles[kind]+' image at full size')
+      const data=make('a','','Record')
+      data.href='../'+record
+      data.setAttribute('aria-label',titles[kind]+' capture record')
+      label.append(make('h2','',titles[kind]),raw,data)
+      viewport.append(img)
+      fig.append(label,viewport)
+      frame.append(fig)
+      waiting.push(img.decode())
+    }
+    if(changed)scale(1)
+    setWipe(wipe)
+    try{
+      await Promise.all(waiting)
+      if(id!==generation)return
+      for(const p of frame.querySelectorAll('img')){
+        if(p.naturalWidth!==view.paths[p.dataset.kind][2]||p.naturalWidth/p.naturalHeight!==16/9)throw Error('Incorrect image dimensions')
+      }
+      $('status').hidden=true
+      main.dataset.ready='yes'
+    } catch(e){
+      if(id===generation)$('status').textContent='Could not open this pair. Check the image links above.'
+    }
+  }
+  function load(){
+    const [key,id]=location.hash.slice(1).split('/')
+    const i=book.findIndex(f=>f.name===key)
+    if(key==='method'){
+      $('method').open=true
+      if(index>=0)return
+    }
+    show(Math.max(i,0),[...select.options].some(o=>o.value===id)?id:'pair')
+  }
+  window.addEventListener('hashchange',load)
+  $('prev').onclick=()=>show(index-1,mode)
+  $('next').onclick=()=>show(index+1,mode)
+  select.onchange=()=>show(index,select.value)
+  shots.onchange=()=>show(book.findIndex(x=>x.name===shots.value),mode)
+  $('wipe').onclick=()=>setWipe(!wipe)
+  $('split').oninput=e=>divide(e.target.value)
+  for(const [id,z] of [['fit',1],['twice',2],['four',4]])$(id).onclick=()=>scale(z)
+  frame.onpointerdown=e=>{
+    if(!e.isPrimary||e.button!==0||!e.target.matches('.viewport')||!main.dataset.ready)return
+    const r=e.target.getBoundingClientRect()
+    held={x:e.clientX,y:e.clientY,dx,dy,r,id:e.pointerId}
+    frame.setPointerCapture(e.pointerId)
+    if(wipe&&zoom===1)divide(100*(e.clientX-r.x)/r.width)
+  }
+  frame.onpointermove=e=>{
+    if(!held||held.id!==e.pointerId)return
+    const {r}=held
+    if(zoom>1){
+      dx=held.dx+(e.clientX-held.x)/r.width
+      dy=held.dy+(e.clientY-held.y)/r.height
+      updateZoom()
+    }else if(wipe)divide(100*(e.clientX-r.x)/r.width)
+  }
+  frame.onpointerup=e=>{
+    if(!held||held.id!==e.pointerId)return
+    const {r,x,y}=held
+    if(!(wipe&&zoom===1)&&Math.hypot(e.clientX-x,e.clientY-y)<4)scale(zoom===1?2:1,(x-r.x)/r.width,(y-r.y)/r.height)
+    held=null
+  }
+  frame.onpointercancel=()=>{held=null}
+  document.addEventListener('keydown',e=>{
+    if(e.target.matches('input,select')||e.ctrlKey||e.metaKey||e.altKey)return
+    if(e.key==='ArrowLeft')show(index-1,mode)
+    else if(e.key==='ArrowRight')show(index+1,mode)
+    else if(e.key==='Escape'){scale(1);setWipe(false)}
+    else return
+    e.preventDefault()
+  })
+  load()
+}
+const layout=new URLSearchParams(location.search).get('sheet')
+if(layout==='pair'||layout==='trio')sheet(layout)
+else gallery()
+</script></body></html>

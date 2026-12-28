@@ -1,0 +1,35 @@
+[
+  {
+    "groups": [[["Prints","firstlight","First light on the canvas"]]]
+  },
+  {
+    "title": "The morning watch",
+    "medium": "I  /  WebGPU",
+    "note": "From the first trace of light on the water to a full view of the ship under sail. The wind is steady at 24 knots throughout these studies.",
+    "groups": [
+      [["Prints","low","Before sunrise"],["Prints","rouse","A change of colour in the sky"]],
+      [["Prints","horizon","The port broadside"]]
+    ]
+  },
+  {
+    "title": "Under way",
+    "medium": "II  /  WebGPU",
+    "note": "Look across the yards and down to the deck, then follow the water at the stem and the trail of broken foam astern.",
+    "groups": [
+      [["Prints","mainyard","Across the rigging"]],
+      [["Prints","course","Along the channels"],["Prints","stays","The stays and shrouds"]],
+      [["Prints","headsea","Meeting the swell"]],
+      [["Prints","stream","In the ship’s wake"]]
+    ]
+  },
+  {
+    "title": "Last light",
+    "medium": "III  /  WebGPU",
+    "note": "As the sun drops, shadows cross the sails and the colour drains from the stern. Light catches the edges of the small panes beneath the three lanterns.",
+    "groups": [
+      [["Prints","evening","Sunlight through the sails"]],
+      [["Prints","sternway","Under the counter"],["Prints","watchfire","The starboard quarter"]],
+      [["Prints","glass","At dusk"]]
+    ]
+  }
+]

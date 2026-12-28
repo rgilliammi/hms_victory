@@ -191,6 +191,10 @@ export function photoMode(app, post, optics, anchor, temporal) {
         camera.setViewOffset(j.width, j.height, x, y, j.width, j.height)
       }
       camera.updateProjectionMatrix()
+      if (app.ship?.updateCasters) {
+        app.ship.passage.step(camera, app.cutOn)
+        app.ship.updateCasters(app.sun, true)
+      }
       optics?.tick(
         'photo-' + canvas.width + '-' + canvas.height + '-' + camera.zoom + '-' + fields.light.value
       )

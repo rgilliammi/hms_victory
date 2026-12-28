@@ -159,6 +159,7 @@ async function sightlines(mode) {
     if (
       !o.isMesh ||
       !o.layers.mask ||
+      o.userData.drawOnly ||
       ['Visibility bounds', 'Sun proxy'].includes(o.name) ||
       o.material?.transparent ||
       o.material?.colorWrite === false ||

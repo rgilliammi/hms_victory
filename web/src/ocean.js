@@ -1309,8 +1309,8 @@ export function makeOcean() {
       ).mul(smoothstep(0.03, 0.25, white)),
       // Foam the ship makes: what the wake maps hold, and the wash and lip against the hull.
       made = wk.x
-        .add(wash.mul(0.45))
-        .add(breaker.mul(0.36).mul(smoothstep(0.02, 0.38, length(s)).mul(0.64).add(0.64)))
+        .add(wash.mul(0.59))
+        .add(breaker.mul(0.43).mul(smoothstep(0.02, 0.38, length(s)).mul(0.64).add(0.64)))
         .add(lipStrength.mul(0.26))
         .mul(mix(1, smoothstep(-0.025, 0.18, ed), smoothstep(-31, -28, loc.x).mul(smoothstep(29, 26, loc.x))))
         .clamp(0, 1),
@@ -1341,7 +1341,7 @@ export function makeOcean() {
       cov = qa.has('relief') ? float(0) : broken.add(broken.oneMinus().mul(spray)),
       // Air under the surface is seen through it: light scattered back up,
       // strongest looking straight down and lost in the reflection at a low angle.
-      bub = clamp(wk.y.sqrt().mul(BED).add(ff.mul(0.09)), 0, 0.72).mul(F.oneMinus())
+      bub = clamp(wk.y.sqrt().mul(BED).add(ff.mul(0.106)), 0, 0.72).mul(F.oneMinus())
     c.addAssign(
       mix(teal, BUBBLE, smoothstep(0.02, 0.3, wk.y))
         .mul(amb.add(sunK.mul(0.3)))

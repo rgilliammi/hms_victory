@@ -2,6 +2,8 @@ import * as T from 'three/webgpu'
 import { workshop } from './battery.js'
 import { components, replaceParts } from './components.js'
 import { dial } from './details.js'
+import { helmStands, leadSeat, tillerLine } from './steering.js'
+import { bindRolls, poopFalls } from './poop.js'
 const V = (...p) => new T.Vector3(...p),
   pi = Math.PI,
   tau = pi * 2
@@ -81,7 +83,8 @@ export function weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, lin
       Math.abs(b.size[2] - 1.8) < 0.002
   )
   if (lid) box(-13.1, 9.192, 0, 0.68, 0.076, 1.8, [0.13, 0.045, 0.02], 'wood', 0.009)
-  replaceParts(wood, lid ? [...pins, lid] : pins, () => true)
+  const posts = helmStands(woods, J.wheel, shop, deckY)
+  replaceParts(wood, [...pins, ...posts, ...(lid ? [lid] : [])], () => true)
   for (const x of [-20.9, -18.5, -4.4, -2, 20, 22.4]) {
     const list = pins.filter((b) => Math.abs(b.mid[0] - x) < 0.01).sort((a, b) => a.mid[2] - b.mid[2])
     const falls = []
@@ -496,10 +499,13 @@ export function weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, lin
     }
   }
   // Tiller rope leads to paired deck fairleads from the rotating drum.
+  const tiller = new T.Mesh(tillerLine(J.wheel, deckY), M.cloth)
+  tiller.name = 'Tiller rope'
+  tiller.castShadow = tiller.receiveShadow = true
+  body.add(tiller)
   for (const s of [-1, 1]) {
-    const x = -15.1 + s * 0.309,
-      z = s * 0.18,
-      y = deckY(x, 7.25, z)
+    const [x, z] = leadSeat(J.wheel, s)
+    const y = deckY(x, 7.25, z)
     turn(
       x,
       y,
@@ -510,11 +516,13 @@ export function weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, lin
         [0.086, 0.034],
         [0.06, 0.051],
         [0.055, 0.071],
-        [0.024, 0.071],
+        [0.03, 0.069],
+        [0.026, 0.063],
+        [0.026, 0],
       ],
       brass
     )
-    rod(V(x, y + 0.023, z), V(x, 9.105, z), 0.022, hemp, 'cloth')
+    ring(V(x, y + 0.032, z), Y, 0.084, 0.005, iron)
   }
   // Lamp hooks under the poop overhang. The lanterns use the ship's existing flame shader.
   for (const side of [-1, 1]) {
@@ -706,6 +714,8 @@ export function weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, lin
       line([v, V(v.x, v.y - 0.086, side * 1.005), V(v.x, v.y - 0.087, side * 0.968)], 0.005, hemp, 'cloth', 8)
     }
   // Iron hammock cranes with lashings at the top and through bolts at the foot.
+  stats.rolls = bindRolls(get(M.cloth), add)
+  stats.poop = poopFalls(F, woods, deckY, { rod, line, ring })
   const cranes = components(metal).filter(
     (b) => b.faces.length === 56 && Math.abs(b.size[1] - 0.773) < 0.005 && Math.abs(b.mid[2]) > 4
   )
@@ -714,8 +724,16 @@ export function weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, lin
       s = Math.sign(z)
     for (const d of [-1, 1]) {
       const p = V(x, y + 0.377, z + d * 0.305)
-      for (let i = -2; i <= 2; i++)
-        ring(p.clone().add(V(0.017 * i, 0, 0)), X, 0.031, 0.009, pale, 'cloth', 14)
+      if (x < -16.7) {
+        // A black eye carries the headrope between paired seizings (07-03).
+        p.y -= 0.01
+        ring(p, X, 0.043, 0.013, black, 'metal', 18)
+        for (const dx of [-0.053, -0.036, 0.036, 0.053])
+          ring(p.clone().add(V(dx, 0, 0)), X, 0.029, 0.009, pale, 'cloth', 14)
+      } else {
+        for (let i = -2; i <= 2; i++)
+          ring(p.clone().add(V(0.017 * i, 0, 0)), X, 0.031, 0.009, pale, 'cloth', 14)
+      }
       stats.lashings++
     }
     // Inboard plate and strengthening strap down the face of the bulwark.

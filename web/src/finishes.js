@@ -2,17 +2,17 @@
 // wetness, then modulate the response with the same grain that drives relief.
 // [dry roughness, grain contrast, relief multiplier, local reflection strength]
 export const finishes = {
-  scrubbedOak: [0.64, 0.28, 1.16, 0.8],
-  wornOak: [0.41, 0.31, 1.22, 2.1],
+  scrubbedOak: [0.68, 0.23, 1.16, 0.8],
+  wornOak: [0.45, 0.29, 1.32, 1.8],
   joinery: [0.53, 0.26, 1.1, 1.1],
   varnish: [0.28, 0.18, 0.77, 1.9],
-  gunStock: [0.51, 0.35, 1.34, 1.15],
+  gunStock: [0.58, 0.1, 0.8, 1.15],
   truck: [0.65, 0.26, 1.13, 0.7],
   grating: [0.73, 0.24, 1.22, 0.32],
   barrel: [0.71, 0.24, 1.25, 0.47],
-  oilPaint: [0.46, 0.16, 0.9, 1.22],
-  whitewash: [0.8, 0.12, 1.32, 0.28],
-  topsides: [0.43, 0.22, 1.12, 0],
+  oilPaint: [0.46, 0.09, 1.15, 1.22],
+  whitewash: [0.7, 0.04, 1.32, 0.28],
+  topsides: [0.43, 0.07, 1.12, 0],
   gilding: [0.32, 0.12, 0.8, 1.32],
   copper: [0.45, 0.2, 1.12, 0],
   castIron: [0.41, 0.17, 1.16, 1.84],

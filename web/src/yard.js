@@ -1,10 +1,12 @@
 import { packTransport } from './probeLayout.js'
+import { hangingKnee } from './framing.js'
 import { transport } from './transport.js'
 import { apertures } from './apertures.js'
 import { channels } from './texels.js'
 import { fairRun, lineHold } from './trim.js'
 import { trophies, planking, windowSeats, turnery } from './applied.js'
 import * as T from 'three/webgpu'
+import { paneTexture } from './paneTexture.js'
 import {
   attribute,
   modelWorldMatrixInverse,
@@ -24,7 +26,6 @@ import {
   sin,
   smoothstep,
   screenUV,
-  viewportSharedTexture,
   positionGeometry,
   uv,
   normalMap,
@@ -34,8 +35,12 @@ import { workshop } from './battery.js'
 import { S } from './sky.js'
 import data from './materials/yard.json'
 import probes from './materials/probes.bin?url'
+import interior from './materials/interior.bin?url'
+import occlusion from './materials/occlusion.bin?url'
+import lights from './materials/pointLights.json'
 import worn from './materials/rough_wood_Diffuse.jpg'
 import sawn from './materials/sawn.webp'
+import stroke from './materials/brush.png'
 import oak from './materials/oak_veneer_01_Diffuse.jpg'
 import stock from './materials/fine_grained_wood_Diffuse.jpg'
 import relief from './materials/carving.png'
@@ -45,20 +50,36 @@ export async function yardMaps(load) {
   // Extract each data map as it arrives. No full RGB copy is needed after
   // decoding. The two cabin woods use the source green channel for grain.
   const scalar = (url, mode) => load(url).then((t) => channels(T, t, mode))
-  const [wood, detail, veneer, heart, carving, rooms, bytes] = await Promise.all([
+  const compressed = (url) =>
+    fetch(url).then((r) => {
+      if (!r.ok) throw Error('Missing inboard lighting')
+      return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+    })
+  const [wood, detail, brush, veneer, heart, carving, rooms, bytes, volume, shadows] = await Promise.all([
     load(worn, 'boards'),
     load(sawn),
+    load(stroke),
     scalar(oak, 'green'),
     scalar(stock, 'green'),
     load(relief),
     transport(T),
     fetch(probes).then((r) => r.arrayBuffer()),
+    compressed(interior),
+    compressed(occlusion),
   ])
   if (bytes.byteLength !== 320 * 80 * 100 * 4) throw Error('Light probe grid size')
-  const field = new T.Data3DTexture(packTransport(new Uint8Array(bytes), rooms), 320, 80, 180)
+  if (volume.byteLength !== 320 * 80 * 300 * 4) throw Error('Ambient cube grid size')
+  const slice = 320 * 80 * 4
+  const depth = 480 + lights.length * 4
+  if (shadows.byteLength !== (depth - 480) * slice) throw Error('Lamp shadow grid size')
+  const data = new Uint8Array(slice * depth)
+  data.set(packTransport(new Uint8Array(bytes), rooms))
+  data.set(new Uint8Array(volume), slice * 180)
+  data.set(new Uint8Array(shadows), slice * 480)
+  const field = new T.Data3DTexture(data, 320, 80, depth)
   field.minFilter = field.magFilter = T.LinearFilter
   field.needsUpdate = true
-  return { wood, detail, veneer, heart, carving, field }
+  return { wood, detail, brush, veneer, heart, carving, field }
 }
 export function irradiance(field, p, n) {
   const q = p.add(n.mul(0.119))
@@ -66,8 +87,8 @@ export function irradiance(field, p, n) {
     field,
     q.xzy
       .add(vec3(33, 8, 7))
-      .div(vec3(64, 16, 36))
-      .min(vec3(1, 1, 99.5 / 180))
+      .div(vec3(64, 16, field.image.depth / 5))
+      .min(vec3(1, 1, 99.5 / field.image.depth))
   ).level(0)
   return sample.mul(sample)
 }
@@ -166,7 +187,7 @@ function openStern(g, sides) {
   return joined.position.length / 3 - pos.count
 }
 
-function glazing(body, node, M, mask, shop, stats, deckY) {
+function glazing(body, node, M, mask, shop, stats, deckY, lamps) {
   const outside = node.Static_outside.children,
     inside = node.Static_inside.children
   const paint = outside.find((o) => o.material === M.paint).geometry
@@ -314,15 +335,15 @@ function glazing(body, node, M, mask, shop, stats, deckY) {
   const fresnel = frontR.mul(2).div(frontR.add(1))
   const pathLength = cosine.mul(cosine).mul(0.433).add(0.567).sqrt().reciprocal()
   const offset = vec2(crossWave, wave).mul(pathLength).mul(0.054)
-  const transmitted = viewportSharedTexture(screenUV.add(offset).clamp(0.001, 0.999)).rgb.mul(
+  // The cabin screen stands at arm's length. A strong bend tore its glazing bars.
+  const nearOffset = offset.mul(0.09)
+  const transmitted = paneTexture(screenUV.add(nearOffset).clamp(0.001, 0.999)).rgb.mul(
     pow(vec3(0.83, 0.957, 0.925), vec3(pathLength))
   )
   // Keep the striae below the width of the glazing bars as the
   // window recedes. Each raked sash samples a different strip of sky.
   const scale = positionWorld.sub(cameraPosition).length().max(5)
-  const behind = viewportSharedTexture(
-    screenUV.add(offset.mul(scale.reciprocal().mul(4))).clamp(0.001, 0.999)
-  ).rgb
+  const behind = paneTexture(screenUV.add(offset.mul(scale.reciprocal().mul(4))).clamp(0.001, 0.999)).rgb
   const head = smoothstep(0.74, 1, uv().y)
   const lean = uv().x
   const band = ray.y.add(lean)
@@ -330,8 +351,27 @@ function glazing(body, node, M, mask, shop, stats, deckY) {
   const reflectionLight = mix(vec3(0.028, 0.044, 0.063), sky.mul(0.76), smoothstep(-0.028, 0.057, band))
     .mul(S.day)
     .mul(head.mul(-0.47).add(1))
+  // Look through the pane into the cabin. The warm lobe follows the line
+  // of sight to a real table light. Keep the dark mullions and shut screens.
+  const through = (centre) => {
+    const d = p.sub(centre)
+    const depth = dot(d, shipEye)
+    const miss = d.sub(shipEye.mul(depth))
+    return smoothstep(0.21, 1.07, depth)
+      .mul(smoothstep(2.62, 0.6, d.y.abs()))
+      .div(dot(miss, miss).mul(1.38).add(0.32))
+  }
+  const wick = through(vec3(-26.4, 7.99, -1.9))
+    .add(through(vec3(-27.3, 10.1, 0.3)))
+    .add(through(vec3(-25.35, 5.54, 0)))
+    .mul(lamps)
+    .mul(outsideLook)
+    .mul(S.night)
   mat.colorNode = mix(
-    behind.mul(pow(vec3(0.906, 0.949, 0.928), vec3(pathLength))).mul(outsideLook.mul(-0.71).add(1)),
+    behind
+      .mul(pow(vec3(0.906, 0.949, 0.928), vec3(pathLength)))
+      .mul(outsideLook.mul(-0.45).add(1))
+      .add(vec3(0.175, 0.065, 0.016).mul(wick)),
     reflectionLight,
     fresnel
   )
@@ -366,8 +406,12 @@ function glazing(body, node, M, mask, shop, stats, deckY) {
   stats.lights = outer.length
 }
 
-function knees(node, M, shop, stats) {
+function knees(node, M, shop, stats, liningAt) {
   const g = node.Static_inside.children.find((o) => o.material === M.paint).geometry
+  const tables = node.Static_inside.children
+    .filter((o) => o.material === M.deck && o.geometry.index)
+    .flatMap((o) => components(o.geometry, (r) => Math.abs(r - 0.65) < 0.012))
+    .filter((b) => b.size.every((v, i) => Math.abs(v - [0.62, 0.04, 2][i]) < 0.002))
   const list = components(g),
     [vertices, faces] = data.knee
   const metal = [0.071, 0.061, 0.047],
@@ -386,6 +430,10 @@ function knees(node, M, shop, stats) {
       (Math.abs(h - 1.01) > 0.003 && (h < 0.257 || h > 0.305))
     )
       return false
+    if (hangingKnee(b, shop, liningAt, tables)) {
+      stats.knees++
+      return true
+    }
     const side = Math.sign(z),
       top = b.hi[1],
       start = Math.min(Math.abs(b.lo[2]), Math.abs(b.hi[2])) + 1
@@ -536,7 +584,7 @@ function lay(body, ropes, M, stats) {
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
   }
 }
-export function finishYard(node, M, body, mask, maps, ropes, deckY, desk) {
+export function finishYard(node, M, body, mask, maps, ropes, deckY, desk, liningAt, lamps) {
   const shop = workshop(),
     stats = {}
   fairBody(node, M, stats)
@@ -550,9 +598,9 @@ export function finishYard(node, M, body, mask, maps, ropes, deckY, desk) {
   cooperage(node, M, shop, stats, deckY)
   chairs(node, M, shop, stats)
   valance(shop)
-  const press = ornaments(body, M, shop, stats)
-  knees(node, M, shop, stats)
-  glazing(body, node, M, mask, shop, stats, deckY)
+  const press = ornaments(body, M, shop, stats, deckY)
+  knees(node, M, shop, stats, liningAt)
+  glazing(body, node, M, mask, shop, stats, deckY, lamps)
   reliefs(body, mask, maps)
   for (const [type, g] of shop.finish()) {
     const mesh = new T.Mesh(g, M[type])
@@ -572,7 +620,7 @@ export function finishYard(node, M, body, mask, maps, ropes, deckY, desk) {
   }
 }
 
-function ornaments(body, M, shop, stats) {
+function ornaments(body, M, shop, stats, deckY) {
   const mahogany = [0.144, 0.044, 0.017],
     brass = [0.52, 0.293, 0.082],
     iron = [0.046, 0.04, 0.036],
@@ -696,12 +744,12 @@ function ornaments(body, M, shop, stats) {
     door.add(mesh)
   }
   body.add(door)
-  // Wainscot catches on the cubicles.
+  // Land the pull beside the new bolt on each leaf's lower rail.
   for (const s of [-1, 1])
     for (let i = 0; i < 4; i++) {
-      const X = -18.825 + i * 2.1,
-        Y = -0.48,
-        Z = s * 2.539
+      const X = -18.825 + i * 2.1 - 0.211,
+        Y = deckY(X, -1.75, 2.54) + 0.917,
+        Z = s * 2.51
       box(X, Y, Z, 0.126, 0.046, 0.07, iron)
       knob(X, Y, Z - 0.047 * s, 0.023, brass)
     }
