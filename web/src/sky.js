@@ -45,7 +45,7 @@ import {
   clamp,
   select,
 } from 'three/tsl'
-import { setHaze, skyMaps, trans, SW, SH } from './atmos.js'
+import { SEA_AIR, aerosolPhase as PH, setHaze, skyMaps, trans, SW, SH } from './atmos.js'
 const C = (r, g, b) => new THREE.Color(r, g, b),
   V2 = () => new THREE.Vector2()
 export const S = {
@@ -68,6 +68,11 @@ export const S = {
   over: uniform(0),
   disc: uniform(1),
   fade: uniform(0),
+  // Local exposure for the view out of a dark deck. Below decks the whole
+  // frame is exposed for the timber, which would wash the sea and sky to
+  // white. They are drawn darker by this factor, as an eye or a graded
+  // photograph holds a bright window. 1 on the open deck.
+  eye: uniform(1),
   offA: uniform(V2()),
   offB: uniform(V2()),
   offW: uniform(V2()),
@@ -92,14 +97,9 @@ const lut = () => {
   mapM = lut(),
   fR = new Float32Array(SW * SH * 4),
   fM = new Float32Array(SW * SH * 4)
-const PH = (c) => {
-  const g = 0.78,
-    g2 = g * g
-  return ((3 / (8 * Math.PI)) * (1 - g2) * (1 + c * c)) / ((2 + g2) * Math.pow(1 + g2 - 2 * g * c, 1.5))
-}
 export let light = 1 // how bright the scene is, for the eye to settle to
 export function setSun(el, cover, azimuth = SUN_AZ) {
-  setHaze(1.5)
+  setHaze(SEA_AIR)
   const s = Math.sin((el * Math.PI) / 180),
     k = THREE.MathUtils,
     g = Math.max(0, cover - 1)
@@ -729,6 +729,7 @@ export function makeSky(env) {
     }
     return mix(c, S.hor.mul(vec3(0.05, 0.16, 0.2)).mul(exp(d.y.mul(2.4))), smoothstep(0.0, -0.012, d.y)) // below the horizon: the deep, seen through a cutaway
   })()
+  if (!env) m.colorNode = m.colorNode.mul(S.eye)
   const s = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), m)
   s.scale.setScalar(26000)
   s.frustumCulled = false

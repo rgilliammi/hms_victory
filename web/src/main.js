@@ -51,6 +51,8 @@ import { squall, profile, rendererMenu, readWeather, setWeather } from './settin
 import { qa } from './qa.js'
 const $ = (s) => document.querySelector(s),
   D = Math.PI / 180,
+  // Share of the indoor exposure gain withheld from the sea and sky.
+  EYE_HOLD = 0.75,
   V = (x, y, z) => new THREE.Vector3(x, y, z),
   calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 function fail(message, graphics = false) {
@@ -1662,7 +1664,10 @@ async function boot() {
     const deepD = under && ['ORL', 'HOLD'].includes(fp.deck) ? 1 : 0,
       cutE = app.cutOn && !fp.on ? 1.25 : 1
     exposure = exposure ? exposure * Math.pow(expoWant / exposure, 1 - Math.exp(-dt * 3.2)) : expoWant // the eye takes a moment to settle
-    renderer.toneMappingExposure = exposure * cutE * (1 + inside * (S.day.value * (0.98 + deepD * 1.18)))
+    const indoors = 1 + inside * (S.day.value * (0.98 + deepD * 1.18))
+    renderer.toneMappingExposure = exposure * cutE * indoors
+    // Hold back most of the indoor gain on the sea and sky seen from below.
+    S.eye.value = indoors ** -EYE_HOLD
     sun.position.copy(ship.root.position).addScaledVector(S.light.value, 160)
     sun.position.y += 9
     sun.target.position.copy(ship.root.position)

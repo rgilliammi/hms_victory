@@ -185,6 +185,8 @@ After a production build, `node qa/sea-matrix.mjs ../../matrix` captures 36 fram
 
 The underway harness selects its studies with `?qa=` switches on the development server. The switches and readbacks are defined in `src/qa.js`, `src/ocean.js` and `src/main.js`. Production builds ignore them. Add a new switch there when a study needs one. Do not patch source text from a harness.
 
+`npm test` also checks the atmosphere's direct sun and sky light against measured clear-sky daylight in `qa/daylight-test.mjs`. On the development server, `?waterDebug=white` draws the sea white where foam covers at least 0.4 of the surface, for counting whitecap coverage from above.
+
 ## Capture storage
 
 Give the underway and browser survey scripts a fresh folder under one existing scratch parent outside Git. Each run creates a zero-byte marker named `.victory-capture`. The writer counts files directly in marked sibling folders at startup and adds each new write. Run captures sequentially. The default shared limit is 512 MiB with 1 GiB of free space reserved. Review the old runs if the writer stops, including partial runs. It never deletes earlier captures.

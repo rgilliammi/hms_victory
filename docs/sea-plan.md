@@ -89,7 +89,7 @@ Work in this order. Each phase ends on both renderers or records why portable wa
 
 **Exit:** toward the sun at 3° and 15°, troughs keep the body colour and crests carry the glitter. Away from the sun the sea is unchanged in tone. The far sea converges to a sheen without shimmer in motion.
 
-**Status:** done on desktop except discrete glints and a check in motion. The roughness formula, both distance ramps, the low-sun halo and the 0.47 gain are gone from [ocean.js](../web/src/ocean.js).
+**Status:** done on desktop. The roughness formula, both distance ramps, the low-sun halo and the 0.47 gain are gone from [ocean.js](../web/src/ocean.js).
 
 - Slope variance per pixel comes from the spectrum, not from new textures. The sea material is close to the limit of 16 sampled textures, so [spectrum.js](../web/src/spectrum.js) tabulates the slope variance each patch loses at each mip level and the shader reads the table by filter footprint. This is the average for the sea state and does not vary from place to place. The table is split into slopes along the wind and across it, and the sun term uses both, so glitter is wider along the wind. In the matrix the split changes the frames very little.
 - Ripples the patches cannot hold are added from Cox and Munk, 0.00316 U along the wind and 0.003 + 0.00192 U across it, less what the spectrum carries on each axis. Below about 6 kn the spectrum with its swell already exceeds the measured slope along the wind, so no ripple is added there.
@@ -99,7 +99,9 @@ Work in this order. Each phase ends on both renderers or records why portable wa
 - At 29 kn under a 40° sun the glitter is now a broad pale sheet across much of the near sea. That follows from the measured slopes, but it has less sparkle than before and waits on the glints below.
 - Checks with the final shader: lint, build, 62 Node tests, the four smoke tests, the underway quick, tow, flood and crossing studies and the 36-frame matrix all pass. Stills of the distant sea show no speckle. Shimmer in motion has not been measured. A first attempt at fixed-step frames spaced them too far apart to judge.
 
-**Glints, researched and not started.** The published glint methods cost several hundred shader operations per pixel or need a lookup texture, so the plan is a small routine of our own after Zirr and Kaplanyan 2016 and Deliot and Belcour 2023.
+**Glints, done.** In [ocean.js](../web/src/ocean.js) as described below, at 150 facets per m², set by eye. A clip at 14 kn shows frames that follow one another without boiling, and the far sea changes least from frame to frame. The cost has not been measured.
+
+**Glints as researched.** The published glint methods cost several hundred shader operations per pixel or need a lookup texture, so the plan is a small routine of our own after Zirr and Kaplanyan 2016 and Deliot and Belcour 2023.
 
 - Multiply the smooth sun term by k / λ. λ is the expected number of glinting facets in a cell, cell area × facet density × the slope probability already computed. k is a random count with that mean. The average stays equal to the smooth lobe, and the far sea turns smooth as λ grows.
 - Cells are fixed to the undisplaced water in metres, never to the screen. Cell size follows the pixel footprint, with two neighbouring sizes blended.
@@ -113,6 +115,13 @@ Work in this order. Each phase ends on both renderers or records why portable wa
 - Derive sun colour, sun irradiance and sky irradiance from the existing scattering tables in [atmos.js](../web/src/atmos.js) so that the sun-to-sky ratio comes out near 4 to 5 at high sun and near 9 late in the day. Put the result on one scale shared by the ship, the sea and the interiors.
 - Set exposure from one metered value. Replace the indoor multiplier with separate indoor and outdoor metering and a local compression of blurred log-luminance, so a port shows a sea that is bright but not white.
 - This phase also decides the interior balance. Re-run the gun-bay captures and retire the fixed floors that keep 32 to 48% of daylight with every port shut.
+
+**Status:** partly done on desktop.
+
+- Done: the aerosol load. The model ran at an optical depth of 0.008. At that value the sky gave half the measured light and sunlit ground was 9.8 times its shadow at a 40° sun. `SEA_AIR` in [atmos.js](../web/src/atmos.js) now sets 0.075. Direct sun and sky light then match the measured fits within 12% and 25% from 15° to 40°, and [daylight-test.mjs](../web/qa/daylight-test.mjs) holds them there. The sky is brighter, the sun has a wide aureole and the sunset is softer and dimmer. This changes every outdoor view and is one constant to revert.
+- Done: local exposure, by a simpler route than the bilateral grid below. Below decks the sea and sky are drawn darker by three quarters of the indoor exposure gain (`S.eye` in [sky.js](../web/src/sky.js)). It costs nothing and cannot halo. It does not hold back sunlit timber seen through a port or the sun patch on the deck.
+- Result: the sea through the entry port gained little colour, 0.25 to 0.28 against 0.47 from outside at a 15° sun behind the camera. Most of the pallor is the grazing view toward the horizon, which exposure cannot change.
+- Not done: exposure from EV100, the audit of the ship's own ambient weights against the sky's true irradiance, the fixed light floors below decks and any change to the portable renderer.
 
 **Research for this phase.** [atmos.js](../web/src/atmos.js) already follows Hillaire 2020 on the CPU, so the model stays. The work is to check it and put its output on one scale.
 
@@ -153,6 +162,14 @@ Work in this order. Each phase ends on both renderers or records why portable wa
 - Wakes feed the same coverage and roughness inputs. Remove the stacked noise lookups they replace.
 
 **Exit:** measured coverage tracks the table. Foam does not swim with the camera or pop on a wind change.
+
+**Status:** whitecap coverage done on desktop. The rest is not started.
+
+- Foam now reaches full strength eight times as fast once a crest folds past its threshold, so whitecaps are hard-edged and sit on the crests.
+- The threshold is a table by wind speed, solved so that the fraction of sea under foam seen from above follows Monahan from 19 to 38 kn. Measured with the dev-only `?waterDebug=white` view, which counts pixels where foam covers at least 0.4 of the surface. Coverage was 0.7, 3.0, 1.9, 5.9 and 12.2% at 19, 25, 29, 33 and 38 kn against 0.9, 2.3, 3.9, 6.0 and 9.7%. Single runs vary by about a factor of two.
+- Raising the threshold alone is the wrong lever. It spreads a thin sheet of foam over the whole sea, which a paused frame shows as a white ocean.
+- Below about 12 kn there are no whitecaps. An older gate on foam amount removes them.
+- A paused view shows only the foam of that instant, without the trails a running sea leaves.
 
 ### 6. The ship in the sea
 

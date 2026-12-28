@@ -8,7 +8,12 @@ const Rg = 6360,
   ME = 4.44e-3,
   HR = 8,
   HM = 1.2
-let haze = 1.5
+// Aerosol load as a multiple of the reference continental value, whose
+// vertical optical depth is only 0.005. Sea air on a clear day is near 0.075.
+// At this value the direct sun and the light from the sky match the measured
+// fits in SERI TR-254-1703 between 15 and 40 degrees of sun.
+export const SEA_AIR = 14
+let haze = SEA_AIR
 const TW = 256,
   TH = 48,
   Tl = new Float32Array(TW * TH * 3),
@@ -150,6 +155,37 @@ function multi(h, m, o) {
     o[c] = (g(i, j) * (1 - a) + g(i + 1, j) * a) * (1 - b) + (g(i, j + 1) * (1 - a) + g(i + 1, j + 1) * a) * b
   }
   return o
+}
+// Aerosol phase function, Cornette and Shanks with g = 0.78.
+export const aerosolPhase = (c) => {
+  const g = 0.78,
+    g2 = g * g
+  return ((3 / (8 * Math.PI)) * (1 - g2) * (1 + c * c)) / ((2 + g2) * Math.pow(1 + g2 - 2 * g * c, 1.5))
+}
+// Daylight at sea level for a sun elevation in degrees, per unit of sunlight
+// outside the atmosphere: the direct beam, and the light from the whole sky
+// falling on a level surface.
+export function daylight(el) {
+  setHaze(haze)
+  const s = Math.sin((el * Math.PI) / 180),
+    cs = Math.cos((el * Math.PI) / 180),
+    A = new Float32Array(SW * SH * 4),
+    B = new Float32Array(SW * SH * 4),
+    sky = [0, 0, 0]
+  skyMaps(s, A, B, [1, 1, 1])
+  for (let j = 0; j < SH - 1; j++) {
+    const e0 = ((j / (SH - 1)) ** 2 * Math.PI) / 2,
+      e1 = (((j + 1) / (SH - 1)) ** 2 * Math.PI) / 2,
+      em = (e0 + e1) / 2,
+      solid = (Math.sin(e1) - Math.sin(e0)) * ((2 * Math.PI) / (SW - 1))
+    for (let i = 0; i < SW - 1; i++) {
+      const az = ((i + 0.5) / (SW - 1)) * Math.PI,
+        p = aerosolPhase(Math.sin(em) * s + Math.cos(em) * cs * Math.cos(az)),
+        q = (j * SW + i) * 4
+      for (let c = 0; c < 3; c++) sky[c] += (A[q + c] + B[q + c] * p) * Math.sin(em) * solid
+    }
+  }
+  return { sun: trans(0.02, s, [0, 0, 0]), sky }
 }
 export function setHaze(k) {
   if (k === haze && Tl[0]) return

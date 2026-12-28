@@ -41,6 +41,7 @@ import {
   length,
   select,
   log2,
+  exp2,
   texture,
   textureStore,
   attribute,
@@ -103,6 +104,13 @@ let revision = 0,
   moving = false,
   wait = 0,
   felt = NaN
+// Sun glints. Facets per square metre that can mirror the sun, set by eye:
+// no measured figure was checked. Finest cell in metres, redraws per second,
+// and the brightest a single glint may be as a multiple of the sun's colour.
+const GLINT_DENSITY = 150,
+  GLINT_CELL = 0.02,
+  GLINT_RATE = 10,
+  GLINT_CAP = 250
 // Slope variance lost at each mip of each patch. See spectrum.js.
 const lostSlope = uniformArray(Array.from(slopeTable), 'float')
 const windTerms = (U) => {
@@ -114,8 +122,33 @@ const windTerms = (U) => {
     Math.max(0, 0.003 + 0.00192 * U - seaSlope.crosswind)
   )
   for (let i = 0; i < slopeTable.length; i++) lostSlope.array[i] = slopeTable[i]
-  W.brk.value = Math.min(0.236, Math.max(0, U - 7) * 0.022)
+  let threshold = 0
+  for (let i = 1; i < BREAKING.length; i++) {
+    const [u0, b0] = BREAKING[i - 1],
+      [u1, b1] = BREAKING[i]
+    if (U >= u0) threshold = b0 + (b1 - b0) * Math.min(1, (U - u0) / (u1 - u0))
+  }
+  W.brk.value = breaking ?? threshold
 }
+// How fast foam reaches full strength once a crest folds past the threshold.
+const FOAM_ONSET = 8
+// Wind speed in m/s against whitecap threshold, solved so that the fraction
+// of sea covered by foam, seen from above, follows Monahan and
+// O'Muircheartaigh (1980), 3.84e-6 U^3.41, from 19 to 38 kn. Measured with
+// ?waterDebug=white. The threshold falls as wind rises because a rougher sea
+// folds more of its crests unaided.
+const BREAKING = [
+  [5, 0],
+  [7.2, 0.3],
+  [9.8, 0.27],
+  [12.9, 0.215],
+  [14.9, 0.2],
+  [17, 0.195],
+  [19.5, 0.176],
+  [26, 0.16],
+]
+// A capture may hold the whitecap threshold to find the value a wind needs.
+let breaking
 // Set the sea for the current wind and swell. An established sea appears at
 // once. Otherwise the waves grow or decay toward it in settle().
 export function rebuild(established = true) {
@@ -224,7 +257,7 @@ LS.forEach((L, c) =>
         F = foam.element(instanceIndex.add(c * NN))
       const nf = max(
         F.mul(exp(W.dt.mul(c === 0 ? -0.61 : c === 1 ? -1.12 : -2.4))),
-        clamp(float([0.682, 0.524, 0.34][c]).add(W.brk).sub(J).mul(2.6), 0, 1)
+        clamp(float([0.682, 0.524, 0.34][c]).add(W.brk).sub(J).mul(FOAM_ONSET), 0, 1)
       )
       F.assign(nf)
       const uv = uvec2(instanceIndex.mod(N), instanceIndex.div(N))
@@ -980,6 +1013,53 @@ export function makeOcean() {
       ),
       vh_ = max(dot(V, H), 0),
       Fs = float(0.02).add(pow(vh_.oneMinus(), 5).mul(0.98))
+    // The Gaussian is the average over many facets. A pixel near the eye
+    // holds only a few, so the sun there breaks into separate flashes. Count
+    // the facets that mirror the sun within a cell fixed to the water and
+    // scale the smooth term by count over expectation. The mean is unchanged
+    // and the far sea, with many facets per cell, stays smooth. After Zirr
+    // and Kaplanyan (2016) and Deliot and Belcour (2023), much reduced.
+    const sparkle = (() => {
+      const mixBits = (v0) => {
+        const v1 = v0.bitXor(v0.shiftRight(16)).mul(uint(0x7feb352d)),
+          v2 = v1.bitXor(v1.shiftRight(15)).mul(uint(0x846ca68b))
+        return v2.bitXor(v2.shiftRight(16))
+      }
+      const unit = (v) => float(v.shiftRight(8)).div(16777216)
+      const ax = vb.dFdx(),
+        ay = vb.dFdy(),
+        major = max(length(ax), length(ay)).max(1e-4),
+        minor = abs(ax.x.mul(ay.y).sub(ax.y.mul(ay.x))).div(major),
+        // Cell edge in metres as a power of two, never finer than GLINT_CELL.
+        size = log2(max(max(minor.mul(1.5), major.div(4)), GLINT_CELL)).toVar(),
+        coarse = floor(size)
+      const count = (up) => {
+        const edge = exp2(coarse.add(up)),
+          cell = floor(vb.div(edge)),
+          id = uint(int(cell.x))
+            .mul(uint(1597334677))
+            .bitXor(uint(int(cell.y)).mul(uint(3812015801)))
+            .add(uint(up * 747796405)),
+          // Each cell redraws ten times a second on its own phase.
+          slot = uint(int(floor(W.time.mul(GLINT_RATE).add(unit(mixBits(id)))))),
+          h = mixBits(id.bitXor(slot.mul(uint(2798796415)))),
+          h2 = mixBits(h.add(uint(0x9e3779b9))),
+          expected = edge.mul(edge).mul(GLINT_DENSITY).mul(density).max(1e-4),
+          any = exp(expected.negate()).oneMinus().max(1e-4),
+          mean = expected.div(any),
+          spread = sqrt(max(mean.mul(expected.add(1).sub(mean)), 0)),
+          // Sum of two uniform draws, scaled to unit variance.
+          draw = float(h2.bitAnd(uint(0xffff)))
+            .add(float(h2.shiftRight(16)))
+            .div(65536)
+            .sub(1)
+            .mul(2.449)
+        return step(unit(h), any)
+          .mul(max(1, mean.add(draw.mul(spread))))
+          .div(expected)
+      }
+      return mix(count(0), count(1), fract(size))
+    })()
     // Fraction of facets hidden from a direction at elevation cosine c.
     const hidden = (c) => {
       const cz = clamp(c, 0.01, 0.999),
@@ -998,13 +1078,15 @@ export function makeOcean() {
     const glit = sunC
       .mul(
         min(
-          Fs.mul(density).div(
-            nv
-              .mul(4)
-              .mul(nh2.mul(nh2))
-              .mul(hidden(V.y).add(hidden(S.light.y)).add(1))
-          ),
-          80
+          Fs.mul(density)
+            .mul(sparkle)
+            .div(
+              nv
+                .mul(4)
+                .mul(nh2.mul(nh2))
+                .mul(hidden(V.y).add(hidden(S.light.y)).add(1))
+            ),
+          GLINT_CAP
         )
       )
       .mul(smoothstep(-0.01, 0.06, S.light.y))
@@ -1200,6 +1282,8 @@ export function makeOcean() {
     if (debug === 'history') return vec3(wk, 0)
     if (debug === 'crest') return vec3(breaker, wash, fo)
     if (debug === 'coverage') return vec3(cov)
+    // White where foam covers at least 0.4 of the surface, for counting.
+    if (debug === 'white') return vec3(step(0.4, cov).mul(4))
     if (debug === 'hull') return vec3(smoothstep(-0.2, 0.2, ed), contact, 0)
     if (debug === 'slope') return Nn.mul(0.5).add(0.5)
     if (debug === 'reflection') return sky.mul(F)
@@ -1210,7 +1294,7 @@ export function makeOcean() {
       c,
       skyColor(vec3(vd.x, 0.006, vd.z), 3),
       clamp(hz.add(smoothstep(300, 9000, dist).mul(0.18)), 0, 1)
-    )
+    ).mul(S.eye)
   })()
   // Three bounded grid resources share the same shader, wave textures and uniforms.
   // The exponential ring spacing concentrates vertices around the observer.
@@ -1253,6 +1337,10 @@ export function makeOcean() {
 // Readbacks for the capture harness. They exist only on the development server.
 if (qa.size)
   window.seaQA = {
+    hold(value) {
+      breaking = value
+      if (value !== undefined) W.brk.value = value
+    },
     readAge: (renderer) => farWake.readAge(renderer),
     readFlow: (renderer) => patch.read(renderer),
     readTransient: (renderer) => transient.read(renderer),
