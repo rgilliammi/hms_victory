@@ -362,7 +362,8 @@ function gallery(){
     $('shorts').replaceChildren()
     for(const [name,caption] of shortcuts){
       const link=make('a',view.name===name?'active':'',caption)
-      link.href=hash(name,mode)
+      link.href='#'
+      link.hash=hash(name,mode)
       $('shorts').append(link)
     }
     frame.replaceChildren()

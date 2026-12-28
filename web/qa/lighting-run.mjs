@@ -1,3 +1,4 @@
+import { cameraFilter } from './camera-filter.mjs'
 // Playback and uncapped animation benchmarks for the actual desktop viewer.
 // The named lenses are shared with the Cycles gallery. Throttle only the
 // submission backlog. Read pixels outside the measured frame interval.
@@ -23,7 +24,7 @@ const live = process.argv.includes('--live')
 if (live && still) throw Error('Live timing requires frames')
 if (turn && (still || count < 240)) throw Error('Use at least 240 frames per revolution')
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
-const selection = new RegExp(pattern)
+const selection = cameraFilter(pattern)
 const originals = replays(root)
 const custom = process.argv.includes('--surface')
   ? surfaceViews(originals)

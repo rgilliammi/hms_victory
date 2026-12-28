@@ -1,6 +1,20 @@
 // The book opens from disk with no web server, application or external font.
 const el = (id) => document.getElementById(id)
 const data = JSON.parse(el('data').textContent)
+// Only the controls and presentation elements used by the offline comparison.
+// The native safe setter strips executable content, including script URLs.
+const safeMarkup = {
+  sanitizer: {
+    elements:
+      'a article b br button div figcaption figure h1 h2 h3 header img input option p select span table tbody td th thead tr'.split(
+        ' '
+      ),
+    attributes:
+      'alt aria-current aria-label aria-pressed class draggable href id loading max min rel selected src style target title type value'.split(
+        ' '
+      ),
+  },
+}
 const { timing, shots, floors, checks, suffix } = data
 const chapters = {
   views: 'The 84 views',
@@ -412,16 +426,18 @@ function notes() {
       '° vertical' +
       (item.sun ? ' &nbsp; · &nbsp; sun matched' : '')
   if (item.time != null) meta += ' &nbsp; · &nbsp; ' + time(item.time) + ' ship time'
-  el('notes').innerHTML =
+  el('notes').setHTML(
     '<div><h3>' +
-    title +
-    '</h3><p>' +
-    message +
-    '</p></div><div class="meta">' +
-    meta +
-    '<div class="links">' +
-    more +
-    '</div></div>'
+      title +
+      '</h3><p>' +
+      message +
+      '</p></div><div class="meta">' +
+      meta +
+      '<div class="links">' +
+      more +
+      '</div></div>',
+    safeMarkup
+  )
 }
 const number = (n) => String(n).padStart(2, '0')
 const page = (name, key) => '#' + name + '/' + key
@@ -491,9 +507,10 @@ function paint() {
   const wall = el('pictures')
   const count = group.wipe ? 1 : group.files.length
   drag = null
-  el('modes').innerHTML = groups
-    .map((g, i) => '<button aria-pressed="' + (i === mode) + '">' + g.name + '</button>')
-    .join('')
+  el('modes').setHTML(
+    groups.map((g, i) => '<button aria-pressed="' + (i === mode) + '">' + g.name + '</button>').join(''),
+    safeMarkup
+  )
   for (const [i, b] of [...el('modes').children].entries())
     b.onclick = () => {
       mode = i
@@ -513,27 +530,30 @@ function paint() {
     '"></div>'
   const caption = (i) =>
     '<b class="' + (group.labels[i] === group.now ? 'now' : '') + '">' + group.labels[i] + '</b>'
-  wall.innerHTML = group.wipe
-    ? '<figure><figcaption>' +
-      caption(0) +
-      caption(1) +
-      '</figcaption><div class="frame wipe">' +
-      group.files.map(layer).join('') +
-      '</div><input type="range" min="0" max="100" aria-label="Reveal left image" id="wiper" value="50"></figure>'
-    : group.files
-        .map(
-          (file, i) =>
-            '<figure><figcaption>' +
-            caption(i) +
-            '<a target="_blank" rel="noopener" href="' +
-            file +
-            '">Full size ↗</a></figcaption><div class="frame' +
-            (section === 'mobile' ? ' portrait' : '') +
-            '">' +
-            layer(file, i) +
-            '</div></figure>'
-        )
-        .join('')
+  wall.setHTML(
+    group.wipe
+      ? '<figure><figcaption>' +
+          caption(0) +
+          caption(1) +
+          '</figcaption><div class="frame wipe">' +
+          group.files.map(layer).join('') +
+          '</div><input type="range" min="0" max="100" aria-label="Reveal left image" id="wiper" value="50"></figure>'
+      : group.files
+          .map(
+            (file, i) =>
+              '<figure><figcaption>' +
+              caption(i) +
+              '<a target="_blank" rel="noopener" href="' +
+              file +
+              '">Full size ↗</a></figcaption><div class="frame' +
+              (section === 'mobile' ? ' portrait' : '') +
+              '">' +
+              layer(file, i) +
+              '</div></figure>'
+          )
+          .join(''),
+    safeMarkup
+  )
   if (group.wipe) el('wiper').oninput = (e) => cut(e.target.value)
   for (const box of wall.querySelectorAll('.frame')) dragFrame(box)
   refreshZoom()
@@ -543,12 +563,15 @@ function show(k) {
     kind = groups?.[mode]?.name
   section = k[0]
   if (!Object.hasOwn(chapters, section)) section = 'views'
-  el('tabs').innerHTML = Object.entries(chapters)
-    .map(
-      ([id, name]) =>
-        '<a href="#' + id + '"' + (section === id ? ' aria-current="page"' : '') + '>' + name + '</a>'
-    )
-    .join('')
+  el('tabs').setHTML(
+    Object.entries(chapters)
+      .map(
+        ([id, name]) =>
+          '<a href="#' + id + '"' + (section === id ? ' aria-current="page"' : '') + '>' + name + '</a>'
+      )
+      .join(''),
+    safeMarkup
+  )
   const active = el('tabs').querySelector('[aria-current]')
   if (active.offsetLeft + active.offsetWidth > el('tabs').clientWidth || el('tabs').scrollLeft)
     el('tabs').scrollLeft = active.offsetLeft - el('tabs').offsetLeft - 4
@@ -569,20 +592,23 @@ function show(k) {
       : chapters[section]
   el('counter').textContent = id + ' of ' + series.length + '   ·   ' + desc
   el('title').textContent = label(item)
-  el('chooser').innerHTML = series
-    .map(
-      (v, j) =>
-        '<option value="' +
-        v.key +
-        '"' +
-        (i === j ? ' selected' : '') +
-        '>' +
-        number(j + 1) +
-        ' · ' +
-        name(v) +
-        '</option>'
-    )
-    .join('')
+  el('chooser').setHTML(
+    series
+      .map(
+        (v, j) =>
+          '<option value="' +
+          v.key +
+          '"' +
+          (i === j ? ' selected' : '') +
+          '>' +
+          number(j + 1) +
+          ' · ' +
+          name(v) +
+          '</option>'
+      )
+      .join(''),
+    safeMarkup
+  )
   groups = modes()
   mode =
     last === section
@@ -597,34 +623,40 @@ function show(k) {
   const speed = timingRow(item)
   const timingKey = section === 'deck' ? 'SurfaceFPS' : hero[item.key] ? 'UHD' : 'Wide'
   const repeat = timing.Repeat?.views[item.key]
-  el('speed').innerHTML = speed
-    ? speed +
-      (repeat ? '<span>1080p repeat &nbsp; <b>' + fmt(repeat.after.fps) + ' FPS</b></span>' : '') +
-      link('#rates/' + timingKey, 'Frame times & all views →')
-    : 'Click an image to zoom, then drag to pan. In a wipe, use the divider to compare.'
+  el('speed').setHTML(
+    speed
+      ? speed +
+          (repeat ? '<span>1080p repeat &nbsp; <b>' + fmt(repeat.after.fps) + ' FPS</b></span>' : '') +
+          link('#rates/' + timingKey, 'Frame times & all views →')
+      : 'Click an image to zoom, then drag to pan. In a wipe, use the divider to compare.',
+    safeMarkup
+  )
   notes()
   const base = Math.max(0, Math.min(series.length - 8, i - 3))
-  el('strip').innerHTML = series
-    .slice(base, base + 8)
-    .map((v, j) => {
-      const file = v.images[section === 'fitting' || section === 'mobile' ? 0 : v.shift ? 2 : 1]
-      return (
-        '<a href="' +
-        page(section, v.key) +
-        '"' +
-        (v === item ? ' aria-current="true"' : '') +
-        ' title="' +
-        name(v) +
-        '"><img src="' +
-        file +
-        '" alt="" loading="lazy"><span class="mini">' +
-        number(j + base + 1) +
-        ' · ' +
-        name(v) +
-        '</span></a>'
-      )
-    })
-    .join('')
+  el('strip').setHTML(
+    series
+      .slice(base, base + 8)
+      .map((v, j) => {
+        const file = v.images[section === 'fitting' || section === 'mobile' ? 0 : v.shift ? 2 : 1]
+        return (
+          '<a href="' +
+          page(section, v.key) +
+          '"' +
+          (v === item ? ' aria-current="true"' : '') +
+          ' title="' +
+          name(v) +
+          '"><img src="' +
+          file +
+          '" alt="" loading="lazy"><span class="mini">' +
+          number(j + base + 1) +
+          ' · ' +
+          name(v) +
+          '</span></a>'
+        )
+      })
+      .join(''),
+    safeMarkup
+  )
   const strip = el('strip')
   const here = strip.querySelector('[aria-current]')
   strip.scrollLeft = here.offsetLeft - strip.offsetLeft - (strip.clientWidth - here.offsetWidth) / 2
@@ -661,95 +693,97 @@ function rates(code, filter) {
   ]
   const pairText = (p, k) => [p.before, p.after].map((v) => (v[k] === null ? '–' : fmt(v[k]))).join(' → ')
   const trial = set.passes > 1 ? 'Three passes, middle pass in reverse order' : 'One complete pass'
-  el('rates').innerHTML =
+  el('rates').setHTML(
     '<div class="row spread"><h2>Frame rates in motion</h2><select aria-label="Benchmark set" id="dataset">' +
-    Object.entries(sets)
-      .map(
-        ([id, str]) =>
-          '<option value="' + id + '"' + (id === which ? ' selected' : '') + '>' + str + '</option>'
-      )
-      .join('') +
-    '</select></div>' +
-    '<div class="aggregate">' +
-    metric('Before · FPS', fmt(pair.before.fps)) +
-    metric('After · FPS', fmt(pair.after.fps)) +
-    metric('Change · FPS', value(pair.delta)) +
-    metric('Cost · ms per frame', diff(pair.ms)) +
-    '</div>' +
-    '<p>' +
-    trial +
-    ' · ' +
-    set.count +
-    ' frames at each stop · ' +
-    pair.after.n.toLocaleString('en-US') +
-    ' frames per build. The totals above cover the whole set. The table starts with the largest losses.</p>' +
-    (timing.Repeat
-      ? '<p class="small">The driver interrupted the first 4K run. We excluded the incomplete run and repeated all three passes. We measured the rebuilt viewer at 1080p on the same 14 views before and after the interruption. We recorded ' +
-        link('#rates/1080', fmt(timing['1080'].total.after.fps) + ' FPS initially') +
-        ' and ' +
-        link('#rates/Repeat', fmt(timing.Repeat.total.after.fps) + ' FPS on repeat') +
-        ' against the same baseline.</p>'
-      : '') +
-    '<div class="row controls"><a href="#rates/' +
-    which +
-    '">All cameras</a>' +
-    link('#rates/' + which + '/loss', 'FPS losses') +
-    link('#rates/Wide/further', 'Further from Cycles (' + (data.views.length - shots.closer) + ')') +
-    '<span class="small">' +
-    rows.length +
-    ' shown</span></div>' +
-    '<div class="metrics"><table><thead><tr>' +
-    cells.map((t) => '<th>' + t + '</th>').join('') +
-    '</tr></thead><tbody>' +
-    rows
-      .map(([key, p]) => {
-        const error = shots.views[key]
-        const title = label(indexed(chapter, key))
-        return (
-          '<tr><td><a title="' +
-          key +
-          '" href="' +
-          page(chapter, key) +
-          '">' +
-          title +
-          '</a></td><td>' +
-          fmt(p.before.fps) +
-          '</td><td>' +
-          fmt(p.after.fps) +
-          '</td><td>' +
-          value(p.delta) +
-          '</td><td>' +
-          value(p.percent) +
-          '%</td><td>' +
-          pairText(p, 'ms') +
-          '</td><td>' +
-          pairText(p, 'submit95') +
-          '</td><td>' +
-          pairText(p, 'gpu') +
-          '</td><td class="' +
-          (further(key) ? 'loss' : '') +
-          '">' +
-          (error ? fmt(error.before) + ' → ' + fmt(error.after) : '–') +
-          '</td></tr>'
+      Object.entries(sets)
+        .map(
+          ([id, str]) =>
+            '<option value="' + id + '"' + (id === which ? ' selected' : '') + '>' + str + '</option>'
         )
-      })
-      .join('') +
-    '</tbody></table></div><div class="note"><p>' +
-    set.width +
-    ' × ' +
-    (set.width * 9) / 16 +
-    ' viewport, ' +
-    set.buffer.join(' × ') +
-    ' drawing buffer. The 95th percentile is the time between frame submissions. GPU samples cover individual renders. The mean time per frame includes the final wait for the GPU.</p>' +
-    '<div class="meta">Before passes &nbsp; ' +
-    pair.before.passes.map(fmt).join(' / ') +
-    ' FPS<br>After passes &nbsp; ' +
-    pair.after.passes.map(fmt).join(' / ') +
-    ' FPS<div class="links">' +
-    set.folders
-      .map((folder, i) => link('../' + folder + '/report.json', i ? 'After log' : 'Before log'))
-      .join('') +
-    '</div></div></div>'
+        .join('') +
+      '</select></div>' +
+      '<div class="aggregate">' +
+      metric('Before · FPS', fmt(pair.before.fps)) +
+      metric('After · FPS', fmt(pair.after.fps)) +
+      metric('Change · FPS', value(pair.delta)) +
+      metric('Cost · ms per frame', diff(pair.ms)) +
+      '</div>' +
+      '<p>' +
+      trial +
+      ' · ' +
+      set.count +
+      ' frames at each stop · ' +
+      pair.after.n.toLocaleString('en-US') +
+      ' frames per build. The totals above cover the whole set. The table starts with the largest losses.</p>' +
+      (timing.Repeat
+        ? '<p class="small">The driver interrupted the first 4K run. We excluded the incomplete run and repeated all three passes. We measured the rebuilt viewer at 1080p on the same 14 views before and after the interruption. We recorded ' +
+          link('#rates/1080', fmt(timing['1080'].total.after.fps) + ' FPS initially') +
+          ' and ' +
+          link('#rates/Repeat', fmt(timing.Repeat.total.after.fps) + ' FPS on repeat') +
+          ' against the same baseline.</p>'
+        : '') +
+      '<div class="row controls"><a href="#rates/' +
+      which +
+      '">All cameras</a>' +
+      link('#rates/' + which + '/loss', 'FPS losses') +
+      link('#rates/Wide/further', 'Further from Cycles (' + (data.views.length - shots.closer) + ')') +
+      '<span class="small">' +
+      rows.length +
+      ' shown</span></div>' +
+      '<div class="metrics"><table><thead><tr>' +
+      cells.map((t) => '<th>' + t + '</th>').join('') +
+      '</tr></thead><tbody>' +
+      rows
+        .map(([key, p]) => {
+          const error = shots.views[key]
+          const title = label(indexed(chapter, key))
+          return (
+            '<tr><td><a title="' +
+            key +
+            '" href="' +
+            page(chapter, key) +
+            '">' +
+            title +
+            '</a></td><td>' +
+            fmt(p.before.fps) +
+            '</td><td>' +
+            fmt(p.after.fps) +
+            '</td><td>' +
+            value(p.delta) +
+            '</td><td>' +
+            value(p.percent) +
+            '%</td><td>' +
+            pairText(p, 'ms') +
+            '</td><td>' +
+            pairText(p, 'submit95') +
+            '</td><td>' +
+            pairText(p, 'gpu') +
+            '</td><td class="' +
+            (further(key) ? 'loss' : '') +
+            '">' +
+            (error ? fmt(error.before) + ' → ' + fmt(error.after) : '–') +
+            '</td></tr>'
+          )
+        })
+        .join('') +
+      '</tbody></table></div><div class="note"><p>' +
+      set.width +
+      ' × ' +
+      (set.width * 9) / 16 +
+      ' viewport, ' +
+      set.buffer.join(' × ') +
+      ' drawing buffer. The 95th percentile is the time between frame submissions. GPU samples cover individual renders. The mean time per frame includes the final wait for the GPU.</p>' +
+      '<div class="meta">Before passes &nbsp; ' +
+      pair.before.passes.map(fmt).join(' / ') +
+      ' FPS<br>After passes &nbsp; ' +
+      pair.after.passes.map(fmt).join(' / ') +
+      ' FPS<div class="links">' +
+      set.folders
+        .map((folder, i) => link('../' + folder + '/report.json', i ? 'After log' : 'Before log'))
+        .join('') +
+      '</div></div></div>',
+    safeMarkup
+  )
   el('dataset').onchange = (e) => {
     location.hash = '#rates/' + e.target.value
   }
@@ -757,65 +791,69 @@ function rates(code, filter) {
 function setup() {
   const net = 100 * (1 - shots.mean.after / shots.mean.before)
   const mark = (title, content, url) => link(url, '<span>' + title + '</span><b>' + content + '</b>')
-  el('stats').innerHTML =
+  el('stats').setHTML(
     mark('1080p · all views · FPS', speedText(timing.All.total), '#rates/All') +
-    mark('4K · all views · FPS', speedText(timing.Wide.total), '#rates/Wide') +
-    mark('Closer in brightness', shots.closer + ' / ' + data.views.length, '#rates/Wide/further')
+      mark('4K · all views · FPS', speedText(timing.Wide.total), '#rates/Wide') +
+      mark('Closer in brightness', shots.closer + ' / ' + data.views.length, '#rates/Wide/further'),
+    safeMarkup
+  )
   const card = (title, body) => '<article><h3>' + title + '</h3><p>' + body + '</p></article>'
   const m = data.joinery
-  el('methodText').innerHTML =
+  el('methodText').setHTML(
     '<p>Use the left and right arrows to change views. Click a picture to zoom. Drag to pan all views together. In a wipe, move the divider or use the slider below the image. Full size opens the unscaled capture. The header shows the entire 84-view run. For 14 views the comparison includes a separate three-pass measurement and a 1080p repeat.</p><div class="cards">' +
-    card(
-      'Matching the cameras',
-      'The two desktop builds use the same position, angle, field of view, time, weather and output size. The original Cycles series includes 76 stills and eight views projected from panoramas. No picture has been graded for this comparison. Cycles uses a section of the ship with different exposure and lens effects. New paired studies in Structure use the rebuilt geometry.'
-    ) +
-    card(
-      'How close is the light?',
-      'Each image is averaged to a 64 × 36 brightness grid. Against the original Cycles studies the mean absolute difference fell from ' +
-        fmt(shots.mean.before) +
-        ' to ' +
-        fmt(shots.mean.after) +
-        ' out of 255, a change of ' +
-        fmt(net) +
-        '%. This test can miss a rope passing through wood or a missing room. It also penalises deliberate geometry changes. ' +
-        link('#rates/Wide/further', 'Inspect the exceptions.')
-    ) +
-    card(
-      'Frame rate',
-      'Desktop WebGPU · Standard · high · 4× MSAA · automatic scaling disabled. Chrome ' +
-        data.chrome +
-        ' on Windows, ' +
-        data.device +
-        '. Frame rate is the total animated frames divided by elapsed time. Each step advances simulation by 1/60 s. Up to three frames are queued. Vsync and the browser limit are disabled. Differences of a few FPS can reflect run variability.'
-    ) +
-    card(
-      'Light in the viewer',
-      'Static geometry supplies direction and colour for bounced light. The viewer adjusts it for sun, time, clouds and room. Eight local lights use occlusion maps. Gunport reflections follow the opening and view direction. Moving shadows, firelight, reflections and indirect light remain approximations. Portable uses its own simpler field.'
-    ) +
-    card(
-      'Checking the evidence',
-      'We kept the original cameras alongside the adjusted ones. Three positions were checked against landmark visibility. Nearby estimates have their own label. ' +
-        m.before +
-        ' of ' +
-        m.total +
-        ' assembly checks flagged the earlier geometry. That export simplified some sectors, and multiple checks can cover one fitting. The rebuilt assembly passed all checks at full detail. The planking and moonlight checks require the original defect to be detectable. ' +
-        link('../Registration/report.json', 'See the camera records.')
-    ) +
-    card(
-      'Interpreting 1805',
-      'The tour records the museum ship. Repeated features, physical fit and period evidence guide the reconstruction. The ' +
-        link(
-          'https://www.scribd.com/document/603232025/Step-on-Board-HMS-Victory-National-Museum-of-the-Royal-Navy',
-          'museum guide'
-        ) +
-        ' places the spit aft. A ' +
-        link(
-          'https://en.henkvanluinen.com/hms-victory-1-48-pof/middle-deck/blog-middle-deck-2',
-          'comparison with McKay’s drawings'
-        ) +
-        ' highlights differences in the glazing. The screen, gratings, ladder placement and watch lights are interpretations. The private tour images stay on the local reference drive.'
-    ) +
-    '</div>'
+      card(
+        'Matching the cameras',
+        'The two desktop builds use the same position, angle, field of view, time, weather and output size. The original Cycles series includes 76 stills and eight views projected from panoramas. No picture has been graded for this comparison. Cycles uses a section of the ship with different exposure and lens effects. New paired studies in Structure use the rebuilt geometry.'
+      ) +
+      card(
+        'How close is the light?',
+        'Each image is averaged to a 64 × 36 brightness grid. Against the original Cycles studies the mean absolute difference fell from ' +
+          fmt(shots.mean.before) +
+          ' to ' +
+          fmt(shots.mean.after) +
+          ' out of 255, a change of ' +
+          fmt(net) +
+          '%. This test can miss a rope passing through wood or a missing room. It also penalises deliberate geometry changes. ' +
+          link('#rates/Wide/further', 'Inspect the exceptions.')
+      ) +
+      card(
+        'Frame rate',
+        'Desktop WebGPU · Standard · high · 4× MSAA · automatic scaling disabled. Chrome ' +
+          data.chrome +
+          ' on Windows, ' +
+          data.device +
+          '. Frame rate is the total animated frames divided by elapsed time. Each step advances simulation by 1/60 s. Up to three frames are queued. Vsync and the browser limit are disabled. Differences of a few FPS can reflect run variability.'
+      ) +
+      card(
+        'Light in the viewer',
+        'Static geometry supplies direction and colour for bounced light. The viewer adjusts it for sun, time, clouds and room. Eight local lights use occlusion maps. Gunport reflections follow the opening and view direction. Moving shadows, firelight, reflections and indirect light remain approximations. Portable uses its own simpler field.'
+      ) +
+      card(
+        'Checking the evidence',
+        'We kept the original cameras alongside the adjusted ones. Three positions were checked against landmark visibility. Nearby estimates have their own label. ' +
+          m.before +
+          ' of ' +
+          m.total +
+          ' assembly checks flagged the earlier geometry. That export simplified some sectors, and multiple checks can cover one fitting. The rebuilt assembly passed all checks at full detail. The planking and moonlight checks require the original defect to be detectable. ' +
+          link('../Registration/report.json', 'See the camera records.')
+      ) +
+      card(
+        'Interpreting 1805',
+        'The tour records the museum ship. Repeated features, physical fit and period evidence guide the reconstruction. The ' +
+          link(
+            'https://www.scribd.com/document/603232025/Step-on-Board-HMS-Victory-National-Museum-of-the-Royal-Navy',
+            'museum guide'
+          ) +
+          ' places the spit aft. A ' +
+          link(
+            'https://en.henkvanluinen.com/hms-victory-1-48-pof/middle-deck/blog-middle-deck-2',
+            'comparison with McKay’s drawings'
+          ) +
+          ' highlights differences in the glazing. The screen, gratings, ladder placement and watch lights are interpretations. The private tour images stay on the local reference drive.'
+      ) +
+      '</div>',
+    safeMarkup
+  )
   el('prev').onclick = () => shift(-1)
   el('next').onclick = () => shift(1)
   el('chooser').onchange = (e) => {
@@ -947,7 +985,7 @@ async function sheet(id) {
         'New positions for inspection &nbsp; · &nbsp; Standard WebGPU &nbsp; · &nbsp; high, 4× MSAA &nbsp; · &nbsp; individual cameras and paired Cycles sections in the gallery'
       )
   } else throw Error('Unknown sheet')
-  wall.innerHTML = html
+  wall.setHTML(html, safeMarkup)
   await Promise.all(Array.from(wall.querySelectorAll('img'), (img) => img.decode()))
   await document.fonts.ready
   wall.dataset.ready = 'true'

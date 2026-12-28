@@ -1,3 +1,4 @@
+import { cameraFilter } from './camera-filter.mjs'
 // Photograph every saved viewpoint, then plain walking views along each deck.
 // Usage: node qa/tour.mjs OUT [saved|walk] [name pattern]. Standard mode, 1600 x 900, controls hidden.
 import { preview } from 'vite'
@@ -57,7 +58,7 @@ try {
     [decks, part]
   )
   const report = []
-  const chosen = names.filter((name) => new RegExp(only).test(name))
+  const chosen = names.filter(cameraFilter(only).test)
   if (!chosen.length) throw Error('No view matches ' + only)
   for (const name of chosen) {
     const row = await page.evaluate(async (name) => {

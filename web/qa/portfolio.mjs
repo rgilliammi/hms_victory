@@ -1,3 +1,4 @@
+import { cameraFilter } from './camera-filter.mjs'
 import { crossings } from './crossings.mjs'
 import { preview } from 'vite'
 import { chromium } from 'playwright-core'
@@ -145,7 +146,7 @@ const cameras = [
 const [out, pattern = '.', size = '1280', mode = 'standard'] = process.argv.slice(2)
 if (new Set(cameras.map(([name]) => name)).size !== cameras.length) throw Error('Duplicate camera')
 const underway = process.argv.includes('--underway')
-const patternRE = new RegExp(pattern)
+const patternRE = cameraFilter(pattern)
 const sailing = new Set(cameras.slice(cameras.findIndex(([key]) => key === 'wake')).map(([key]) => key))
 const chosen = cameras.filter(([key]) => (underway || !sailing.has(key)) && patternRE.test(key))
 const watch = process.argv.includes('--watch')
