@@ -121,7 +121,9 @@ Work in this order. Each phase ends on both renderers or records why portable wa
 - Done: the aerosol load. The model ran at an optical depth of 0.008. At that value the sky gave half the measured light and sunlit ground was 9.8 times its shadow at a 40° sun. `SEA_AIR` in [atmos.js](../web/src/atmos.js) now sets 0.075. Direct sun and sky light then match the measured fits within 12% and 25% from 15° to 40°, and [daylight-test.mjs](../web/qa/daylight-test.mjs) holds them there. The sky is brighter, the sun has a wide aureole and the sunset is softer and dimmer. This changes every outdoor view and is one constant to revert.
 - Done: local exposure, by a simpler route than the bilateral grid below. Below decks the sea and sky are drawn darker by three quarters of the indoor exposure gain (`S.eye` in [sky.js](../web/src/sky.js)). It costs nothing and cannot halo. It does not hold back sunlit timber seen through a port or the sun patch on the deck.
 - Result: the sea through the entry port gained little colour, 0.25 to 0.28 against 0.47 from outside at a 15° sun behind the camera. Most of the pallor is the grazing view toward the horizon, which exposure cannot change.
-- Not done: exposure from EV100, the audit of the ship's own ambient weights against the sky's true irradiance, the fixed light floors below decks and any change to the portable renderer.
+- Done: the fixed floors. Four terms in [ship.js](../web/src/ship.js) kept 32 to 48% of a battery's daylight with every lid shut. They now share one value, `SHUT`, at 14%, for light down the hatchways. That figure is a judgement. The open-port view is unchanged. A fifth term that keeps the central aisle lit under the boat deck was left alone.
+- Checked: the ship's sun and sky light. The sun lamp takes the atmosphere's sun colour and the surroundings are the sky itself, so both are on the model's scale by construction. One difference remains. Below about 30° the ship's sun is tinted warmer by hand in [main.js](../web/src/main.js), up to 29% more red and 45% less blue. The sea's sun is not. The atmosphere already reddens the low sun, so this counts it twice. Left for the maintainer, because it is a deliberate look.
+- Not done: exposure from EV100 and any change to the portable renderer.
 
 **Research for this phase.** [atmos.js](../web/src/atmos.js) already follows Hillaire 2020 on the CPU, so the model stays. The work is to check it and put its output on one scale.
 
@@ -153,6 +155,13 @@ Work in this order. Each phase ends on both renderers or records why portable wa
 - Shadow: a tapered deficit along apparent wind behind the sails and a calmer patch in the hull's lee. No published figure covers a square-rigger. Tune by eye and say so.
 
 **Exit:** a gust crossing the water reaches the sails when it reaches the ship. The table's cues read correctly at forces 2, 4, 6 and 8.
+
+**Status:** the field, the ship and the water's ripples are done on desktop. The rest is not started.
+
+- [wind.js](../web/src/wind.js) defines the gust field as two sizes of smooth cells, 400 by 200 m and 80 by 40 m, carried downwind at the mean wind speed. The factor spans 0.78 to 1.22, the range of the sine waves it replaces, so the ship's handling is not changed. The planned 0.65 to 1.35 was not tried under sail, and the sailing trials do not exercise gusts. It is computed from integers, not a texture, because the sea material has no texture slots to spare, and the shader repeats the same arithmetic.
+- The simulation samples the field at the ship in place of its three sine waves. Sail force, apparent wind, flags, the wind readout and the sound of gusts already followed that one value, so they now follow the field.
+- The water adds or removes ripple slope under each gust by the Cox and Munk rate. In light wind this shows as faint bands. The strength has not been compared with and without, so treat the look as unproven.
+- Not done: direction wobble in the field, local whitecap thresholds, per-mast sampling with height, the wind shadow behind hull and sails, and the storm's own gust formula in [tempest.js](../web/src/tempest.js).
 
 ### 5. Foam and whitecaps
 

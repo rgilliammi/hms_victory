@@ -49,6 +49,7 @@ import { Walker, loadSolid } from './walk.js'
 
 import { squall, profile, rendererMenu, readWeather, setWeather } from './settings.js'
 import { qa } from './qa.js'
+import { carried } from './wind.js'
 const $ = (s) => document.querySelector(s),
   D = Math.PI / 180,
   // Share of the indoor exposure gain withheld from the sea and sky.
@@ -1251,6 +1252,7 @@ async function boot() {
       .set(Math.cos(sim.windDir), Math.sin(sim.windDir))
       .multiplyScalar(Math.min(0.26, sim.windKn * 0.006))
     W.wind.value.set(Math.cos(sim.windDir), Math.sin(sim.windDir))
+    W.carried.value.set(carried.x, carried.z)
     W.chop.value = THREE.MathUtils.clamp(spec.swell * 0.45 + sim.windKn * 0.024, 0, 1.5)
     W.ship.value.copy(ship.root.matrixWorld)
     W.shipInv.value.copy(ship.root.matrixWorld).invert()

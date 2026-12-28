@@ -2,6 +2,7 @@ import load from './materials/load.json'
 import { lidTravel } from './batteryWater.js'
 import { ride } from './hydro.js'
 import { mount } from './battery.js'
+import { carry, gust } from './wind.js'
 // Sailing model: every sail is a cloth plane in the apparent wind; hull, rudder and waves do the rest.
 import * as THREE from 'three'
 const D = Math.PI / 180,
@@ -67,11 +68,9 @@ export class Voyage {
     this.t += dt
     const S = this.ship.sails,
       e = (r) => 1 - Math.exp(-r * dt)
-    const g =
-      1 +
-      0.1 * Math.sin(this.t * 0.31) +
-      0.07 * Math.sin(this.t * 0.83 + 1) +
-      0.05 * Math.sin(this.t * 1.9 + 2)
+    // The gust at the ship, from the field the water also draws.
+    carry(dt, this.windDir, this.windKn * 0.5144)
+    const g = gust(this.x, this.z, this.windDir)
     this.gust = g
     const Vw = this.windKn * 0.5144 * g,
       wd = this.windDir + 0.05 * Math.sin(this.t * 0.13),

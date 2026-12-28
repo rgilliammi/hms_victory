@@ -115,6 +115,10 @@ export { deckY, sheer }
 const shp = varying(W.shipInv.mul(vec4(positionWorld, 1)).xyz, 'vShip')
 // ?glossguns copies the museum's gloss below deck. ?glossguns=satin is closer to rubbed oil.
 const gunFinish = new URLSearchParams(globalThis.location?.search).get('glossguns')
+// Share of a battery's daylight that remains with every port lid shut. It
+// reaches the deck through hatchways and gratings. Set by judgement. No
+// measurement was found.
+const SHUT = 0.14
 const glossGuns = gunFinish === null ? 0 : gunFinish === 'satin' ? 0.12 : 0.27
 const sheerN = Fn(([x]) =>
   select(x.lessThan(3), x.sub(3).div(31).pow(2).mul(1.6), x.sub(3).div(25).pow(2).mul(0.95))
@@ -1343,7 +1347,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
       const diffuse = field.x.mul(3.05).add(field.w.mul(1.52)).min(0.65)
       const response = below(float(0.035))
         .mul(S.day)
-        .mul(mix(0.48, 1, U.ports.max(windows)))
+        .mul(mix(SHUT, 1, U.ports.max(windows)))
       const open = field.y.mul(0.61).add(0.39)
       const well = smoothstep(0.1, 0.8, rel).mul(smoothstep(7.21, 6.5, rel))
       // Fade the broad return across the centreline. Only the sunward
@@ -1810,7 +1814,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
           const inside = below(float(0.035))
           const sideLight = mix(1, sunward.mul(0.65).add(0.52), battery.mul(U.ports))
           const skyGain = S.day
-            .mul(mix(0.38, 1, U.ports.max(windows)))
+            .mul(mix(SHUT, 1, U.ports.max(windows)))
             .mul(smoothstep(-2, 0.45, rel))
             .mul(sideLight)
           const radiance = local.rgb
@@ -1829,7 +1833,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
       }
       if (['metal', 'gold', 'wood', 'deck', 'paint', 'glass', 'pane'].includes(cls)) {
         const view = normalize(W.shipInv.mul(vec4(cameraPosition, 1)).xyz.sub(shp))
-        const localDay = S.day.mul(mix(0.32, 1, U.ports.max(windows))).mul(smoothstep(-2, 0.1, rel))
+        const localDay = S.day.mul(mix(SHUT, 1, U.ports.max(windows))).mul(smoothstep(-2, 0.1, rel))
         roomSpecular(
           m,
           maps.field,
@@ -2671,7 +2675,7 @@ export async function loadShip(noise, onProgress, renderer) {
     .add(0.108)
     .mul(aperture)
     .mul(S.day)
-    .mul(mix(0.32, 1, U.ports))
+    .mul(mix(SHUT, 1, U.ports))
     .mul(smoothstep(-0.75, 1, shp.y))
   const lampReturn = Fn(() => {
     const q = float(0).toVar()

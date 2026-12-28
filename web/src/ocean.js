@@ -52,6 +52,14 @@ import {
   step,
 } from 'three/tsl'
 import { S, rigSun, skyColor, cloudShade } from './sky.js'
+import { CELLS } from './wind.js'
+// Integer mixing shared by the gust cells and the sun glints.
+const mixBits = (v0) => {
+  const v1 = v0.bitXor(v0.shiftRight(16)).mul(uint(0x7feb352d)),
+    v2 = v1.bitXor(v1.shiftRight(15)).mul(uint(0x846ca68b))
+  return v2.bitXor(v2.shiftRight(16))
+}
+const unit = (v) => float(v.shiftRight(8)).div(16777216)
 const NN = N * N
 export const W = {
   time: uniform(0),
@@ -73,6 +81,10 @@ export const W = {
   // Mean-square slope of ripples too short for the patches to hold, along the
   // wind and across it.
   ripple: uniform(new THREE.Vector2(0.005, 0.005)),
+  // What a gust adds to that slope for each unit of extra wind, and how far
+  // the gust field has been carried downwind.
+  gustRipple: uniform(new THREE.Vector2()),
+  carried: uniform(new THREE.Vector2()),
   brk: uniform(0),
   sail: uniform(1),
   foamAmt: uniform(1),
@@ -121,6 +133,7 @@ const windTerms = (U) => {
     Math.max(0, 0.00316 * U - seaSlope.upwind),
     Math.max(0, 0.003 + 0.00192 * U - seaSlope.crosswind)
   )
+  W.gustRipple.value.set(0.00316 * U, 0.00192 * U)
   for (let i = 0; i < slopeTable.length; i++) lostSlope.array[i] = slopeTable[i]
   let threshold = 0
   for (let i = 1; i < BREAKING.length; i++) {
@@ -883,6 +896,35 @@ export function makeOcean() {
         .mul(smoothstep(145, 24, dist))
         .mul(0.19)
     )
+    // Wind speed here as a multiple of the mean. The same cells as wind.js.
+    const gustFactor = (() => {
+      const p = vb.sub(W.carried),
+        along = dot(p, W.wind),
+        sideways = dot(p, vec2(W.wind.y.negate(), W.wind.x)),
+        factor = float(1).toVar()
+      CELLS.forEach(([long, wide, swing], salt) => {
+        const at = vec2(along.div(long), sideways.div(wide)),
+          cell = floor(at),
+          f = at.sub(cell),
+          w = f.mul(f).mul(f.mul(-2).add(3)),
+          value = (dx, dy) =>
+            unit(
+              mixBits(
+                uint(int(cell.x).add(dx))
+                  .mul(uint(1597334677))
+                  .bitXor(uint(int(cell.y).add(dy)).mul(uint(3812015801)))
+                  .add(uint(salt))
+              )
+            )
+        factor.addAssign(
+          mix(mix(value(0, 0), value(1, 0), w.x), mix(value(0, 1), value(1, 1), w.x), w.y)
+            .mul(2)
+            .sub(1)
+            .mul(swing)
+        )
+      })
+      return factor
+    })()
     const Nn = normalize(vec3(s.x.negate(), 1, s.y.negate())).toVar(),
       nv = max(dot(Nn, V), 0.03),
       sig = float(0).toVar(),
@@ -896,8 +938,13 @@ export function makeOcean() {
       const dx = length(vb.dFdx()),
         dy = length(vb.dFdy()),
         level = log2(max(max(dx, dy).div(8), min(dx, dy)).max(1e-5))
-      // x is the variance along the wind and y the variance across it.
-      const variance = vec2(W.ripple).toVar()
+      // x is the variance along the wind and y the variance across it. A gust
+      // raises the ripples under it and a lull flattens them, which shows as
+      // cat's paws through reflection alone.
+      const variance = vec2(W.ripple)
+        .add(W.gustRipple.mul(gustFactor.sub(1)))
+        .max(0)
+        .toVar()
       LS.forEach((L, c) => {
         const at = clamp(level.add(Math.log2(N / L)), 0, LEVELS - 1),
           low = int(floor(at)),
@@ -1020,12 +1067,6 @@ export function makeOcean() {
     // and the far sea, with many facets per cell, stays smooth. After Zirr
     // and Kaplanyan (2016) and Deliot and Belcour (2023), much reduced.
     const sparkle = (() => {
-      const mixBits = (v0) => {
-        const v1 = v0.bitXor(v0.shiftRight(16)).mul(uint(0x7feb352d)),
-          v2 = v1.bitXor(v1.shiftRight(15)).mul(uint(0x846ca68b))
-        return v2.bitXor(v2.shiftRight(16))
-      }
-      const unit = (v) => float(v.shiftRight(8)).div(16777216)
       const ax = vb.dFdx(),
         ay = vb.dFdy(),
         major = max(length(ax), length(ay)).max(1e-4),
