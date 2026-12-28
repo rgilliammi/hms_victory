@@ -48,6 +48,30 @@ Check frames 03, 09, 10, 12 and 14 in the underway replay. Look for daylight und
 
 For rough water add `--heavy` to capture just the bow cameras in 29 kn wind from 295° and 2.1 m swell. Combine with `--profile` for a fixed bow benchmark. Compare spray against the dark hull over successive impacts. Each particle group has 14 small beads on a mipmapped mask, with two groups per launch and a wider fan on steep impacts. Check for repeated clusters and an unbroken white stripe at the stem. The [North Atlantic trawler sequence around 00:29](https://www.youtube.com/watch?v=Jno2DawFSfg&t=29s) illustrates the timing of a hard impact and the dispersal that follows. Avoid scaling the splash directly from that vessel.
 
+## Wake foam from the water
+
+Wake foam used to come from shapes drawn round the hull: a rim, a bow arm, a stern trail and a core, each a Gaussian in ship coordinates. Drawn foam reads as drawn. Crest, Unity's HDRP water and Atlas all take foam from where the simulated surface breaks or shears, carry it with the flow and draw it by one rule. This follows them. Nothing was copied from any of them.
+
+- **Sources.** In the wake maps, foam appears where the ship's steady wave field and the middle band of the sea together stand steeper than a slope of 0.3, reaching full strength at 0.6, provided the ship's own wave contributes a slope of at least 0.1. That marks the bow shoulder, the diverging waves and the closure astern, and a passing sea makes it come and go. The local shallow-water patch adds foam in proportion to the shear and convergence it cannot resolve. A share of breaking foam goes under as air, and the hull's boundary layer leaves air where it closes behind the sternpost, as wide as the after body in the measured hull table.
+- **Spreading.** Reed and Milgram (2002) report that a ship's turbulent wake widens as the fifth root of distance. Water a distance z off the track's centre therefore moves outward at z / 5t, with t the time since the stern passed plus four seconds. This replaces a hand-set outward push.
+- **Drawing.** One rule draws all foam the ship makes. The amount is also its age: dense foam is new, sharp-edged and hides 0.9 of the water, and as it thins its edge feathers and it hides 0.35, until the last of it goes between amounts of 0.3 and 0.06. The pattern is the baked lace, laid at two sizes. Past the size of a pixel the lace fades to plain cover.
+- **The lane.** Air under the surface is drawn as grey-green light scattered back up through it, weaker at a low angle. Where air remains, the finest waves lose three quarters of their slope, the middle waves a fifth and unresolved ripples 0.7 of their variance. The wide wake map is centred 95 m astern of the ship so the lane runs to about four lengths.
+- **Unchanged.** The ship-wave field and its height, the wash and lip drawn against the hull, spray, and all whitecap code.
+
+### Acceptance scenes
+
+From `web` run `node qa/wake-profile.mjs <new-folder>` in desktop Chrome with WebGPU. It runs four fixed scenes, 90 s each at 1280 × 720 on `?render=standard`: 4.5, 6.5 and 9 kn held through a light air (6 kn of wind, swell 0.15) by the dev-only `?qa=pace` switch, and free sailing in 19 kn (swell 0.68), all with wind from 295°, time 855 and cloud 0.63. From 420 m overhead it measures, at stations astern, the band's width at half maximum, its brightness against the sea beside it and the share of bright foam, and saves eight views of each scene. The targets were written before the rebuild. They are this project's reading of Reed and Milgram and of aerial film of square riggers, not measurements.
+
+| Target | 4.5 kn | 6.5 kn | 9 kn |
+| --- | --- | --- | --- |
+| No white water at 3 lengths and beyond | met | met | met |
+| Lane at 1 length is 1.15 to 2.5 times the sea | 2.2 | 2.5 | 5.9, missed |
+| Lane fades with distance | met | met | met |
+| Band at half a length is 0.5 to 1.6 beams wide | 11 m | 8 m | 12.5 m |
+| Band at 2 lengths is 1 to 1.8 times as wide | 1.3 | 2.6, missed | 2.0, missed |
+
+White water at the stern grows with speed, and in the 19 kn scene wake foam past half a length is no brighter than the whitecaps. Both were met. Thirteen of sixteen targets were met. At 9 kn white water still reaches one length, which the source allows and the lane bound did not foresee. The width at half a length measures the narrow foam and at two lengths the wider lane of air, so their ratio overstates the spreading. The bounds were left as written.
+
 ## Implementation and replay
 
 The local viewer includes the local water solver and rendering changes below. Run `node qa/underway.mjs <new-folder>` from `web` with desktop Chrome and WebGPU. Use an output folder outside Git. Add `--quick` for the broadside, overhead, bow and stern only. The script starts a loopback development server, freezes startup, sets the weather and seed, advances in fixed steps, and uses the viewer's own photo exporter. It records the actual speed, simulation time, exposure, camera and adapter alongside the images. The stern check rejects either a missing trail or a near-solid bright band. It measures brightness, which includes reflected sky and highlights.
@@ -65,7 +89,7 @@ For development, open `?render=standard&waterDebug=history`. Red shows surface f
 
 ### Hybrid foam bake
 
-The offline stage in [foam.py](../scripts/foam.py) solves for the periodic velocity field of a 384 × 384 vorticity grid over 192 steps and transports dye at 1536 × 1536. Reproduce it with `python scripts/foam.py new-foam.webp` using NumPy, SciPy and OpenCV. The flow tracer uses a 694 kB WebP (about 12 MiB as RGBA with mipmaps). Bake the independent 512 × 512 bubble walls with `python scripts/foam.py --cells new-rafts.webp`. This periodic field uses two sizes of warped Voronoi cells and adds 114 kB compressed, about 1.33 MiB decoded with mipmaps. The portable renderer keeps its procedural alternative.
+The offline stage in [foam.py](../scripts/foam.py) solves for the periodic velocity field of a 384 × 384 vorticity grid over 192 steps and transports dye at 1536 × 1536. Reproduce it with `python scripts/foam.py new-foam.webp` using NumPy, SciPy and OpenCV. The flow tracer uses a 694 kB WebP (about 12 MiB as RGBA with mipmaps). Bake the independent 512 × 512 bubble walls and the foam lace with `python scripts/foam.py --cells new-rafts.webp`. The walls, in red, are two sizes of warped Voronoi cells. The lace, in green, is curving threads at three sizes, the zero lines of smooth random fields, ranked to a flat histogram so that a threshold at 1 − c covers the fraction c. Straight cell walls read as flakes once their edges were feathered. The file is lossless, because lossy WebP shares chroma between the channels, and adds 0.4 MB compressed, about 1.33 MiB decoded with mipmaps. The portable renderer keeps its procedural alternative.
 
 From the repository root run `python scripts/wake_audit.py before-folder after-folder` on two full normal-sailing captures (NumPy and OpenCV). The tool verifies matching cameras, times, weather and sampling. It reports the largest connected area above 170, fraction above 180 and the brightest 48-pixel square on the 0–255 luma scale. Trail widths are equivalent bright widths across four fixed overhead bands, ordered from most distant to nearest. Use autocorrelation peaks as leads for visual inspection. A low peak cannot rule out stretched or repeated shapes.
 

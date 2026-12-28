@@ -1217,6 +1217,8 @@ async function boot() {
       const n = Math.ceil(run / 0.034)
       for (let i = 0; i < n; i++) sim.step(run / n)
     }
+    // A wake study holds the speed through the water and lets her sail on.
+    if (qa.has('pace') && window.qaPace) sim.u = window.qaPace * 0.514444
     if (qa.has('tow')) {
       // Fixed 6.5 knot tow on an even keel.
       sim.t = 1

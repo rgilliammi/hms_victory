@@ -82,14 +82,62 @@ def cells(seed=1778):
     return np.clip(film*255, 0, 255).astype('uint8')
 
 
+def lace(seed=1805):
+    """Periodic foam lace. Curving threads at three sizes, ranked to a flat histogram.
+
+    A threshold at 1 - c then covers the fraction c: loose threads when c is
+    small, a pitted sheet when it is large. The threads are the zero lines of
+    smooth random fields. Straight cell walls read as flakes once the sea
+    feathered their edges.
+    """
+    from scipy.ndimage import gaussian_filter
+    rng = np.random.default_rng(seed)
+    size = 512
+
+    def field(sigma):
+        a = gaussian_filter(rng.normal(size=(size, size)), sigma, mode='wrap')
+        return a / a.std()
+
+    def thread(sigma):
+        # Distance to the zero line in pixels, so a thread keeps one width along its length.
+        f = field(sigma) - .55*field(2.2*sigma)
+        gy, gx = np.gradient(f)
+        return np.abs(f) / np.sqrt(gx*gx + gy*gy + 1e-4)
+
+    def net(sigma):
+        # Two crossing sets of threads join into a net with round holes.
+        return np.minimum(thread(sigma), thread(sigma)) / sigma
+
+    def lifted(sigma, share):
+        """Lift stretches of thread out of reach, so the net shows as loose strands first."""
+        return share * np.clip(.5 + .6*field(sigma), 0, 1)
+
+    # Coarse threads lead, finer ones fill in and the finest close the sheet last.
+    wall = np.minimum.reduce([
+        net(8) + lifted(26, .3),
+        .1 + net(3.6) + lifted(11, .3),
+        .42 + net(1.6) + lifted(5, .2),
+    ]) + .03*field(1.1)
+    rank = np.empty(wall.size, dtype='f')
+    rank[np.argsort(-wall.ravel(), kind='stable')] = np.linspace(0, 1, wall.size, dtype='f')
+    return (rank.reshape(wall.shape) * 255).astype('uint8')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--cells', action='store_true')
+    parser.add_argument('--cells', action='store_true', help='bubble walls in red, foam lace in green')
     args = parser.parse_args()
     if args.output.exists():
         parser.error('use a fresh output file')
-    ok, data = cv2.imencode('.webp', cells() if args.cells else solve(), [cv2.IMWRITE_WEBP_QUALITY, 87])
+    if args.cells:
+        # Lossless, because lossy WebP shares chroma between the two channels.
+        walls = cells()
+        # OpenCV writes blue, green, red.
+        image, quality = np.stack([np.zeros_like(walls), lace(), walls], -1), 101
+    else:
+        image, quality = solve(), 87
+    ok, data = cv2.imencode('.webp', image, [cv2.IMWRITE_WEBP_QUALITY, quality])
     if not ok:
         raise RuntimeError('WebP encoding failed')
     with args.output.open('xb') as file:
