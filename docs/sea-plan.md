@@ -254,7 +254,7 @@ Heights already sit near the targets from 13 to 31 knots. Three faults show in t
 
 ## Known issues
 
-- **Wake foam has texture hotspots.** Seen from above, the wake astern and the foam patches near it show bright blotches where the foam texture repeats at one scale, instead of an even lace that thins with age. Reported by the maintainer from the overhead view. The cause is not confirmed. The wake still uses its own stacked noise lookups, which phase 5 is meant to replace, and the sharper foam onset in this branch may make the blotches read more strongly.
+- **Wake foam blotches: the wake's foam now comes from the water.** The blotches were the wake's drawing, which cut foam out of smooth noise, on sources that were shapes drawn round the hull. See [the wake plan](wake-plan.md#wake-foam-from-the-water) for the rebuild and its acceptance scenes. Whitecaps are untouched. What remains: at 9 kn white water still lies a length astern, brighter than the lane target allows; the cost against the old wake has not been timed; and a turning course is untested.
 - **Gusts and the lee patch barely show on the water.** See phase 4.
 - **A paused view shows few whitecaps.** See phase 5.
 
