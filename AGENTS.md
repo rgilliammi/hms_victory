@@ -17,3 +17,9 @@ Exercise both `?render=standard` and `?render=aboard` after shared changes. Chec
 Use a new output directory for bakes. Keep hand-edited masters intact. Document input sources and licenses in THIRD_PARTY.md before adding external assets. Keep machine-specific data, credentials, local builds and unpublished assets out of Git. Only publish images rendered from the project in docs/images.
 
 Preserve the launcher and existing controls. Do not publish releases, push branches or change network exposure without the maintainer’s request.
+
+## Render storage
+
+Use a single dedicated scratch parent outside the checkout for comparisons. Put runs side by side and use the shared capture writer for new QA scripts. Reuse the normal build directory. Avoid copying whole builds for each iteration.
+
+Before finishing, verify retained gallery links and report the size of remaining captures. Remove your own disposable frames, test movies and superseded comparisons from this task. Keep original references, masters and requested deliverables separate. Never prune other work by age or filename alone.

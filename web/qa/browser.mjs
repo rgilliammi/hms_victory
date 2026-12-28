@@ -4,6 +4,48 @@ import { checkFrame } from './frame.mjs'
 import { preview } from 'vite'
 import { chromium } from 'playwright-core'
 
+// At maximum slosh, sample the actual liquid rings against the descending
+// (inside) part of each turned glass profile. Reserve 1.1% for hand-worked
+// glass displacement and the gap between facets.
+function checkVessels() {
+  const { body, lightwork } = window.victory.ship
+  const vessels = lightwork.vesselProfiles.filter((v) => v.type === 'decanter' || v.type === 'goblet')
+  const checked = new Set()
+  body.traverse((o) => {
+    const { vat, position: p } = o.geometry?.attributes ?? {}
+    if (!vat) return
+    for (let i = 0; i < p.count; i++) {
+      const x = vat.getX(i),
+        y = vat.getY(i),
+        z = vat.getZ(i),
+        r = vat.getW(i)
+      const v = vessels.find((t) => Math.abs(t.x - x) + Math.abs(t.z - z) < 0.001 && y > t.y && y < t.y + t.h)
+      if (!v) continue
+      const dr = Math.hypot(p.getX(i) - x, p.getZ(i) - z)
+      const a = Math.max(0, Math.min(1, 1 + (p.getY(i) - y) / (0.34 * r)))
+      const rise = 0.12 * r * a * a * (3 - 2 * a)
+      for (const dir of [-1, 0, 1]) {
+        const h = (p.getY(i) - v.y + dir * rise) / v.h
+        const profile = v.profile
+        let inside = false
+        for (let j = 1; j < profile.length; j++) {
+          const [r0, y0] = profile[j - 1],
+            [r1, y1] = profile[j]
+          if (y0 <= h || y1 > h) continue
+          const wall = (r0 + ((r1 - r0) * (h - y0)) / (y1 - y0)) * v.r
+          if (dr > wall * 0.989) throw Error(v.type + ' liquid intersects glass at height ' + h)
+          inside = true
+          break
+        }
+        if (!inside) throw Error(v.type + ' has no inner wall at height ' + h)
+        checked.add(v)
+      }
+    }
+  })
+  if (!vessels.length || checked.size !== vessels.length) throw Error('Missing drink geometry')
+  return checked.size
+}
+
 const modes = process.argv.slice(2)
 if (!modes.length) modes.push('aboard', 'model')
 const base = '/hms_victory/'
@@ -195,6 +237,7 @@ try {
         // Check the assembled model after procedural replacements and before photo capture.
         // Count all pieces of each assembly so a moved seal, lens or backing cannot silently disappear.
         if (!portable) {
+          assert.equal(await page.evaluate(checkVessels), 52)
           const cables = await page.evaluate(() =>
             window.victory.ship.body.children
               .filter((o) => o.userData.cableGrid)
@@ -212,18 +255,36 @@ try {
           assert.equal(cables.length, 4)
           assert.equal(cables.filter((c) => c.joined).length, 2)
           assert(cables.every((c) => c.closed))
+          assert.deepEqual(
+            await page.evaluate(() => {
+              const { curls, oldBars, coppers } = window.victory.ship.passage.stats
+              return { curls, oldBars, coppers }
+            }),
+            { curls: 37, oldBars: 6, coppers: 6 }
+          )
+          // Include the port and doorway knees shortened for clearance.
+          assert.equal(await page.evaluate(() => window.victory.ship.yard.stats.knees), 196)
+          assert.deepEqual(
+            await page.evaluate(() => {
+              const { canopies, headers, entryCuts } = window.victory.ship.measured.exterior.broadside
+              return [canopies, headers, entryCuts]
+            }),
+            [2, 4, [16, 16]],
+            'Both entry ports clear the original headers and hull moulding'
+          )
           const fit = await page.evaluate(() => {
-            const { pillars, coats, buttons, grates, coamingsRemoved, cabinFit } =
+            const { pillars, openGrilles, coats, buttons, grates, coamingsRemoved, cabinFit } =
               window.victory.ship.measured
-            return { pillars, coats, buttons, grates: grates.length, coamingsRemoved, cabinFit }
+            return { pillars, openGrilles, coats, buttons, grates: grates.length, coamingsRemoved, cabinFit }
           })
           assert.deepEqual(fit, {
-            pillars: 43,
+            pillars: 48,
+            openGrilles: 8,
             coats: 19,
             buttons: 342 - 2 * (await page.evaluate(() => window.victory.ship.measured.marineCoats)),
             grates: 7,
             coamingsRemoved: 7,
-            cabinFit: { frame: 3, telescope: 6, letters: 4, table: 3 },
+            cabinFit: { frame: 3, telescope: 6, letters: 4, table: 3, cutlery: 50 },
           })
         }
         const stayed = await page.evaluate(async () => {

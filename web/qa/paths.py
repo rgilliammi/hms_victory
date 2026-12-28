@@ -19,8 +19,17 @@ def git_files():
 def check(files):
     errors = []
     seen = {}
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    gallery = set(re.findall(r"\]\((docs/images/[^)]+)\)", readme))
     for name in sorted(files):
         path = Path(name)
+        if name.startswith('docs/images/') and name not in gallery:
+            errors.append(f'Unlinked README media: {name}')
+        if (path.suffix.lower() in {'.mp4', '.webm', '.mov', '.avi', '.gif'}
+                and name != 'docs/images/underway.gif'):
+            errors.append(f'Keep capture media outside Git: {name}')
+        if {'renders', 'comparisons', 'captures'} & set(path.parts[:-1]):
+            errors.append(f'Keep temporary capture directories outside Git: {name}')
         for part in path.parts:
             if (re.search(r'[<>:"\\|?*\x00-\x1f]', part) or part.endswith((' ', '.'))
                     or re.fullmatch(r'(?i:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])', part.split('.')[0].rstrip())):

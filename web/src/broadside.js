@@ -10,7 +10,7 @@ const ink = [0.011, 0.011, 0.013],
   iron = [0.059, 0.048, 0.038]
 // Bucket shell triangles by station. Evaluate the lining and skin independently,
 // preserving the actual cutouts at ports instead of fitting to a beam ellipse.
-function shell(geo) {
+export function shell(geo) {
   const p = geo.attributes.position,
     idx = geo.index.array,
     bins = new Map()
@@ -58,6 +58,64 @@ function shellSubset(geo) {
     .flatMap((b) => b.faces.flatMap((j) => [0, 1, 2].map((k) => geo.index.getX(j + k))))
   return shell({ attributes: geo.attributes, index: { array: ids } })
 }
+// rail() exports a rectangular section at each station. Match the
+// two vertical edges across the timber width, ignoring split normals.
+export function outerCorners(paint, b, height, width = 0.17) {
+  const p = paint.attributes.position
+  const side = Math.sign(b.mid[2])
+  const pairs = []
+  const read = (i) => V().fromBufferAttribute(p, paint.index.getX(i))
+  for (const j of b.faces)
+    for (let k = 0; k < 3; k++) {
+      const a = read(j + k),
+        d = read(j + ((k + 1) % 3))
+      if (d.y - a.y < height * 0.59 || Math.abs(a.distanceTo(d) - height) > 0.0025) continue
+      pairs.push({ a, d, mid: a.clone().lerp(d, 0.5) })
+    }
+  return pairs
+    .filter(({ mid }) =>
+      pairs.some(
+        ({ mid: v }) =>
+          Math.abs(v.y - mid.y) < 0.0025 &&
+          (mid.z - v.z) * side > 0.055 &&
+          Math.abs(v.distanceTo(mid) - width) < 0.003
+      )
+    )
+    .sort((a, b) => a.mid.x - b.mid.x)
+}
+
+// The master stops the course sheets and main tacks 34–89 mm off the
+// planking. Keep the moving clew untouched. Seat the fixed end in a
+// rounded lead on the actual hull, leaving the two boomkin blocks alone.
+export function courseLeads(f, outer, place) {
+  for (let i = 0; i < f.length; i += 12) {
+    if ((f[i + 8] !== 33 && f[i + 8] !== 37) || f[i + 9] || f[i + 3] < 0.029 || f[i + 4] > 25) continue
+    const x = f[i + 4],
+      y = f[i + 5],
+      s = Math.sign(f[i + 6])
+    const z = outer(x, y, s)
+    if (!z || Math.abs(s * f[i + 6] - z) > 0.14) continue
+    f[i + 6] = s * (z + 0.079)
+    place(V(x, y, s * z), s)
+  }
+}
+
+// These fixed shrouds and guys run in both directions in the master.
+export function headEyes(f, outer, place) {
+  for (let i = 0; i < f.length; i += 12) {
+    if (f[i + 10] !== 1 || f[i + 8] || f[i + 9]) continue
+    const j = f[i] > f[i + 4] ? i + 4 : i
+    const x = f[j],
+      y = f[j + 1],
+      s = Math.sign(f[j + 2])
+    if (Math.max(f[i], f[i + 4]) < 28.5 || x < 24.5 || x > 26.8 || y < 5.8 || y > 6.25) continue
+    const z = outer(x, y, s)
+    if (!z || Math.abs(s * f[j + 2] - z) > 0.16) continue
+    place(V(x, y, s * z), s)
+    f[j + 2] = s * (z + 0.151)
+  }
+}
+
 export function broadside(J, node, M, kit, stats, F, deckY) {
   const { add, rod, ball, line, hoop } = kit
   const paint = node.Static_outside.children.find((o) => o.material === M.paint).geometry
@@ -72,6 +130,20 @@ export function broadside(J, node, M, kit, stats, F, deckY) {
   const box = (p, w, h, d, c) =>
     add(new RoundedBoxGeometry(w, h, d, 1, Math.min(0.009, h * 0.22)).translate(...p.toArray()), c)
   const bead = (pts, r, c, n = 40) => line(pts, r, c, 'paint', n)
+  courseLeads(F, outer, (pivot, s) => {
+    const at = (u, v, d) => pivot.clone().add(V(u, v, d * s))
+    box(at(0, 0, 0.006), 0.305, 0.217, 0.112, ink)
+    rod(at(0, 0, 0.046), at(0, 0, 0.086), 0.088, tar, 'wood', 20)
+    hoop(at(0, 0, 0.084), V(0, 0, s), 0.067, 0.016, iron)
+    rod(at(0, 0, 0.085), at(0, 0, 0.09), 0.054, ink, 'paint', 16)
+    for (const k of [-1, 1]) ball(at(k * 0.117, 0, 0.061), 0.016, iron)
+  })
+  headEyes(F, outer, (p, s) => {
+    const at = (d) => p.clone().add(V(0, 0, d * s))
+    rod(at(-0.039), at(0.069), 0.035, iron)
+    rod(at(-0.025), at(0.029), 0.076, ink, 'paint', 18)
+    hoop(at(0.101), V(-0.54, 0.83, 0), 0.06, 0.018, iron)
+  })
   // Station 08. Arched, projecting entry canopy with moulded cornice and scroll knees.
   for (const s of [-1, 1]) {
     const P = (u, y, z) => V(3 + u, y, s * z)
@@ -90,7 +162,28 @@ export function broadside(J, node, M, kit, stats, F, deckY) {
       }).translate(3, 0, s > 0 ? 7.35 : -8.204),
       ink
     )
-    box(P(0, 5.171, 7.78), 1.4, 0.313, 0.838, ink)
+    // The arched soffit runs back to the recessed transom.
+    const back = new T.Shape()
+    back.moveTo(-0.72, 4.876)
+    for (const u of path) back.lineTo(u, arch(u) + 0.022)
+    back.lineTo(0.72, 4.876)
+    back.closePath()
+    add(
+      new T.ExtrudeGeometry(back, { depth: 0.351, bevelEnabled: false }).translate(
+        3,
+        0,
+        s > 0 ? 7.335 : -7.686
+      ),
+      ink
+    )
+    const boss = (x, y, z, w, h, d, angle, c) =>
+      add(
+        new T.SphereGeometry(1, 12, 8)
+          .scale(w, h, d)
+          .rotateZ(angle)
+          .translate(3 + x, y, s * z),
+        c
+      )
     for (const [h, r, c] of [
       [0.008, 0.021, gilt],
       [0.048, 0.019, tar],
@@ -114,28 +207,58 @@ export function broadside(J, node, M, kit, stats, F, deckY) {
     }
     for (const k of [-1, 1]) {
       box(P(0.812 * k, 5.2, 7.83), 0.256, 0.151, 0.76, ink)
+      for (let j = 0; j < 6; j++) ball(P(k * (0.72 + 0.04 * j), 5.206, 8.23), 0.018, gilt)
+      // Fit the capital against the curved soffit, including the narrow
+      // shoulder where it turns into the level cornice.
+      const seat = new T.Shape()
+      seat.moveTo(k * 0.532, 5.094)
+      for (let j = 0; j <= 12; j++) {
+        const u = 0.532 + 0.188 * Math.sin((j * Math.PI) / 24)
+        seat.lineTo(k * u, arch(u) + 0.006)
+      }
+      seat.lineTo(k * 0.845, 5.14)
+      seat.lineTo(k * 0.845, 5.094)
+      seat.closePath()
+      add(
+        new T.ExtrudeGeometry(seat, { depth: 0.54, bevelEnabled: false }).translate(
+          3,
+          0,
+          s > 0 ? 7.632 : -8.172
+        ),
+        ink
+      )
+      box(P(k * 0.686, 5.085, 8.018), 0.291, 0.099, 0.256, tar)
+      // Scroll bracket and fluted capital.
+      boss(k * 0.68, 4.905, 8.035, 0.158, 0.194, 0.17, 0, ink)
+      for (let j = -3; j <= 3; j++) {
+        const x = k * (0.688 + j * 0.041)
+        bead([P(x, 5.144, 8.134), P(x, 5.096, 8.161), P(x, 5.044, 8.126)], 0.024, tar, 8)
+        bead([P(x, 5.144, 8.155), P(x, 5.096, 8.182), P(x, 5.044, 8.147)], 0.006, gilt, 8)
+      }
+      const curl = Array.from({ length: 43 }, (_, j) => {
+        const t = j / 42,
+          a = 11.8 * t - 1.8,
+          r = 0.012 + t * 0.122
+        return P(k * (0.68 + r * Math.cos(a)), 4.899 + r * Math.sin(a) * 1.08, 8.2 - 0.088 * t * t)
+      })
+      boss(k * 0.68, 4.899, 8.196, 0.022, 0.022, 0.018, 0, tar)
+      bead(curl, 0.019, tar, 42)
+      bead(
+        curl.map((q) => q.clone().add(V(0, 0, s * 0.016))),
+        0.007,
+        gilt,
+        42
+      )
       box(P(0.659 * k, 4.014, 7.664), 0.288, 2.09, 0.296, ink)
       for (const h of [3.02, 3.13, 4.881, 4.973, 5.043]) {
         box(P(0.659 * k, h, 7.704), 0.327, 0.068, 0.38, tar)
         box(P(0.659 * k, h + 0.028, 7.707), 0.336, 0.018, 0.39, gilt)
       }
-      for (const z of [7.822]) {
-        for (const u of [0.537, 0.78]) rod(P(k * u, 3.13, 7.813), P(k * u, 4.88, 7.813), 0.013, gilt, 'paint')
-        bead(
-          Array.from({ length: 58 }, (_, j) => {
-            const t = j / 57,
-              a = t * 10,
-              r = 0.01 + 0.119 * t
-            return P(k * (0.66 + r * Math.cos(a)), 4.695 + r * Math.sin(a), z)
-          }),
-          0.016,
-          gilt
-        )
-      }
+      for (const u of [0.537, 0.78]) rod(P(k * u, 3.13, 7.813), P(k * u, 4.88, 7.813), 0.013, gilt, 'paint')
       for (let i = 0; i < 6; i++) {
         const y = 3.16 + i * 0.212
         for (const d of [-1, 1]) {
-          const leaf = (u, h) => P(k * (0.66 + u * d), y + h, 7.822)
+          const leaf = (u, h) => P(k * (0.66 + u * d), y + h, 7.817)
           bead(
             [leaf(0, 0), leaf(0.028, 0.084), leaf(0.095, 0.145), leaf(0.085, 0.211), leaf(0.05, 0.182)],
             0.012,
@@ -145,6 +268,30 @@ export function broadside(J, node, M, kit, stats, F, deckY) {
           bead([leaf(0.006, 0.036), leaf(0.06, 0.062), leaf(0.103, 0.097)], 0.008, light, 12)
         }
         rod(P(k * 0.66, y, 7.818), P(k * 0.66, y + 0.22, 7.818), 0.009, gilt, 'paint')
+      }
+      // Leaf lobes wrap around the sides of the volute. Anchor each
+      // raised edge on the same rounded body as the front spiral.
+      for (const d of [-1, 1]) {
+        for (let i = 0; i < 6; i++) {
+          const a = 0.42 + i * 0.47
+          const point = (t) => {
+            const phi = a + t * 0.58,
+              theta = 0.26 + 0.78 * t
+            return P(
+              k * (0.68 + d * 0.159 * Math.cos(theta)),
+              4.905 + 0.195 * Math.sin(theta) * Math.cos(phi),
+              8.035 + 0.171 * Math.sin(theta) * Math.sin(phi)
+            )
+          }
+          const leaf = [0, 0.33, 0.66, 1].map(point)
+          bead(leaf, 0.014, tar, 8)
+          bead(
+            leaf.map((v) => v.add(V(k * d * 0.009, 0, s * 0.005))),
+            0.005,
+            gilt,
+            8
+          )
+        }
       }
       for (const u of [0.576, 0.66, 0.744]) {
         const pts = [
@@ -161,72 +308,191 @@ export function broadside(J, node, M, kit, stats, F, deckY) {
         )
       }
     }
-    box(P(0, 4.953, 7.558), 1.08, 0.153, 0.255, tar)
-    for (const k of [-1, 1])
+    // The rounded returns stop against the door lining. Keep the clear
+    // span below the lintel and cover the ends of the hull moulding.
+    for (const k of [-1, 1]) {
+      box(P(k * 0.633, 4.685, 7.329), 0.225, 0.414, 0.513, ink)
+      bead(
+        [
+          P(k * 0.532, 4.51, 7.608),
+          P(k * 0.531, 4.741, 7.608),
+          P(k * 0.501, 4.819, 7.608),
+          P(k * 0.43, 4.856, 7.608),
+          P(k * 0.3, 4.856, 7.608),
+        ],
+        0.036,
+        tar,
+        18
+      )
+    }
+    rod(P(-0.302, 4.856, 7.608), P(0.302, 4.856, 7.608), 0.036, tar, 'paint', 16)
+    // Paired raised sprays below the gilded crown.
+    for (const k of [-1, 1]) {
+      bead(
+        [P(0, 4.91, 7.69), P(k * 0.155, 4.981, 7.691), P(k * 0.38, 5.07, 7.69), P(k * 0.49, 5.064, 7.69)],
+        0.009,
+        gilt,
+        21
+      )
       for (let j = 0; j < 6; j++) {
-        const u = 0.071 * j
-        bead(
-          [P(k * u, 4.923, 7.692), P(k * (u + 0.071), 4.966, 7.699), P(k * (u + 0.12), 4.952, 7.692)],
-          0.009,
-          gilt,
-          12
-        )
+        const u = 0.069 + j * 0.066
+        const y = 4.9 + 0.39 * u
+        for (const d of [-1, 1]) {
+          const angle = k * (0.35 + d * 0.64)
+          const x = k * (u + 0.037),
+            h = y + 0.017 + d * 0.031
+          boss(x, h, 7.691, 0.063, 0.021, 0.019, angle, gilt)
+          boss(x, h, 7.701, 0.055, 0.014, 0.014, angle, tar)
+        }
       }
-    for (const k of [-1, 0, 1])
-      bead([P(k * 0.077, 4.922, 7.7), P(k * 0.11, 4.991, 7.709), P(0, 5.019, 7.701)], 0.013, light, 14)
-    rod(P(-0.095, 4.926, 7.707), P(0.095, 4.926, 7.707), 0.019, gilt)
+    }
+    for (const k of [-1, 0, 1]) {
+      boss(0.079 * k, 5.083, 7.732, 0.064, 0.072, 0.064, -k * 0.52, [0.313, 0.016, 0.011])
+      bead(
+        [
+          P(k * 0.081, 5.009, 7.792),
+          P(k * 0.142, 5.092, 7.774),
+          P(k * 0.105, 5.15, 7.771),
+          P(0, 5.172, 7.762),
+        ],
+        0.011,
+        gilt,
+        18
+      )
+    }
+    for (const [y, r, c] of [
+      [5.007, 0.02, [0.83, 0.703, 0.482]],
+      [5.034, 0.011, gilt],
+      [5.066, 0.008, light],
+    ]) {
+      bead(
+        [
+          P(-0.107, y, 7.725),
+          P(-0.084, y + 0.006, 7.779),
+          P(0, y + 0.009, 7.798),
+          P(0.084, y + 0.006, 7.779),
+          P(0.107, y, 7.725),
+        ],
+        r,
+        c,
+        22
+      )
+    }
+    for (let j = -3; j <= 3; j++) ball(P(j * 0.029, 5.059, 7.806 - j * j * 0.0024), 0.01, light)
+    boss(0, 5.051, 7.744, 0.117, 0.03, 0.061, 0, gilt)
+    for (const k of [-1, 0, 1]) {
+      boss(k * 0.036, 4.956, 7.691, 0.016, 0.047, 0.019, -k * 0.58, gilt)
+      boss(k * 0.036, 4.956, 7.702, 0.011, 0.037, 0.015, -k * 0.58, tar)
+    }
+    ball(P(0, 5.177, 7.758), 0.022, gilt)
+    rod(P(0, 5.186, 7.758), P(0, 5.24, 7.758), 0.009, gilt)
+    rod(P(-0.022, 5.219, 7.758), P(0.022, 5.219, 7.758), 0.008, gilt)
     B.canopies++
   }
-  // Cut the five existing curved timbers at common stations. Space 09 shows
-  // dark upright webs picked out with a fine ochre arris.
+  const blue = [0.025, 0.069, 0.182]
   const p = paint.attributes.position
-  const rails = components(paint).filter(
+  const parts = components(paint)
+  // Dull the exposed lead liners at the two pairs of hawse holes.
+  for (const b of parts) {
+    if (
+      b.mid[0] < 27.9 ||
+      b.mid[0] > 28.5 ||
+      Math.abs(b.mid[1] - 3.9) > 0.05 ||
+      Math.abs(b.r - 0.4) > 0.001 ||
+      Math.abs(b.size[1] - 0.74) > 0.01
+    )
+      continue
+    for (const j of b.faces)
+      for (let k = 0; k < 3; k++) paint.attributes.color.setXYZ(paint.index.getX(j + k), 0.179, 0.187, 0.195)
+  }
+  const rails = parts.filter(
     (b) => b.mid[0] > 27 && b.mid[1] < 10 && b.size[0] > 5 && b.size[0] < 8 && Math.abs(b.mid[2]) > 1.5
   )
-  function slice(b, x) {
-    let y0 = Infinity,
-      y1 = -Infinity,
-      z0 = Infinity,
-      z1 = -Infinity
-    for (const j of b.faces)
-      for (let k = 0; k < 3; k++) {
-        const a = paint.index.getX(j + k),
-          d = paint.index.getX(j + ((k + 1) % 3))
-        const u = p.getX(a),
-          v = p.getX(d)
-        if ((x - u) * (x - v) > 0 || u === v) continue
-        const t = (x - u) / (v - u),
-          y = p.getY(a) * (1 - t) + p.getY(d) * t,
-          z = p.getZ(a) * (1 - t) + p.getZ(d) * t
-        y0 = Math.min(y0, y)
-        y1 = Math.max(y1, y)
-        z0 = Math.min(z0, z)
-        z1 = Math.max(z1, z)
-      }
-    return V(x, (y0 + y1) / 2, (z0 + z1) / 2)
-  }
+
   for (const s of [-1, 1]) {
     const beams = rails.filter((b) => b.mid[2] * s > 0).sort((a, b) => a.mid[1] - b.mid[1])
     if (beams.length !== 5) continue
-    for (const x of [26.56, 27.55, 28.63, 29.79, 30.89]) {
-      const pts = beams.slice(1).map((b) => slice(b, x))
-      if (pts.some((v) => !Number.isFinite(v.y))) continue
-      bead(pts, 0.088, tar, 32)
-      bead(
-        pts.map((v) => v.clone().add(V(0.043, 0, s * 0.071))),
-        0.014,
-        buff,
-        32
+    // The eight rectangular head timbers already land on all three
+    // sweeps. Dress their seaward faces instead of layering a second
+    // set of round stiles between them.
+    const posts = parts.filter(
+      (b) =>
+        b.mid[0] > 26.5 &&
+        b.mid[1] > 6 &&
+        b.mid[1] < 8 &&
+        b.mid[2] * s > 0.5 &&
+        b.size[0] < 1 &&
+        b.size[1] > 1.4 &&
+        b.faces.length === 12 &&
+        Math.abs(b.r - 0.1265) < 0.001
+    )
+    for (const post of posts) {
+      const pts = [...new Set(post.faces.flatMap((j) => [0, 1, 2].map((k) => paint.index.getX(j + k))))].map(
+        (i) => V().fromBufferAttribute(p, i)
       )
-      for (const v of pts) ball(v.clone().add(V(0.051, 0, s * 0.077)), 0.027, iron)
+      const end = (sign) => {
+        const vs = pts.filter((v) => (v.y - post.mid[1]) * sign > 0)
+        const out = vs
+          .filter((v) => s * v.z > Math.max(...vs.map((q) => s * q.z)) - 0.03)
+          .sort((a, b) => a.x - b.x)
+        return [out[0], out.at(-1)]
+      }
+      const [a, b] = end(-1),
+        [c, d] = end(1)
+      const axis = b.clone().sub(a).normalize(),
+        up = c.clone().sub(a).normalize()
+      const face = axis.clone().cross(up).normalize().multiplyScalar(s)
+      const center = a.clone().lerp(d, 0.5)
+      for (const [width, depth, tint] of [
+        [0.154, 0.002, buff],
+        [0.089, 0.014, blue],
+      ]) {
+        const strip = new RoundedBoxGeometry(width, c.distanceTo(a), 0.02, 1, 0.004)
+        strip.applyMatrix4(
+          new T.Matrix4()
+            .makeBasis(axis, up, axis.clone().cross(up))
+            .setPosition(center.clone().addScaledVector(face, depth))
+        )
+        add(strip, tint)
+      }
+      for (const t of [0.075, 0.46, 0.9])
+        ball(a.clone().lerp(c, t).addScaledVector(axis, 0.065).addScaledVector(face, 0.021), 0.018, iron)
       B.heads++
     }
-    for (const b of beams) {
-      const arr = Array.from({ length: 41 }, (_, k) =>
-        slice(b, b.lo[0] + 0.149 + ((b.size[0] - 0.298) * k) / 40)
+    for (const b of beams.slice(0, 2)) {
+      const height = b.mid[1] < 5 ? 0.26 : 0.22
+      const sections = outerCorners(paint, b, height, 0.3)
+      bead(
+        sections.map((p) => p.mid),
+        0.043,
+        buff,
+        64
       )
-      for (const v of arr) v.z += s * (b.mid[1] < 6 ? 0.134 : 0.083)
-      bead(arr, 0.021, b.mid[1] < 6 ? buff : light, 80)
+    }
+    for (const b of beams.slice(2)) {
+      const top = b.mid[1] > 8
+      const sections = outerCorners(paint, b, top ? 0.26 : 0.18)
+      for (const t of [0.1, 0.9])
+        bead(
+          sections.map(({ a, d }) => a.clone().lerp(d, t)),
+          top ? 0.032 : 0.016,
+          buff,
+          72
+        )
+      if (top) {
+        bead(
+          sections.map(({ mid }) => mid),
+          0.064,
+          buff,
+          72
+        )
+        bead(
+          sections.map(({ mid }) => mid.clone().add(V(0, 0, s * 0.057))),
+          0.025,
+          blue,
+          72
+        )
+      }
     }
   }
   // Scribed port surrounds follow the actual topsides including tumblehome.
@@ -265,6 +531,35 @@ export function broadside(J, node, M, kit, stats, F, deckY) {
   }
   // Replace faceted round shot and give each ball a drilled wooden garland.
   const metal = node.Static_outside.children.find((o) => o.material === M.metal).geometry
+  // Retire the original rectangular headers that would fill the arch.
+  const headers = parts.filter(
+    (b) =>
+      Math.abs(b.mid[0] - 3) < 0.002 &&
+      Math.abs(Math.abs(b.mid[2]) - 7.68) < 0.03 &&
+      Math.abs(b.size[1] - 0.12) < 0.002 &&
+      ((Math.abs(b.mid[1] - 5.19) < 0.002 && Math.abs(b.size[0] - 1.4) < 0.003) ||
+        (Math.abs(b.mid[1] - 5.07) < 0.002 && Math.abs(b.size[0] - 1.7) < 0.003))
+  )
+  B.headers = headers.length
+  // The moulding crosses both entry ports. Cut only the two spans
+  // centered on each opening and seat their ends in the jambs.
+  const breaks = []
+  for (const rail of parts) {
+    if (rail.size[0] < 50 || Math.abs(rail.mid[1] - 5.557) > 0.01) continue
+    const ends = new Set()
+    const faces = rail.faces.filter((i) => {
+      const indices = [0, 1, 2].map((j) => paint.index.getX(i + j))
+      if (!indices.every((j) => Math.abs(p.getX(j) - 3) < 0.5 && Math.abs(p.getY(j) - 4.71) < 0.06))
+        return false
+      for (const j of indices) if (Math.abs(p.getX(j) - 3) > 0.35) ends.add(j)
+      return true
+    })
+    if (!faces.length) continue
+    for (const j of ends) p.setX(j, 3 + Math.sign(p.getX(j) - 3) * 0.678)
+    breaks.push({ faces })
+  }
+  B.entryCuts = breaks.map((part) => part.faces.length)
+  replaceParts(paint, [...headers, ...breaks], () => true)
   const balls = components(metal).filter(
     (b) => Math.abs(b.r - 0.1732) < 0.001 && b.faces.length === 96 && Math.abs(b.size[0] - 0.14) < 0.002
   )
@@ -315,8 +610,11 @@ export function broadside(J, node, M, kit, stats, F, deckY) {
     add(new T.TorusGeometry(0.054, 0.007, 6, 18).rotateX(Math.PI / 2).translate(x, base + 0.067, zz), tar)
     add(new T.SphereGeometry(0.07, 18, 12).translate(x, base + 0.115, zz), [0.029, 0.026, 0.022], 'metal')
   }
-  // Replace the ribbon approximation on the two large anchor cables with a laid rope.
-  B.cables = 0
+}
+// Carry the survey spine right through each hawse. Both cables use
+// the same continuous laid section as the other fixed heavy cordage.
+export function anchorCables(F) {
+  const cables = []
   for (const s of [-1, 1]) {
     const pts = []
     for (let j = 0; j < F.length; j += 12)
@@ -325,35 +623,10 @@ export function broadside(J, node, M, kit, stats, F, deckY) {
         pts.push(V(F[j + 4], F[j + 5], F[j + 6]))
       }
     if (pts.length < 10) continue
-    const path = new T.CatmullRomCurve3(pts),
-      N = 420,
-      axis = path.computeFrenetFrames(N, false)
-    for (let j = 0; j < 3; j++) {
-      const strand = []
-      for (let k = 0; k <= N; k++) {
-        const t = k / N,
-          a = t * path.getLength() * 11.4 + (2 * Math.PI * j) / 3
-        strand.push(
-          path
-            .getPointAt(t)
-            .addScaledVector(axis.normals[k], 0.053 * Math.cos(a))
-            .addScaledVector(axis.binormals[k], 0.053 * Math.sin(a))
-        )
-      }
-      line(
-        strand,
-        0.055,
-        [
-          [0.51, 0.37, 0.195],
-          [0.44, 0.296, 0.144],
-          [0.57, 0.419, 0.241],
-        ][j],
-        'cloth',
-        N
-      )
-    }
-    B.cables++
+    const curve = new T.CatmullRomCurve3(pts)
+    cables.push({ curve, samples: Math.ceil(curve.getLength() * 21), gauge: 0.105 })
   }
+  return cables
 }
 export function anchorSegment(F, i) {
   return Math.abs(F[i + 3] - 0.105) < 0.0001 && F[i] > 19 && F[i + 1] < 10

@@ -20,6 +20,7 @@ import {
   vec3,
   vec4,
 } from 'three/tsl'
+import { LS } from './spectrum.js'
 import { patchStep } from './wake.js'
 
 export function pressurePatch(W, wetBeam, stx, swell) {
@@ -78,7 +79,7 @@ export function pressurePatch(W, wetBeam, stx, swell) {
             const rim = smoothstep(0, 1.9, abs(gap.sub(0.56))).oneMinus()
             const head = smoothstep(10, 26, l.x).mul(smoothstep(27, 29, l.x).oneMinus())
             const aft = smoothstep(10, 27, l.x.negate()).mul(smoothstep(27, 30, l.x.negate()).oneMinus())
-            const wash = texture(swell, wp.div(397).add(0.5 / 256))
+            const wash = texture(swell, wp.div(LS[0]).add(0.5 / 256))
               .level(0)
               .y.add(l.y)
               .mul(0.85)
@@ -105,6 +106,7 @@ export function pressurePatch(W, wetBeam, stx, swell) {
   let tick = 0,
     active = false
   return {
+    read: (renderer) => renderer.getArrayBufferAsync(buffers[tick & 1].value),
     sample(p) {
       return texture(surface, p.sub(center).div(span).add(0.5)).level(0).mul(W.localWater)
     },

@@ -41,6 +41,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -B qa/paths.py
+      - run: python -B qa/art-review.py test
       - run: npm ci
       - run: npm run check
       - run: npm run build

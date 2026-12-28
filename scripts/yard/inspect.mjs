@@ -1,14 +1,14 @@
 /** Local regression survey, Node 22+. Usage and browser isolation in README. */
 import { surveyChannel } from '../survey-channel.mjs'
 import fs from 'node:fs'
-import path from 'node:path'
+import { captureWriter } from '../capture-budget.mjs'
 const [url,out,port="19412",names="quarter,galleries,quarterlights,qd,battery,cabin,chart,decanter,orlop,medicine,hold"]=process.argv.slice(2)
 const source=new URL(url)
 if(source.hostname!=='127.0.0.1'||!/^\d+$/.test(port))throw Error('Run only on a loopback viewer')
 const tabs=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json()
 const tab=tabs.find(t=>t.type==='page'&&t.url===url)
 if(!tab)throw Error('Start the isolated test profile at the exact viewer URL')
-fs.mkdirSync(out)
+const save=captureWriter(out)
 const w=new WebSocket(tab.webSocketDebuggerUrl)
 await new Promise(r=>w.onopen=r)
 const {send, errors}=surveyChannel(w)
@@ -18,7 +18,6 @@ async function run(expression){
  if(reply.exceptionDetails)throw Error(reply.exceptionDetails.exception?.description||reply.exceptionDetails.text)
  return reply.result.value
 }
-const save=(name,data)=>fs.writeFileSync(path.join(out,name),data,{flag:'wx'})
 try {
  await send('Runtime.enable');await send('Log.enable')
  await run("if(!document.getElementById('go').closest('[hidden]'))document.getElementById('go').click();void 0")

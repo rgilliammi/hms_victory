@@ -37,7 +37,7 @@ import raftsURL from './materials/rafts.webp'
 import foamURL from './materials/foam.webp'
 import { stations, sprayBand, hullWidth, impactRate, sprayLaunch, waterMark } from './wake.js'
 import { condition, hullElevation, readKelvin } from './kelvin.js'
-import { W, spec, rebuild, compute, makeOcean, setHull, initWake, height } from './ocean.js'
+import { W, spec, rebuild, settle, compute, makeOcean, setHull, initWake, height } from './ocean.js'
 import { loadShip, U, T, gustPh, soak, deckY, sheer, bones } from './ship.js'
 import { Sim } from './sim.js'
 import { controller } from './gamepad.js'
@@ -48,8 +48,12 @@ import { UI, sailName } from './ui.js'
 import { Walker, loadSolid } from './walk.js'
 
 import { squall, profile, rendererMenu, readWeather, setWeather } from './settings.js'
+import { qa } from './qa.js'
+import { carried } from './wind.js'
 const $ = (s) => document.querySelector(s),
   D = Math.PI / 180,
+  // Share of the indoor exposure gain withheld from the sea and sky.
+  EYE_HOLD = 0.75,
   V = (x, y, z) => new THREE.Vector3(x, y, z),
   calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 function fail(message, graphics = false) {
@@ -133,12 +137,15 @@ async function boot() {
     towWeights = new THREE.Vector4()
   const sky = makeSky()
   scene.add(sky, ship.root)
-  gangways(THREE, ship.root)
+  gangways(THREE, ship.root, false, ship.gangwayTimber)
   const sim = new Sim(ship),
     snd = new Sound(),
     fx = new Fx(scene, noise)
   const sun = new THREE.DirectionalLight(0xffffff, 1)
-  sun.colorNode = rigSun
+  // Warm low directional daylight independently of sky and lamp colour.
+  const amber = smoothstep(0.52, 0.14, S.light.y).mul(S.day)
+  const sunTint = new THREE.Vector3(1, 1, 1)
+  sun.colorNode = rigSun.mul(uniform(sunTint))
   sun.castShadow = true
   sun.shadow.mapSize.set(4096, 4096)
   Object.assign(sun.shadow.camera, { left: -52, right: 52, top: 52, bottom: -52, near: 10, far: 330 })
@@ -196,7 +203,15 @@ async function boot() {
       .mul(0.28)
       .add(0.72)
   post.outputColorTransform = false
-  const gr = saturation(renderOutput(col.mul(shade).add(bl).mul(vg)).rgb, 1.046)
+  const gr = saturation(
+    renderOutput(
+      col
+        .mul(shade)
+        .add(bl.mul(amber.mul(-0.73).add(1)))
+        .mul(vg)
+    ).rgb,
+    1.046
+  )
   post.outputNode = vec4(mix(gr, smoothstep(0, 1, gr), 0.19), 1)
   if (squall) {
     // Split tone in display space. Fade the grade away in dark cabins.
@@ -289,8 +304,8 @@ async function boot() {
     bows: detail('Forward bulkhead', 'MGD', 22.67, 4.85, 1.06, 25.9, 4.78, 0),
     oil: detail('Marine painting', 'UGD', -20.1, 7.36, 2.87, -18.95, 7.33, 2.88),
     plank: detail('Orlop desk', 'ORL', -18.11, -0.27, 1.32, -18, -0.82, 0),
-    plait: detail('Galley stores', 'MGD', 19.47, 4.95, 1.81, 20.88, 4.96, 2.2),
-    rolls: detail('Cabin chart tub', 'UGD', -25.28, 7.675, 3.11, -24.6, 7.103, 3.7),
+    plait: detail('Galley stores', 'MGD', 20.34, 5.05, 0.81, 20.84, 4.79, 2.2),
+    rolls: detail('Cabin chart tub', 'UGD', -25.88, 7.722, 3.46, -25.2, 7.15, 4.05),
     foliage: detail('Carved gallery brackets', 'POOP', -32.95, 7.44, 6.48, -31.3, 7.96, 5.91),
     shield: detail('Bow supporters', 'QD', 34.92, 9.1, 2.21, 32.98, 9.22, 0.25),
     screens: detail('Cockpit screens', 'ORL', -17.075, 0.11, 1.17, -17.775, -0.234, 2.54),
@@ -309,8 +324,8 @@ async function boot() {
     voyage: detail('Cook’s Voyage', 'UGD', -30.82, 8.213, -1.36, -30.973, 7.747, -1.36),
     book: detail('Marine Dictionary', 'QD', -25.92, 10.065, 0.377, -25.92, 9.655, 0.259),
     chart: detail('Chart table', 'QD', -26.69, 10.52, 0.429, -26.69, 9.638, -0.062),
-    lantern: detail('Lantern', 'QD', -24.635, 10.29, -1.779, -25, 10.29, -2),
-    taper: detail('Candlelight', 'UGD', -20.26, 7.584, 0.23, -20.7, 7.496, 0),
+    lantern: detail('Lantern', 'QD', -24.58, 10.29, -1.938, -25, 10.29, -2),
+    taper: detail('Candlelight', 'UGD', -19.97, 7.684, 0.12, -20.7, 7.389, 0),
     decanter: detail('Claret', 'UGD', -26.84, 7.72, 1.98, -27.27, 7.6, 1.65),
     needlework: detail('Stern fittings', 'MGD', -29.35, 6.18, 0.48, -31.36, 6.4, 0),
     linen: detail('Bed ticking', 'UGD', -16.76, 6.91, 2.41, -16.91, 6.72, 3.27),
@@ -419,9 +434,10 @@ async function boot() {
     renderer,
     scene,
     lamps: true,
-    paused: false,
+    paused: qa.size > 0,
     drift: !calm,
     sun,
+    sunTint,
     go(k) {
       const v = views[k]
       cur = k
@@ -609,7 +625,8 @@ async function boot() {
       W.sail.value = rig ? 1 : 0
       app.cutOn = side !== 0 || l < 7
     },
-    weather(w) {
+    // A preset names a sea that already exists. Sliders change the wind over one.
+    weather(w, established = false) {
       const ch = w.wind * 0.5144 !== spec.U || w.swell !== spec.swell || w.dir !== app.wd
       sim.windKn = w.wind
       app.wd = w.dir
@@ -617,8 +634,11 @@ async function boot() {
       spec.U = w.wind * 0.5144
       spec.dir = sim.windDir
       spec.swell = w.swell
-      if (ch) spDirty = performance.now() + 60
-      const relight = app.w?.time !== w.time || app.w?.cloud !== w.cloud
+      if (ch) {
+        spDirty = performance.now() + 60
+        spEstablished ||= established
+      }
+      const relight = app.w?.time !== w.time || app.w?.cloud !== w.cloud || app.w?.sunOffset !== w.sunOffset
       stormLight.value =
         THREE.MathUtils.smoothstep(w.wind, 31, 38) * THREE.MathUtils.smoothstep(w.cloud, 1.65, 2)
       app.w = w
@@ -626,7 +646,14 @@ async function boot() {
       const h = (w.time / 60 - 6.35) / 11.2,
         e2 = h > 0 && h < 1 ? el : Math.max(-20, -1 - 90 * Math.min(Math.abs(h), Math.abs(h - 1)))
       app.sunEl = Math.min(e2, 41)
-      const moon = setSun(app.sunEl, w.cloud, (13 + 180 * THREE.MathUtils.clamp(h, 0, 1)) * D)
+      const moon = setSun(
+        app.sunEl,
+        w.cloud,
+        (13 + (w.sunOffset ?? 0) + 180 * THREE.MathUtils.clamp(h, 0, 1)) * D
+      )
+      // The atmosphere already reddens the low sun. The ship takes that colour
+      // unaltered, as the sea does.
+      sunTint.set(1, 1, 1)
       if (Clouds.renderer && relight) Clouds.relight = true
       expoWant = Math.min(5.2, 1.06 * Math.pow(0.62 / Math.max(0.001, light), 0.62))
       if (!exposure) exposure = expoWant
@@ -648,6 +675,7 @@ async function boot() {
         contact.resolutionScale = [0.56, 0.71, 0.84][q]
         app.q = q
       }
+      $('#auto-target').hidden = !auto
       meter.select(q, auto)
     },
   })
@@ -664,7 +692,8 @@ async function boot() {
     capW = 0,
     flash = 0,
     shake = 0,
-    spDirty = 0
+    spDirty = 0,
+    spEstablished = false
   const wv = V(0, 0, 0)
   const size = () => {
     meter.fit()
@@ -679,6 +708,11 @@ async function boot() {
   addEventListener('resize', size)
   const meter = telemetry(renderer, size)
   app.metrics = meter.m
+  $('#s-target').onchange = (e) => {
+    meter.m.target = Number(e.target.value)
+  }
+  if (new URLSearchParams(location.search).has('probeCost'))
+    app.probeCost = { contact, mirror: optics.mirror }
   app.metrics.halfFloat =
     renderer.getOutputBufferType() === THREE.HalfFloatType && sp.getTexture().type === THREE.HalfFloatType
   const selector = $('#s-q')
@@ -1168,9 +1202,13 @@ async function boot() {
     if (app.fixed) dt = app.fixed
     const run = app.paused ? 0 : dt
     if (spDirty && now > spDirty) {
-      rebuild()
+      // A paused or fixed-step view shows the established sea at once.
+      // Under way, the waves grow or decay toward the new wind.
+      rebuild(app.paused || !!app.fixed || qa.size > 0 || spEstablished)
       spDirty = 0
+      spEstablished = false
     }
+    settle(run)
     if (run) {
       if (!fp.on) {
         if (keys.has('q')) app.turn(-run * 0.42)
@@ -1179,7 +1217,21 @@ async function boot() {
       const n = Math.ceil(run / 0.034)
       for (let i = 0; i < n; i++) sim.step(run / n)
     }
+    if (qa.has('tow')) {
+      // Fixed 6.5 knot tow on an even keel.
+      sim.t = 1
+      sim.u = 6.5 * 0.514444
+      sim.yaw = 0
+      ship.root.position.set(0, 0, 0)
+      ship.root.rotation.set(0, 0, 0)
+      ship.root.updateMatrixWorld(true)
+    }
     sim.pose(run)
+    if (qa.has('flood') && window.draft !== undefined) {
+      ship.root.position.y = -window.draft
+      ship.root.rotation.set(0, 0, 0)
+      ship.root.updateMatrixWorld(true)
+    }
     flooding.update(run, sim, height, camera.position, app.cutOn || plate.active)
     if (run && sim.flood.secure(sim.portsWant)) {
       app.ports(false)
@@ -1201,11 +1253,13 @@ async function boot() {
     W.time.value = sim.t
     T.value = sim.t
     W.localWater.value = app.q > 0 ? 1 : 0
+    if (qa.has('tow')) W.localWater.value = W.foamAmt.value = 0
     W.speed.value = Math.max(0, sim.u)
     W.drift.value
       .set(Math.cos(sim.windDir), Math.sin(sim.windDir))
       .multiplyScalar(Math.min(0.26, sim.windKn * 0.006))
     W.wind.value.set(Math.cos(sim.windDir), Math.sin(sim.windDir))
+    W.carried.value.set(carried.x, carried.z)
     W.chop.value = THREE.MathUtils.clamp(spec.swell * 0.45 + sim.windKn * 0.024, 0, 1.5)
     W.ship.value.copy(ship.root.matrixWorld)
     W.shipInv.value.copy(ship.root.matrixWorld).invert()
@@ -1384,7 +1438,8 @@ async function boot() {
           }
         }
       }
-      fx.update(run, camera.position, ship.root.position)
+      if (qa.has('tow')) fx.mesh.visible = false
+      else fx.update(run, camera.position, ship.root.position)
     }
     if (fp.on && (fp.deck === 'ORL' || fp.deck === 'HOLD')) fx.mesh.visible = false
     // camera
@@ -1565,6 +1620,12 @@ async function boot() {
         camera.updateProjectionMatrix()
       }
     }
+    if (qa.has('flood') && window.qaEye) {
+      const [from, to] = window.qaEye
+      camera.position.copy(V(...from).applyMatrix4(ship.root.matrixWorld))
+      camera.up.set(0, 1, 0).applyQuaternion(ship.root.quaternion)
+      camera.lookAt(V(...to).applyMatrix4(ship.root.matrixWorld))
+    }
     plate.frame()
     W.section.value = plate.active ? 1 : 0
     // The sightseeing gangway is outside the watertight volume. Never apply
@@ -1612,12 +1673,24 @@ async function boot() {
     const deepD = under && ['ORL', 'HOLD'].includes(fp.deck) ? 1 : 0,
       cutE = app.cutOn && !fp.on ? 1.25 : 1
     exposure = exposure ? exposure * Math.pow(expoWant / exposure, 1 - Math.exp(-dt * 3.2)) : expoWant // the eye takes a moment to settle
-    renderer.toneMappingExposure = exposure * cutE * (1 + inside * (S.day.value * (0.98 + deepD * 1.18)))
+    const indoors = 1 + inside * (S.day.value * (0.98 + deepD * 1.18))
+    renderer.toneMappingExposure = exposure * cutE * indoors
+    // Hold back most of the indoor gain on the sea and sky seen from below.
+    S.eye.value = indoors ** -EYE_HOLD
     sun.position.copy(ship.root.position).addScaledVector(S.light.value, 160)
     sun.position.y += 9
     sun.target.position.copy(ship.root.position)
     // Cover both ends of the hull even when looking down a long gun deck.
     sun.target.position.y += 9
+    // Keep the complete hull and the spars that cast onto it in view.
+    const extent = under && app.q === 2 ? 40 : 52
+    const shadowCamera = sun.shadow.camera
+    if (shadowCamera.right !== extent) {
+      Object.assign(shadowCamera, { left: -extent, right: extent, top: extent, bottom: -extent })
+      shadowCamera.updateProjectionMatrix()
+      sun.shadow.normalBias = (0.018 * extent) / 52
+      sun.shadow.needsUpdate = true
+    }
     meter.m.shadow = snap(
       run,
       [U.side.value, U.off.value, U.level.value].join('/'),

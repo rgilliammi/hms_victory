@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import * as T from 'three/webgpu'
 import {
   texture,
+  attribute,
   uv,
   vec3,
   normalize,
@@ -33,6 +34,8 @@ export function charts(body, cutMask, U, node, M, lightwork, deckY) {
         .add(vec3(1, 0.68, 0.39).mul(U.lamps.mul(0.24)))
         .add(0.009)
     )
+    if (name !== 'bellin') m.colorNode = m.colorNode.mul(attribute('fold', 'float'))
+    m.userData.print = name
     papers.set(name, m)
     return m
   }
@@ -137,10 +140,16 @@ export function charts(body, cutMask, U, node, M, lightwork, deckY) {
     for (const side of [-1, 1]) {
       const g = new T.PlaneGeometry(w, h, 36, 4).rotateX(-Math.PI / 2),
         a = g.attributes.position
+      const fold = new Float32Array(a.count)
       for (let i = 0; i < a.count; i++) {
-        const u = a.getX(i) / w + 0.5
-        a.setY(i, 0.017 + Math.max(0, Math.sin(Math.PI * u)) ** 0.74 * 0.013)
+        const u = T.MathUtils.clamp(0.5 + (side * a.getX(i)) / w, 0, 1)
+        const v = a.getZ(i) / h + 0.5
+        const lift = 0.009 * u ** 7 * v ** 5
+        a.setY(i, 0.017 + 0.019 * Math.sin(Math.PI * u ** 0.71) ** 0.8 + lift)
+        fold[i] = 0.97 - 0.48 * Math.exp(-u * 18) + 0.055 * Math.sin(u * 5.5)
       }
+      g.setAttribute('fold', new T.BufferAttribute(fold, 1))
+      g.computeVertexNormals()
       g.translate(side * w * 0.5, 0, 0)
       const leaf = new T.Mesh(g, paper(side < 0 ? spread : spread + 1))
       leaves.push(leaf)
@@ -182,7 +191,8 @@ export function charts(body, cutMask, U, node, M, lightwork, deckY) {
         j,
         0.0004 +
           0.00031 * Math.cos(17 * v + 4 * u) +
-          u ** 18 * (0.002 + 0.008 * (v * 0.5 + 0.5) ** 6) +
+          0.00076 * (1 + Math.cos(10 * u - 5 * v)) * v ** 4 +
+          u ** 18 * (0.003 + 0.021 * (v * 0.5 + 0.5) ** 6) +
           0.001 * v ** 10
       )
     }
@@ -366,7 +376,9 @@ export function charts(body, cutMask, U, node, M, lightwork, deckY) {
   }
   for (const { name, i, pieces } of groups.values()) {
     const item = new T.Group()
-    if (name === 'Sextant') fitSextant(item, cutMask)
+    if (name === 'Parallel rule') fitRule(item, cutMask, i ? 0.5 : -0.4)
+    else if (name === 'Inkwell and quill') fitInkstand(item, cutMask)
+    else if (name === 'Sextant') fitSextant(item, cutMask)
     else
       for (const [src, ids] of pieces) {
         const g = new T.BufferGeometry()
@@ -418,8 +430,15 @@ export function charts(body, cutMask, U, node, M, lightwork, deckY) {
       pos.x = i ? -26.73 : -27.238
       pos.z = i ? 2.081 : -0.34
     }
-    if (name === 'Inkwell and quill') pos.z = -0.071
+    if (name === 'Inkwell and quill') {
+      pos.x = -25.79
+      pos.z = -0.071
+    }
     if (name === 'Spyglass') pos.z = 0.417
+    if (name === 'Parallel rule' && !i) {
+      pos.x = -26.38
+      pos.z = -0.12
+    }
     if (name === 'Parallel rule' && i) {
       pos.x = -26.835
       pos.z = 1.52
@@ -508,6 +527,85 @@ export function charts(body, cutMask, U, node, M, lightwork, deckY) {
     releasePrints(now)
   }
   return { props, tables, focus }
+}
+// Match the two surveyed footprints. The links rotate about the
+// same centres as the round-headed pins, including when carried.
+function fitRule(item, cutMask, angle) {
+  function mount(parts, color, metalness) {
+    const mat = new T.MeshStandardNodeMaterial({ color, metalness, roughness: 0.39 })
+    mat.maskNode = cutMask()
+    const mesh = new T.Mesh(mergeGeometries(parts), mat)
+    mesh.castShadow = true
+    item.add(mesh)
+  }
+  const rails = [],
+    links = [],
+    pins = []
+  const yaw = Math.atan2(0.048, 0.051)
+  for (const sign of [-1, 1]) {
+    rails.push(new T.BoxGeometry(0.36, 0.007, 0.039).translate(0, 0.0035, sign * 0.0255))
+    const x = sign * 0.099
+    links.push(new T.BoxGeometry(0.014, 0.003, 0.07).rotateY(yaw).translate(x, 0.0085, 0))
+    for (const side of [-1, 1]) {
+      const X = x + side * 0.024,
+        Z = side * 0.0255
+      links.push(new T.CylinderGeometry(0.009, 0.009, 0.0036, 18).translate(X, 0.0085, Z))
+      pins.push(new T.CylinderGeometry(0.004, 0.005, 0.0045, 16).translate(X, 0.0095, Z))
+    }
+  }
+  mount(rails, 0x93552b, 0)
+  mount(links, 0x372918, 0.46)
+  mount(pins, 0xc49344, 0.68)
+  item.rotation.y = angle
+}
+function fitInkstand(item, cutMask) {
+  const mount = (geo, color, metalness = 0, roughness = 0.48) => {
+    const mat = new T.MeshStandardNodeMaterial({ color, metalness, roughness, side: T.DoubleSide })
+    mat.maskNode = cutMask()
+    const o = new T.Mesh(geo, mat)
+    o.castShadow = true
+    item.add(o)
+  }
+  const pot = new T.LatheGeometry(
+    [
+      [0, 0],
+      [0.03, 0],
+      [0.031, 0.005],
+      [0.028, 0.009],
+      [0.028, 0.03],
+      [0.024, 0.036],
+      [0.014, 0.038],
+      [0.014, 0.044],
+      [0.017, 0.045],
+      [0.017, 0.049],
+      [0.01, 0.049],
+      [0.009, 0.036],
+      [0, 0.036],
+    ].map(([r, h]) => new T.Vector2(r, h)),
+    32
+  )
+  mount(pot, 0x534336, 0.18, 0.24)
+  mount(
+    new T.TorusGeometry(0.016, 0.0016, 8, 36).rotateX(Math.PI / 2).translate(0, 0.048, 0),
+    0xb88b46,
+    0.67,
+    0.27
+  )
+  mount(new T.CircleGeometry(0.0098, 32).rotateX(-Math.PI / 2).translate(0, 0.04, 0), 0x130f0c, 0.1, 0.14)
+  // The feather and its shaft share the same curved centreline.
+  const axis = (t) => V(0.005 + 0.044 * t + 0.033 * t * t, 0.039 + 0.207 * t - 0.009 * t * t, -0.033 * t)
+  const geo = new T.PlaneGeometry(1, 1, 2, 44)
+  const pos = geo.attributes.position
+  for (let i = 0; i < pos.count; i++) {
+    const s = (i % 3) - 1,
+      u = Math.floor(i / 3) / 44
+    const a = axis(0.27 + 0.73 * u)
+    const width = (s < 0 ? 0.013 : 0.009) * Math.sin(u * Math.PI) ** 0.68 * (1 + 0.038 * Math.sin(u * 96 + s))
+    pos.setXYZ(i, a.x + s * width, a.y - width * (s * 0.45 + Math.abs(s) * 0.24), a.z + s * width * 0.56)
+  }
+  geo.computeVertexNormals()
+  mount(geo, 0xb2976e)
+  mount(new T.TubeGeometry(new T.CatmullRomCurve3([0, 0.3, 0.7, 1].map(axis)), 16, 0.00135, 7), 0xecd5ac)
 }
 // Assemble in local space. Both optics seats meet the frame at the
 // right radial arm. Batch hardware by finish before registering pickup.

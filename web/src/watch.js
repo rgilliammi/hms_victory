@@ -1,4 +1,4 @@
-import { fitLeaf, frameZ } from './cabinFit.js'
+import { fitLeaf, frameZ, diningSurface } from './cabinFit.js'
 import { facsimile } from './bellin.js'
 import * as T from 'three/webgpu'
 import { workshop } from './battery.js'
@@ -12,22 +12,83 @@ const oak = [0.243, 0.127, 0.055],
   steel = [0.213, 0.211, 0.19],
   linen = [0.685, 0.616, 0.459]
 const tau = 2 * Math.PI
-function shift(g, b, x, z) {
+function shift(g, b, x, z, rise = 0) {
   const p = g.attributes.position,
     ids = new Set()
   for (const j of b.faces) for (let k = 0; k < 3; k++) ids.add(g.index.array[j + k])
-  for (const i of ids) p.setXYZ(i, p.getX(i) + x, p.getY(i), p.getZ(i) + z)
+  for (const i of ids) p.setXYZ(i, p.getX(i) + x, p.getY(i) + rise, p.getZ(i) + z)
   p.needsUpdate = true
 }
 export function refurnish(node, M) {
-  const audit = { frame: 0, telescope: 0, letters: 0, table: 0 }
+  const audit = { frame: 0, telescope: 0, letters: 0, table: 0, cutlery: 0 }
+  let portion = 0
   // Move the entire writing table before extracting movable objects and light fixtures.
   for (const o of node.Static_inside.children) {
     const g = o.geometry
     if (!g.index) continue
+    const extra = []
     for (const b of components(g)) {
       const [x, y, z] = b.mid,
         [w, h, d] = b.size
+      if (
+        x > -23 &&
+        x < -20 &&
+        Math.abs(z) > 0.31 &&
+        Math.abs(z) < 0.53 &&
+        Math.abs(y - 7.05) < 0.004 &&
+        w < 0.025 &&
+        d > 0.045 &&
+        d < 0.125 &&
+        b.faces.length === 12
+      ) {
+        extra.push(b)
+        audit.cutlery++
+        continue
+      }
+      if (
+        o.material === M.cloth &&
+        x > -22.7 &&
+        x < -20 &&
+        Math.abs(y - 7.066) < 0.002 &&
+        Math.abs(Math.abs(z) - 0.25) < 0.002
+      ) {
+        // Lay the folded napkins between settings clear of the wine stems.
+        const centre = x > -20.4 ? -20.39 : x - 0.45
+        shift(g, b, centre - x, Math.sign(z) * 0.17, diningSurface + (x > -20.4 ? 0.009 : 0) - b.lo[1])
+        continue
+      }
+      // The garnish pass made three extra dishes off-centre on top
+      // of the original dinner service. Keep their food on the china.
+      if (
+        o.material === M.metal &&
+        Math.abs(y - 7.064) < 0.002 &&
+        Math.abs(w - 0.23) < 0.002 &&
+        Math.abs(Math.abs(z) - 0.42) < 0.002 &&
+        x > -23 &&
+        x < -20
+      ) {
+        extra.push(b)
+        continue
+      }
+      if (
+        o.material === M.paint &&
+        b.faces.length === 70 &&
+        Math.abs(y - 7.076) < 0.002 &&
+        Math.abs(Math.abs(z) - 0.42) < 0.06 &&
+        x > -23 &&
+        x < -20
+      ) {
+        const centre = x < -22 ? -22.74 : x < -21 ? -21.5 : -20.88
+        const a = ((portion++ % 3) * 2 * Math.PI) / 3
+        shift(
+          g,
+          b,
+          centre + 0.035 * Math.cos(a) - x,
+          Math.sign(z) * 0.42 + 0.035 * Math.sin(a) - z,
+          diningSurface + 0.006 - b.lo[1]
+        )
+        continue
+      }
       // Move the miniature sails and hull that formed the original background too.
       if (Math.abs(x + 18.979) < 0.003 && Math.abs(z) < 0.24 && y > 7.28 && y < 7.53 && w < 0.007) {
         shift(g, b, 0, frameZ)
@@ -112,6 +173,7 @@ export function refurnish(node, M) {
         continue
       shift(g, b, 0.438, 0)
     }
+    replaceParts(g, extra, () => true)
   }
   return audit
 }
@@ -250,7 +312,7 @@ export function inspectFit(body, node, M, mask, deckY) {
         top = deckY(x, 5.1, z)
       line(
         [
-          [x, bottom, z],
+          [x, bottom - 0.042 * (1 + Math.sin(x * 9 + z)), z],
           [x, top, z],
         ],
         0.009,
@@ -258,8 +320,32 @@ export function inspectFit(body, node, M, mask, deckY) {
         'cloth'
       )
       box(x, top, z, 0.075, 0.079, 0.075, walnut)
+      // Bind the neck below the beam, with the short end returning into the hitch.
+      line(
+        [
+          [x, top - 0.11, z],
+          [x - 0.038, top - 0.07, z],
+          [x, top - 0.018, z],
+          [x + 0.038, top - 0.07, z],
+          [x, top - 0.11, z],
+        ],
+        0.006,
+        oak,
+        'cloth'
+      )
+      for (let j = 0; j < 3; j++)
+        part(
+          new T.TorusGeometry(0.012, 0.004, 6, 14)
+            .rotateX(Math.PI / 2)
+            .translate(x, top - 0.108 - j * 0.008, z),
+          oak,
+          'cloth'
+        )
       for (const [i, b] of group.entries()) {
-        const [X, Y, Z] = b.mid
+        const [X, height, Z] = b.mid
+        const seed = 19 * x + 7 * z + i * 2.27
+        const scale = 0.96 + 0.112 * Math.cos(seed)
+        const Y = height - 0.042 * (1 + Math.sin(x * 9 + z)) + 0.004 * Math.sin(seed)
         const g = new T.SphereGeometry(0.036, 24, 14),
           p = g.attributes.position
         for (let j = 0; j < p.count; j++) {
@@ -268,10 +354,13 @@ export function inspectFit(body, node, M, mask, deckY) {
           p.setXYZ(j, q * p.getX(j), 0.038 * v + 0.012 * Math.max(0, v) ** 5, q * p.getZ(j))
         }
         g.computeVertexNormals()
+        g.scale(scale, scale, scale)
+          .rotateY(seed)
+          .rotateZ(0.18 * Math.sin(seed))
         part(g.translate(X, Y, Z), i % 3 ? [0.482, 0.232, 0.065] : [0.31, 0.113, 0.041], 'paint')
         line(
           [
-            [X, Y + 0.032, Z],
+            [X, Y + 0.027 * scale, Z],
             [X, Y + 0.055, Z],
             [x, Y + 0.086, z],
           ],
@@ -282,7 +371,7 @@ export function inspectFit(body, node, M, mask, deckY) {
         for (let j = -1; j <= 1; j++)
           line(
             [
-              [X, Y - 0.036, Z],
+              [X, Y - 0.032 * scale, Z],
               [X + 0.006 * j, Y - 0.046, Z + 0.005 * Math.sin(i + j)],
             ],
             0.0012,

@@ -16,7 +16,7 @@ function install(shop, parent, M) {
 export function wheelRims(wheel, M, J, body, deckY) {
   const wheelShop = workshop(),
     cabin = workshop()
-  const brass = (g) => wheelShop.part('metal', g, amber, 0.23, 0.77, 0.64)
+  const brass = (g) => wheelShop.part('metal', g, amber, 0.24, 0.74, 0.82)
   const xring = (x, r, t) => brass(new T.TorusGeometry(r, t, 8, 72).rotateY(Math.PI / 2).translate(x, 0, 0))
   for (const s of [-1, 1]) {
     const x = 0.42 * s
@@ -66,9 +66,9 @@ export function wheelRims(wheel, M, J, body, deckY) {
           )
         ),
         mahogany,
-        0.31,
+        0.285,
         0,
-        0.51
+        0.72
       )
       for (const h of [0.211, 0.718, 0.853])
         brass(

@@ -41,12 +41,14 @@
     <div class="ctl"><label for="s-wdir">Wind from<output id="v-wdir"></output></label><input type="range" id="s-wdir" min="0" max="359" value="292"></div>
     <div class="ctl"><label for="s-swell">Swell<output id="v-swell"></output></label><input type="range" id="s-swell" min="0" max="40" value="10"></div>
     <div class="ctl"><label for="s-time">Time of day<output id="v-time"></output></label><input type="range" id="s-time" min="0" max="1439" value="840"></div>
+    <div class="ctl"><label for="s-sunOffset">Sun rotation<output id="v-sunOffset"></output></label><input type="range" id="s-sunOffset" min="-180" max="180" value="0"></div>
     <div class="ctl"><label for="s-cloud">Cloud<output id="v-cloud"></output></label><input type="range" id="s-cloud" min="0" max="20" value="10"></div>
-    <div class="row"><button type="button" data-w="fair">Fair breeze</button><button type="button" data-w="gold">Evening light</button><button type="button" data-w="gale">Rising gale</button><button type="button" data-w="storm">Storm</button><button type="button" data-w="night">Moonlight</button></div>
+    <div class="row"><button type="button" data-w="fair">Fair breeze</button><button type="button" data-w="gold">Evening light</button><button type="button" data-w="raking">Raking light</button><button type="button" data-w="gale">Rising gale</button><button type="button" data-w="storm">Storm</button><button type="button" data-w="night">Moonlight</button></div>
   </section>
   <section id="p-view" class="panel" aria-labelledby="h4s" hidden><h2 id="h4s">Go to</h2><h3>From the sea</h3><div class="row" id="v-sea"></div><h3>On deck and aloft</h3><div class="row" id="v-deck"></div><h3>Close inspection</h3><div class="row" id="v-details"></div><h3>Below</h3><div class="row" id="v-below"></div>
     <label class="chk"><input type="checkbox" id="c-drift"> Slowly circle the ship</label>
     <div class="ctl"><label for="s-vol">Sound<output id="v-vol">80%</output></label><input type="range" id="s-vol" min="0" max="100" value="80"></div>
+    <div class="ctl" id="auto-target"><label for="s-target">Auto target</label><select id="s-target"><option value="30">30 fps</option><option value="60" selected>60 fps</option><option value="90">90 fps</option></select></div>
     <div class="ctl"><label for="s-q">Detail</label><select id="s-q"><option value="2">High</option><option value="1">Medium</option><option value="0">Low</option></select></div>
   </section>
   <footer id="helm"><div id="dial" aria-hidden="true"></div>

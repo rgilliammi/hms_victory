@@ -52,6 +52,7 @@ def bulkhead(g,x,zz,top,y0=None,y1=None,doors=(0,),mat='limewash',frame_m='trim_
     yb=float(min(yhalf(x,zz+.3),yhalf(x,top-.2)))-.42; a=-yb if y0 is None else y0; b=yb if y1 is None else y1; n=max(2,int(round((b-a)/.95))); w=(b-a)/n
     for i in range(n):
         yc=a+w*(i+.5); z0=dz(x,zz,yc); z1=dz(x,top,yc)-.05; h=z1-z0
+        if x == -24.1 and abs(yc) > 1.84: continue  # upper battery recoil
         if any(abs(yc-d)<w*.55 for d in doors):
             g.box((x,yc,z1-.14),(.09,w,.28),mat); [g.box((x,yc+s*(w/2-.05),z0+h/2),(.13,.1,h),frame_m) for s in(-1,1)]; continue
         if glaze:

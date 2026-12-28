@@ -122,7 +122,7 @@ export class UI {
     $('#s-off').oninput = () => this.cut()
     $('#s-lvl').oninput = () => this.cut()
     const w = () => A.weather(readWeather())
-    for (const i of ['wind', 'wdir', 'swell', 'time', 'cloud'])
+    for (const i of ['wind', 'wdir', 'swell', 'time', 'cloud', 'sunOffset'])
       $('#s-' + i).oninput = () => {
         w()
         this.labels()
@@ -132,7 +132,7 @@ export class UI {
       (b) =>
         (b.onclick = () => {
           setWeather(b.dataset.w, fillRange)
-          w()
+          A.weather(readWeather(), true)
           this.labels()
           this.say(b.textContent)
         })
@@ -264,6 +264,7 @@ export class UI {
     const q = (v) => $('#s-' + v).value,
       P = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW']
     $('#v-wind').textContent = q('wind') + ' kn'
+    $('#v-sunOffset').textContent = q('sunOffset') + '\u00b0'
     $('#v-wdir').textContent = P[Math.round(q('wdir') / 22.5) % 16]
     $('#v-swell').textContent = ((q('swell') / 10) * 0.95).toFixed(1) + ' m'
     $('#v-time').textContent =

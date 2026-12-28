@@ -1,12 +1,11 @@
 // Reproducible close-ups of interfaces where triangle counts cannot verify the fit.
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { captureWriter } from '../../scripts/capture-budget.mjs'
 import { preview } from 'vite'
 import { chromium } from 'playwright-core'
 
 const out = process.argv[2]
 if (!out) throw Error('Supply a new output directory outside the repository')
-await mkdir(out)
+const save = captureWriter(out)
 // Ship coordinates at eye level. Angles in radians, positive yaw looks to port.
 const views = [
   ['Pillar heads', -0.9, 4.7, 1, 0.22, 0.34],
@@ -60,7 +59,7 @@ try {
       for (let n = 0; n < 5; n++) await new Promise((resolve) => requestAnimationFrame(resolve))
     }, view)
     const name = 'fit-' + i + '.jpg'
-    await page.screenshot({ path: join(out, name), quality: 93 })
+    save(name, await page.screenshot({ type: 'jpeg', quality: 93 }))
     html +=
       '<section><h2>' +
       view[0] +
@@ -75,10 +74,8 @@ try {
       '</p></section>'
   }
   if (errors.length) throw Error(errors.join('\n'))
-  await writeFile(join(out, 'index.html'), html + '</main>', { flag: 'wx' })
-  await writeFile(join(out, 'cameras.json'), JSON.stringify({ viewport, day, views }, null, 2), {
-    flag: 'wx',
-  })
+  save('index.html', html + '</main>')
+  save('cameras.json', JSON.stringify({ viewport, day, views }, null, 2))
 } finally {
   await browser?.close()
   await server.close()

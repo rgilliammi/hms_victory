@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { drawTackle, looseFall } from './gunLines.js'
 import { workshop } from './battery.js'
 const V = (...a) => new T.Vector3(...a)
 // Exported tackles are static pairs of 24 breeching segments and three falls.
@@ -51,52 +52,16 @@ export function reeve(guns, P, Q, X, Y, liningAt) {
       }
     }
   }
-  return ({ rP, rQ }) => {
-    for (const g of guns) {
-      let i = g.first,
-        k = 0
-      const line = (a, b) => {
-        rP.setXYZ(i, a.x, a.y, a.z)
-        rQ.setXYZ(i++, b.x, b.y, b.z)
-      }
-      for (const s of [-1, 1]) {
-        const point = (x, y, z) => V(x, y, z * s).applyMatrix4(g.live)
-        const end = g.ends[k++],
-          block = g.ends[k++],
-          eye = point(0.38, -0.247, 0.412)
-        const bend = eye.clone().lerp(end, 0.5)
-        const hauled = eye.distanceTo(end)
-        const weight = 0.039 * Math.sin(g.base.x * 4.27 + s)
-        bend.y -= Math.max(0.025, 0.425 + weight - 0.18 * hauled)
-        bend.x += weight * Math.max(0, 1.45 - hauled)
-        const curve = new T.CatmullRomCurve3([
-          point(-0.195, 0, 0),
-          point(-0.14, -0.078, 0.265),
-          eye,
-          bend,
-          end,
-        ])
-        let a = curve.getPoint(0)
-        for (let j = 1; j <= 14; j++) {
-          const b = curve.getPoint(j / 14)
-          line(a, b)
-          a = b
-        }
-        for (const t of [-0.035, 0, 0.035]) {
-          const first = g.k === 'gun' ? point(0.268, -0.455 + t, 0.501) : point(0.15, -0.455 + t, 0.457)
-          const last = block.clone().add(V(0, t, 0))
-          let prev = first
-          for (let j = 1; j <= 4; j++) {
-            const u = j / 4,
-              p = first.clone().lerp(last, u)
-            p.y -= 4 * u * (1 - u) * Math.max(0.006, 0.069 + weight * 0.28 - 0.025 * hauled + t * 0.24)
-            line(prev, p)
-            prev = p
-          }
-        }
-      }
-    }
-    for (const attr of [rP, rQ]) {
+  looseFall(guns, (a, b, run) => {
+    P.push(a.x, a.y, a.z, 0.012)
+    Q.push(b.x, b.y, b.z, 0)
+    X.push(0, 1)
+    Y.push(0, 0, 0, -4 - run)
+  })
+  return ({ rP, rQ, rY }) => {
+    // rY.w normally carries an export row ID. Reserve values below -3 for lay.
+    drawTackle(guns, rP, rQ, (i, run) => rY.setW(i, -4 - run))
+    for (const attr of [rP, rQ, rY]) {
       attr.clearUpdateRanges()
       attr.addUpdateRange(start * 4, guns.length * 52 * 4)
       attr.needsUpdate = true
@@ -105,13 +70,10 @@ export function reeve(guns, P, Q, X, Y, liningAt) {
 }
 
 export function fitOut(body, M, J, deckY, guns, liningAt) {
-  const { box, part, finish } = workshop()
+  const { part, finish } = workshop()
   const brass = [0.73, 0.421, 0.114],
     dark = [0.09, 0.047, 0.025],
-    gold = [0.53, 0.29, 0.067],
-    ivory = [0.6, 0.49, 0.327],
-    mahogany = [0.197, 0.064, 0.026]
-  const trim = (x, y, z, w, h, d, c = mahogany) => box(x, y, z, w, h, d, c, 0.005, 'wood', 0.053)
+    ivory = [0.6, 0.49, 0.327]
   const hardware = (geo, c = brass) => part('metal', geo, c, 0.26, 0.78, 0.095)
   for (const g of guns)
     for (const [i, p] of g.ends.entries()) {
@@ -250,7 +212,7 @@ export function fitOut(body, M, J, deckY, guns, liningAt) {
     }
   }
   body.userData.fittedSills = fitted
-  // Close the gap between the deck mesh and the raked stern, with a paneled seat plinth.
+  // Close the gap between the deck mesh and the raked stern, below the lockers fitted by windowSeats().
   for (const [level, edge, back, width] of [
     [2.9, -27.4, -29.96, 5.38],
     [5.1, -29, -30.5, 5.21],
@@ -272,14 +234,8 @@ export function fitOut(body, M, J, deckY, guns, liningAt) {
         0,
         0.064
       )
-      const enamel = level > 4 ? [0.45, 0.518, 0.511] : mahogany,
-        lip = level > 4 ? [0.62, 0.663, 0.621] : ivory
-      trim(x, y + 0.023, z, 0.39, 0.51, w + 0.014, enamel)
-      trim(x + 0.203, y + 0.072, z, 0.042, 0.29, w * 0.89, lip)
-      trim(x + 0.23, y + 0.074, z, 0.024, 0.215, w * 0.82, enamel)
-      trim(x + 0.228, y + 0.255, z, 0.065, 0.037, w, level > 4 ? lip : gold)
-      hardware(new T.TorusGeometry(0.039, 0.007, 8, 20).rotateY(1.571).translate(x + 0.263, y + 0.07, z))
-      hardware(new T.SphereGeometry(0.019, 12, 8).translate(x + 0.26, y + 0.113, z))
+      // The original lockers already contain one panel per cushion.
+      // A second row at this elevation buried the bottom half of each.
     }
   }
   // The glazed lanterns now have their own continuous dark frames.

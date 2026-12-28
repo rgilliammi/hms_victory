@@ -72,7 +72,16 @@ export function weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, lin
     (b) =>
       b.faces.length === 20 && Math.abs(b.size[1] - 0.48) < 0.006 && b.mid[1] > 8 && Math.abs(b.mid[2]) < 1.21
   )
-  replaceParts(wood, pins, () => true)
+  // Keep the compass bowl seats and the traverse board at the original
+  // height, but land the cap on the cabinet and ease its exposed arrises.
+  const lid = woods.find(
+    (b) =>
+      Math.abs(b.mid[0] + 13.1) < 0.003 &&
+      Math.abs(b.mid[1] - 9.195) < 0.003 &&
+      Math.abs(b.size[2] - 1.8) < 0.002
+  )
+  if (lid) box(-13.1, 9.192, 0, 0.68, 0.076, 1.8, [0.13, 0.045, 0.02], 'wood', 0.009)
+  replaceParts(wood, lid ? [...pins, lid] : pins, () => true)
   for (const x of [-20.9, -18.5, -4.4, -2, 20, 22.4]) {
     const list = pins.filter((b) => Math.abs(b.mid[0] - x) < 0.01).sort((a, b) => a.mid[2] - b.mid[2])
     const falls = []
@@ -477,7 +486,13 @@ export function weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, lin
   for (const s of [-1, 1]) {
     for (const q of [-1, 1]) ball(V(-13.1 + s * 0.302, 9.232, q * 0.86), 0.013)
     for (const h of [8.22, 9.057]) {
-      rod(V(-13.1 + s * 0.32, h, -0.843), V(-13.1 + s * 0.32, h, 0.843), 0.014, brass)
+      const x = -13.1 + s * 0.32
+      rod(V(x, h, -0.843), V(x, h, 0.843), 0.014, brass)
+      for (const q of [-1, 1]) {
+        const z = q * 0.831
+        rod(V(x - s * 0.028, h, z), V(x, h, z), 0.021, brass)
+        ball(V(x, h, z), 0.022, brass)
+      }
     }
   }
   // Tiller rope leads to paired deck fairleads from the rotating drum.

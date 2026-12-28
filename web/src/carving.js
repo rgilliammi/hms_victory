@@ -69,28 +69,29 @@ export function finishCarvings(body, node, M, deckY, assets) {
   const parts = components(paint)
   const rolls = parts.filter(
     (b) =>
-      Math.abs(b.mid[0] + 24.6) < 0.15 &&
-      Math.abs(b.mid[2] - 3.7) < 0.15 &&
+      Math.abs(b.mid[0] + 25.2) < 0.15 &&
+      Math.abs(b.mid[2] - 4.05) < 0.15 &&
       b.size[1] > 0.63 &&
       b.faces.length === 36
   )
   // The chart tub was filled with closed hexagonal rods. Roll open sheets and
   // splay just the exposed ends so their lower edges remain inside the tub.
   if (rolls.length === 8) {
+    const base = deckY(-25.2, 5.1, 4.05) + 0.003
     const reject = new Set(rolls)
     replaceParts(paint, parts, (b) => reject.has(b))
     stats.charts = rolls.length
     rolls.forEach((b, i) => {
       const angle = (i * Math.PI * 2) / 7,
         r = i === 0 ? 0 : 0.106,
-        h = b.hi[1] - 6.492
+        h = b.hi[1] - base
       const at = (u, t) => {
         const a = angle + u * Math.PI * 4.45,
           d = 0.021 + 0.015 * u
         return V(
-          -24.6 + Math.cos(angle) * r * (0.83 + 0.53 * t * t) + d * Math.sin(a),
-          6.492 + h * t + 0.005 * t * Math.cos(2 * a + i),
-          3.7 + Math.sin(angle) * r * (0.83 + 0.53 * t * t) + d * Math.cos(a)
+          -25.2 + Math.cos(angle) * r * (0.83 + 0.53 * t * t) + d * Math.sin(a),
+          base + h * t + 0.005 * t * Math.cos(2 * a + i),
+          4.05 + Math.sin(angle) * r * (0.83 + 0.53 * t * t) + d * Math.cos(a)
         )
       }
       const vertices = [],
@@ -119,7 +120,7 @@ export function finishCarvings(body, node, M, deckY, assets) {
       [6.897, 0.189],
     ]) {
       part(
-        new T.TorusGeometry(r, 0.006, 8, 48).rotateX(Math.PI / 2).translate(-24.6, y, 3.7),
+        new T.TorusGeometry(r, 0.006, 8, 48).rotateX(Math.PI / 2).translate(-25.2, base + y - 6.492, 4.05),
         [0.37, 0.182, 0.055],
         'metal'
       )
@@ -186,7 +187,7 @@ export function finishCarvings(body, node, M, deckY, assets) {
         z = s * 2.54,
         y = deckY(x, -1.75, z) + 1.39
       for (let j = -3; j <= 3; j++)
-        part(divider.clone().translate(x + j * 0.067, y - 0.214, z - s * 0.058), blue)
+        part(divider.clone().translate(x + j * 0.067, y - 0.214, z - s * 0.058), tar)
       for (const k of [-1, 1])
         shop.box(x + k * 0.266, y, z - s * 0.056, 0.035, 0.45, 0.036, blue, 0.004, 'paint', 0.06)
       stats.screens++

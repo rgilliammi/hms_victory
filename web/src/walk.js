@@ -296,6 +296,33 @@ function stampFittings(bits) {
           bits[q >> 3] |= 1 << (q & 7)
         }
   }
+  // Remove only the old screen voxels outside the two door jambs.
+  for (let k = 40; k < 216; k++) {
+    const z = (k + 0.5) / 16 - 8
+    if (Math.abs(z) < 1.88) continue
+    const floor = deck(-24.1, 5.1, z)
+    for (let j = Math.ceil((floor + 6.8) * 16); j < (floor + 8.54) * 16; j++)
+      for (let i = 141; i <= 143; i++) {
+        const q = (j * 256 + k) * 1088 + i
+        bits[q >> 3] &= ~(1 << (q & 7))
+      }
+  }
+  for (const s of [-1, 1]) {
+    for (const [x, z, w, d, h] of [
+      [-23.6, s * 2.8, 0.3, 0.68, 0.95],
+      ...(s === 1 ? [[-24.6, 3.7, 0.19, 0.19, 0.9]] : []),
+    ]) {
+      const floor = deck(x, 5.1, z)
+      for (let i = Math.floor((x - w + 33) * 16); i <= (x + w + 33) * 16; i++)
+        for (let k = Math.floor((z - d + 8) * 16); k <= (z + d + 8) * 16; k++)
+          for (let j = Math.ceil((floor + 6.8) * 16); j <= (floor + h + 6.75) * 16; j++) {
+            const q = (j * 256 + k) * 1088 + i
+            bits[q >> 3] &= ~(1 << (q & 7))
+          }
+    }
+    block(-23, deck(-23, 5.1, 2.8), s * 2.8, 0.3, 0.95, 0.68)
+  }
+  block(-25.2, deck(-25.2, 5.1, 4.05), 4.05, 0.19, 0.83, 0.19)
   // Leave the middle battery capstan passable, including the drum.
   // Only clear cells bounded by air above and below, retaining posts.
   for (let i = 278; i < 382; i++)

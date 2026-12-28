@@ -1,6 +1,53 @@
 import * as T from 'three/webgpu'
 import { components, replaceParts } from './components.js'
 
+// The two aftermost upper battery carriages run directly through the
+// outboard screens in the original export. Strike those removable panels
+// while retaining the door jambs and the pair of centre lights.
+export function clearBatteryScreens(group, M, deckY) {
+  let screens = 0,
+    boards = 0,
+    charts = 0
+  for (const { geometry: g, material } of group.children) {
+    if (![M.paint, M.wood, M.cloth, M.metal].includes(material)) continue
+    const p = g.attributes.position
+    const parts = components(
+      g,
+      (_r, _g, _b, i) => Math.abs(p.getX(i) + 24.1) < 1 && Math.abs(p.getY(i) - 7.2) < 1.7
+    )
+    // Take the sideboards and chart tub, including the loose objects on
+    // them, outside the entire swept volume of the trucks at closed ports.
+    for (const b of parts) {
+      const [x, y, z] = b.mid
+      if (y < 6.15 || y > 7.75) continue
+      const chart = Math.abs(x + 24.6) < 0.26 && Math.abs(z - 3.7) < 0.28
+      const board = Math.abs(x + 23.6) < 0.38 && Math.abs(Math.abs(z) - 2.8) < 0.75
+      if (!chart && !board) continue
+      if (chart) charts++
+      else boards++
+      const dy = chart
+        ? deckY(-25.2, 5.1, 4.05) - deckY(-24.6, 5.1, 3.7)
+        : deckY(-23, 5.1, 2.8) - deckY(-23.6, 5.1, 2.8)
+      const vertices = new Set()
+      for (const j of b.faces) for (let k = j; k < j + 3; k++) vertices.add(g.index.getX(k))
+      for (const i of vertices)
+        p.setXYZ(i, p.getX(i) + (chart ? -0.6 : 0.6), p.getY(i) + dy, p.getZ(i) + (chart ? 0.35 : 0))
+    }
+    if (material === M.paint)
+      replaceParts(g, parts, (b) => {
+        const remove =
+          Math.abs(b.mid[0] + 24.1) < 0.006 &&
+          b.mid[1] > 5.75 &&
+          b.mid[1] < 8.55 &&
+          Math.abs(b.mid[2]) > 1.82 &&
+          b.faces.length === 12
+        if (remove) screens++
+        return remove
+      })
+  }
+  return { screens, boards, charts }
+}
+
 // Subtract convex volumes from only the triangles in their bounding boxes.
 // Interpolate every exported attribute so new edges retain grain and illumination.
 function pierce(g, cuts) {
@@ -23,7 +70,7 @@ function pierce(g, cuts) {
       b = idx[j + 1],
       c = idx[j + 2]
     let polys
-    for (const { min, max, planes } of cuts) {
+    for (const { min, max, planes, backing } of cuts) {
       let skip = false
       for (let k = 0; k < 3; k++) {
         const x = p[a * 3 + k],
@@ -35,6 +82,9 @@ function pierce(g, cuts) {
         }
       }
       if (skip) continue
+      // The gallery window frames and all five glazing bars are in
+      // the very same paint batch as the sheet behind them.
+      if (backing && g.attributes.color.getX(a) > 0.2) continue
       const next = []
       for (let poly of polys ?? [[a, b, c]]) {
         for (const [nx, ny, nz, d] of planes) {
@@ -92,6 +142,39 @@ function volume(center, w, h, d, a = 0) {
   const radius = [Math.abs(U[0]) * w + Math.abs(W[0]) * d, h, Math.abs(U[2]) * w + Math.abs(W[2]) * d]
   return { min: center.map((x, i) => x - radius[i]), max: center.map((x, i) => x + radius[i]), planes }
 }
+// The ship narrows faster at the head of the stern lights than the frame.
+// Flare just the inner lining into the outboard reveal. Its paired backing
+// follows it so cutting a deeper opening cannot expose the unpainted skin.
+export function fitSternReturns(g, lining) {
+  const { position: p, color: c } = g.attributes
+  const taper = (low, high, v) => T.MathUtils.smoothstep(v, low, high)
+  let count = 0
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i),
+      y = p.getY(i),
+      z = p.getZ(i)
+    if (x > -29.65 || y < 7.68 || y > 11.42 || Math.abs(z) < 4.4) continue
+    if (lining && (Math.abs(c.getX(i) - 0.7) > 0.003 || Math.abs(c.getY(i) - 0.539) > 0.003)) continue
+    const high = y > 9.5
+    const edge = high ? 4.803 : 5.135
+    const centre = high ? 10.57 : 8.53
+    const inside = Math.abs(z)
+    const change =
+      (edge - inside + (lining ? 0 : 0.005)) *
+      taper(0, 1.26, -29.65 - x) *
+      taper(0, 0.32, 0.88 - Math.abs(y - centre))
+    if (change <= 0) continue
+    p.setZ(i, z + Math.sign(z) * change)
+    count++
+  }
+  if (count) {
+    p.needsUpdate = true
+    g.computeBoundingBox()
+    g.computeBoundingSphere()
+  }
+  return count
+}
+
 export function apertures(body, node, M, shop, panes, returns, deckY) {
   const outside = node.Static_outside.children
   const geometry = (type) => outside.find((o) => o.material === M[type]).geometry
@@ -165,9 +248,10 @@ export function apertures(body, node, M, shop, panes, returns, deckY) {
   // Remove only the shell crossing the clear area of each lower side light.
   for (const b of returns) {
     const [x, y, z] = b.mid
-    if (y < 7) cuts.push(volume(b.mid, 0.395, 0.454, 0.154))
+    if (y < 7) cuts.push({ ...volume(b.mid, 0.395, 0.454, 0.154), backing: true })
     // Allow for the angled upper sill after vertex quantization.
-    if (y > 10 && Math.abs(x + 29.57) < 0.1) cuts.push(volume([x + 0.335, y - 0.37, z], 0.055, 0.05, 0.155))
+    if (y > 10 && Math.abs(x + 29.57) < 0.1)
+      cuts.push({ ...volume([x + 0.335, y - 0.37, z], 0.055, 0.05, 0.155), backing: true })
   }
   pierce(paint, cuts)
   const deckCut = volume([-24.5, 10.86, 0], 1.385, 0.254, 0.89)
@@ -184,6 +268,8 @@ export function apertures(body, node, M, shop, panes, returns, deckY) {
     mid: [x, y, z],
   } of roof)
     plane([x, y, z], [1.451, 0, 0], [0, -Math.sign(z) * 0.276, 0.505])
+  fitSternReturns(paint, true)
+  fitSternReturns(geometry('hull'), false)
   // Only the four outboard stern lights meet an extra layer of hull.
   const stern = []
   for (const sign of [-1, 1])
@@ -195,16 +281,15 @@ export function apertures(body, node, M, shop, panes, returns, deckY) {
   pierce(geometry('hull'), stern)
   for (const [x, deck, spacing, offset] of [
     [-23.8, 7.25, 0.962, 1],
-    [-24.1, 5.1, 0.92, 2.5],
+    [-24.1, 5.1, 0.92, 0.5],
   ]) {
     for (const sign of [-1, 1])
-      for (let i = x === -24.1 ? -2 : 0; i < 5; i++) {
-        if (i === -1) continue
+      for (let i = 0; i < (x === -24.1 ? 1 : 5); i++) {
         const z = sign * (i + offset) * spacing
         if (Math.abs(z) > 5.2) continue
         // End the outermost lights one course lower under the sloping knees.
         const full = x === -23.8 ? 0.446 : 0.42
-        const outer = (i === 4 && x === -23.8) || (i === 3 && x === -24.1)
+        const outer = i === 4
         const h = outer ? full * 0.75 : full
         if (outer) box(x, deckY(x, deck, z) + 0.9 + 1.75 * full, z, 0.036, full * 0.5, spacing, cream)
         plane([x, deckY(x, deck, z) + 0.9 + h, z], [0, 0, spacing / 2], [0, h, 0])

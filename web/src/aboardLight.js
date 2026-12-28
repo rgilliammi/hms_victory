@@ -1,3 +1,5 @@
+import { transport } from './transport.js'
+import { finishes, stock } from './finishes.js'
 import { condition, readKelvin } from './kelvin.js'
 import { SternTrack } from './wake.js'
 import { hatches } from './hatches.js'
@@ -49,7 +51,13 @@ vec3 place(vec3 p,float id){
  return (yards[i]*vec4(p,1.)).xyz;
 }
 `
+const gunVarying = `
+#ifdef ORDNANCE
+ varying vec3 stockPosition;
+#endif
+`
 const vert =
+  gunVarying +
   `
  attribute vec4 grain,paint,surf;
  varying vec4 tint,finish;
@@ -67,6 +75,9 @@ const vert =
  #endif
  void main(){
    vec3 p=position/450.,n=grain.xyz/127.;
+   #ifdef ORDNANCE
+    stockPosition=p;
+   #endif
    tint=paint;finish=surf;kind=grain.w;
    #ifdef CANVAS
     p=sheet(p,slot);
@@ -84,14 +95,27 @@ const vert =
    gl_Position=projectionMatrix*viewMatrix*vec4(P,1.);
  }
 `
-const frag = `
+const frag =
+  gunVarying +
+  `
  varying vec3 P,N;
  flat varying float kind;
  varying vec4 tint,finish;
  uniform sampler2D wood,rug;
  uniform highp sampler2DArray shadeMap;
- uniform highp sampler3D field;
+ uniform highp sampler3D field,bounceGrid,rooms;
  uniform float ports;
+ const vec4 profiles[17]=vec4[17](${['paint', 'wood', 'deck', 'metal', 'cloth', 'gold', 'carved', 'hull', 'lamp', 'flame', 'glass', 'grating', 'canvas', 'copper', 'ink', 'ensign', 'admiral'].map((k) => 'vec4(' + finishes[stock[k] ?? 'canvas'].map((v) => v.toFixed(3)).join(',') + ')').join(',')});
+ vec4 probe(float ix,float x,float layer,vec3 ray,float blur){
+   vec3 d=ray*4.5+vec3((x-ix)*4.,0.,0.);
+   vec2 o=d.xz/max(.0001,dot(abs(d),vec3(1.)));
+   if(d.y<0.)o=(1.-abs(o.yx))*(step(vec2(0.),o)*2.-1.);
+   vec2 uv=clamp(o*.5+.5,.016,.984);
+   float slice=layer+ix*4.;
+   vec3 at=vec3(uv.x,(uv.y+floor(slice/224.))*.25,mod(slice,224.)/224.);
+   vec4 a=textureLod(rooms,at,0.),b=textureLod(rooms,at+vec3(0.,.5,0.),0.);
+   return mix(a*a,b*b,blur);
+ }
  float deckNumber(float y){
     if(y< -3.)return 0.;
     if(y< -.25)return 1.;
@@ -129,6 +153,10 @@ const frag = `
    float row=floor(st.y*4.2),offset=hash(row);
    float cut=kind==2.?offset:hash(floor(st.y*.75));
    vec2 woodUV=vec2(.39*st.x+cut,st.y*.95);
+   #ifdef ORDNANCE
+     vec3 q=stockPosition;
+     woodUV=vec2(q.x+q.z*.27,q.y+q.z*.17)*vec2(.46,1.33);
+   #endif
    vec3 timber=texture2D(wood,woodUV).rgb;
    float grain=clamp(.5+(timber.r-.385)*2.42,.08,1.);
    vec3 uvw=((P+n*.119).xzy+vec3(33.,8.,7.))/vec3(64.,16.,20.);
@@ -147,6 +175,11 @@ const frag = `
      bearing=k*contacts.x*mix(.35,1.,ports);
      shadow=contacts.y*k*day;
    }
+   float hearth=0.;
+   if((kind==3.||kind==0.)&&abs(P.x-16.9)<1.48&&abs(P.z)<1.27&&P.y>3.32){
+     hearth=1.-smoothstep(5.,5.61,P.y);
+     if(kind==0.&&P.y<3.56)grain=mix(.5,grain,.16);
+   }
    if(kind==2.||kind==1.||kind==0.||kind==7.||kind==6.||kind==14.){
      float board=kind==2.?1.:.1;
      float line=abs(fract(st.y*4.2)-.5);
@@ -155,15 +188,16 @@ const frag = `
      float butt=(1.-smoothstep(0.,.001+fwidth(st.x)*.19,abs(fract(st.x*.205+offset)-.5)))*(1.-smoothstep(.05,.23,fwidth(st.x)));
      col*=mix(.50,1.4,grain)*(.78+mix(.52,offset,board)*.32)*max(.25,1.-board*(seam*.71+butt*.55));
      if((kind==2.||kind==0.)&&an.y>.96&&P.x< -19.&&(abs(h-5.24)<.14||abs(h-7.39)<.14)&&n.y>.94){
-       float tile=mod(floor((P.x+P.z)*1.28)+floor((P.x-P.z)*1.28),2.);
-       col=mix(vec3(.032,.036,.042),vec3(.77,.74,.66),tile)*(.78+grain*.36);
+       // Align the painted squares to windowSeats, including the aft infill.
+       float tile=mod(floor((P.x+(h<7.16?29.4:29.8))/.62)+floor(P.z/.62),2.);
+       col=mix(vec3(.032,.036,.042),vec3(.65,.616,.534),tile)*(.94+grain*.12);
        vec2 r=abs(vec2(P.x+26.67,P.z-1.55))/vec2(1.54,1.84);
        if(max(r.x,r.y)<1.&&h<7.16){
           vec2 tex=vec2((P.z-1.55)/3.68,(P.x+26.67)/3.08)+.5;
           col=texture2D(rug,tex).rgb*(.89+grain*.28);
           rough=.96;
        }
-       else rough=.225;
+       else rough=.39;
      }
      if(kind==7.)col=h<0.?vec3(.19,.064,.03):vec3(.045,.029,.017);
    }else if(kind==12.||kind>=15.){
@@ -175,15 +209,55 @@ const frag = `
    if(kind==5.){metal=.86;rough=.31;}
    if(kind==3.){
      metal=max(.28,metal);
+     // Keep the wood sampler from printing long plank streaks on turned metal.
+     grain=mix(.5,grain,.36);
      col*=.76+.41*grain;
+     if(hearth>0.){
+       if(tint.r<.26)col=mix(col,vec3(.037,.037,.036)*(.63+.63*grain),hearth);
+       rough=clamp(rough+.08*hearth,.28,.74);
+     }
    }
+   #ifdef ORDNANCE
+     if(kind==1.){
+       float wheel=step(.406,abs(q.z))*step(q.y,-.63);
+       float radius=length(vec2(min(abs(q.x+.055),abs(q.x-1.24)),q.y+(q.x<.6?.915:.889)));
+       wheel*=step(radius,q.x<.6?.192:.218);
+       float rings=sin(radius*218.+timber.r*12.);
+       float board=tint.r*tint.r/.492;
+       if(board>.85&&board<1.1&&abs(tint.g*tint.g-.232*board)<.005)
+         col=vec3(.524,.212,.034)*board*(.77+grain*.43);
+       col=mix(col,vec3(.128,.078,.043)*(.58+grain*.65)*(.95+.106*rings),wheel);
+       col*=.8+.2*smoothstep(-.86,-.42,q.y);
+       rough=.46+.19*grain;
+     }
+     if(kind==3.)rough=clamp(rough+.19*(grain-.42),.23,.62);
+   #endif
    float deckSun=outside?day*(1.-shadow*.96):0.;
    if(kind==0.&&P.x< -18.&&h>4.9&&h<9.6&&tint.r>tint.b+.13&&tint.r>.55)
       col=mix(col,vec3(.54,.60,.615)*(.88+.23*grain),.84);
+   if(kind==0.&&P.x< -20.45&&h>2.84&&h<5.02&&an.y<.62){
+      // The wardroom screens and locker panels are the same ochre
+      // and cream components that the desktop finish treats as mahogany.
+      bool trim=distance(tint.rg,vec2(.721,.548))<.006;
+      if(trim||distance(tint.rg,vec2(.787,.755))<.006){
+        col=(trim?vec3(.058,.021,.011):vec3(.198,.079,.031))*(.83+.34*grain);
+        rough=.46;
+      }
+   }
    if(kind==1.&&P.x< -18.&&tint.b<.47){col*=vec3(1.,.83,.76);rough=.32;}
    if(kind==1.||kind==2.||kind==0.){
      n=normalize(n+.099*(grain-.5)*normalize(cross(n,vec3(.77,.61,.52))));
    }
+   vec4 profile=profiles[clamp(int(kind+.5),0,16)];
+   if(kind==1.&&P.x< -18.&&h>2.85)profile=vec4(${finishes.varnish.join(',')});
+   if(kind==2.&&!outside)profile=vec4(${finishes.wornOak.join(',')});
+   if(kind==0.&&min(col.r,min(col.g,col.b))>.48)profile=vec4(${finishes.whitewash.join(',')});
+   #ifdef ORDNANCE
+     if(kind==1.)profile=vec4(${finishes.gunStock.join(',')});
+   #endif
+   float pore=(grain-.5)*profile.y;
+   rough=clamp(mix(rough,profile.x,.23)-pore*.54,.08,1.);
+   col*=1.+pore;
    float ndl=max(0.,dot(n,sun));
    float gloss=pow(max(0.,dot(normalize(view+sun),n)),mix(136.,5.,rough));
    float shade=.68+.32*n.y;
@@ -192,28 +266,108 @@ const frag = `
    float ambient=outside?.14+.73*day:.17+day*(.095+.29*light+diffuse*mix(.45,1.,ports));
    if(P.y<.1)ambient+=.18;
    float cabin=step(P.x,-18.)*step(4.96,h)*step(h,9.65);
-   ambient+=cabin*day*(.38+.65*smoothstep(18.,31.,-P.x));
+   ambient+=cabin*day*(.28+.49*smoothstep(18.,31.,-P.x));
    float warm=finish.r*finish.r*3.3;
    for(int i=0;i<5;i++){
       vec3 d=lamps[i]-P;
-      warm+=1.32*max(0.,1.-abs(d.y)*.49)*max(0.,1.-dot(d,d)*.089)/(.46+dot(d,d));
+      if(lamps[i].y< -2. && P.y< -2.){
+        float r2=dot(d,d);
+        float facing=max(0.,.38+.62*dot(n,d)*inversesqrt(max(.001,r2)));
+        warm+=2.1*facing*max(0.,1.-r2*.054)/(.5+r2);
+      }else{
+        warm+=1.32*max(0.,1.-abs(d.y)*.49)*max(0.,1.-dot(d,d)*.089)/(.46+dot(d,d));
+      }
    }
    warm=warm*(.55+min(1.,bounce.b*5.)*.45)+bounce.b*.55;
+   // The masonry and the iron casing shield the outer tiles from
+   // the fire. Limit the portable lamp approximation to the opening.
+   if(hearth>0.){
+     vec3 bed=(P-vec3(17.9,3.84,.17))*vec3(1.,1.,.5);
+     float door=1.-smoothstep(.02,.097,dot(bed,bed));
+     warm*=mix(1.,.17+.66*door,hearth);
+   }
    warm*=.96+.044*sin(clock*8.2+P.x);
    vec3 d=burst-P;
    warm+=flash*9./(1.+dot(d,d));
    vec3 lit=col*(ambient*occlusion*(shade*vec3(.88,.935,1.)+.13*max(0.,dot(n,vec3(-.45,.22,.58))))+deckSun*(.98*ndl+.055)+vec3(1.,.52,.206)*warm*1.4);
+   // Interior bounce off the painted lining. Keep it below the overhead
+   // and taper off inboard rather than raising the entire exposure.
+   float battery=smoothstep(2.8,4.2,abs(P.z))*(1.-smoothstep(6.9,7.45,abs(P.z)))*step(.68,h)*step(h,7.18);
+   float rimLight=day*ports*max(0.,dot(n,normalize(vec3(.15,.42,sign(P.z)))));
+   lit+=battery*occlusion*col*(vec3(.48,.34,.20)*(.11+day*.22)+vec3(.57,.68,.8)*rimLight*.42);
+   float middle=step(2.89,h)*step(h,5.1);
+   float dx=abs(fract((P.x+24.2-1.7*middle)/3.4+.5)-.5)*3.4;
+   float windowLight=battery*(1.-smoothstep(.3,1.65,dx))*day*ports;
+   lit+=col*windowLight*occlusion*vec3(.42,.49,.61)*(.48+.52*n.y);
+   if(kind==2. && h<7.15 && !(P.x< -19. && h>5.))lit*=vec3(.91,.76,.63)*(.8+.37*grain);
    if(kind==12.)lit+=col*day*vec3(.36,.245,.13)*max(0.,-dot(n,sun));
    lit+=mix(vec3(.22),col,metal)*gloss*(.33+.97*metal)*(.25+day)*(.4+ndl);
+   if(kind==3.&&abs(P.x-19.255)<.445&&abs(abs(P.z)-3.067)<.14&&P.y>4.211&&P.y<4.409){
+     float heat=(1.-smoothstep(4.221,4.307,P.y))*(.49+.44*grain);
+     float lip=1.-smoothstep(.003,.012,abs(P.y-4.367));
+     float well=(1.-smoothstep(.102,.113,length(vec2(P.x-19.255,abs(P.z)-3.067))))*(1.-smoothstep(4.339,4.365,P.y));
+     lit*=(1.-.57*heat)*(1.+.28*lip)*(1.-.66*well);
+     rough=clamp(rough+.22*heat-.085*lip,.14,1.);
+   }
+   float ceiling=1.-smoothstep(.24,.69,min(abs(h-2.86),abs(h-5.06)));
+   float reflectedOak=ceiling*smoothstep(.08,.84,-n.y)*smoothstep(-18.,-15.,P.x)
+      *(1.-smoothstep(21.,24.,P.x))*(1.-smoothstep(5.7,7.2,abs(P.z)));
+   lit+=col*vec3(.32,.212,.127)*reflectedOak*occlusion*(.24+.76*diffuse)*day*ports;
+   float aisle=smoothstep(-18.,-16.,P.x)*(1.-smoothstep(21.7,22.8,P.x))*step(.5,h)*step(h,4.9)*day*ports*occlusion;
+   if(kind==2.&&n.y>.75){
+     float lane=smoothstep(.55,3.9,abs(P.z))*(1.-smoothstep(5.22,7.15,abs(P.z)));
+     float footprint=mix(.36,1.-smoothstep(.24,1.52,dx),smoothstep(2.05,5.52,abs(P.z)));
+     lit+=col*vec3(.225,.242,.27)*aisle*lane*footprint*(.54+.62*diffuse);
+   }
+   if(kind==3.){
+     vec3 ray=reflect(-view,n);
+     float aperture=smoothstep(.57,.95,ray.z*sign(P.z))*(1.-smoothstep(.035,.23,abs(ray.y-.135)));
+     lit+=sqrt(max(col,vec3(0.))+.012)*vec3(.45,.49,.54)*aisle*aperture*battery*(1.-rough)*(.68+.64*grain);
+   }
+   float facing=clamp(.83+.63*(.83*n.z*clamp(P.z*.5,-1.,1.)+.48*n.y),.28,1.43);
+   lit*=mix(1.,.91*mix(1.,facing,day*ports*smoothstep(.8,4.2,abs(P.z))),battery);
    lit*=1.-bearing*.88;
    vec3 refl=reflect(-view,n);
    float band=smoothstep(.48,.91,refl.y)+.24;
    lit+=(.018+.22*metal)*(1.-rough)*band*(.28+light);
+   #ifdef ORDNANCE
+    if(kind==3.){
+      float reflectedPort=pow(max(0.,dot(refl,normalize(vec3(.15,.14,sign(P.z))))),13.);
+      lit+=vec3(.18,.22,.27)*day*ports*reflectedPort*(1.-rough);
+      lit*=.7+.3*grain;
+    }
+   #endif
    if(cabin>.5&&rough<.42&&n.y>.68&&refl.x<-.05){
       vec3 w=P+refl*((-31.1-P.x)/refl.x);
-      lit+=day*.28*(1.-bearing*.8)*vec3(.8,.9,1.)*smoothstep(.06,.24,abs(fract(w.z/1.3)-.5))*(1.-smoothstep(.25,1.6,abs(w.y-7.75)));
+      lit+=day*.16*(1.-bearing*.8)*vec3(.8,.9,1.)*smoothstep(.06,.24,abs(fract(w.z/1.3)-.5))*(1.-smoothstep(.25,1.6,abs(w.y-7.75)));
    }
    if(kind==9.||kind==8.)lit=vec3(1.9,1.04,.27)*(.92+.08*sin(clock*15.+P.z));
+   if(!outside && kind!=8. && kind!=9.){
+     vec4 gi=textureLod(bounceGrid,((P+n*.235).xzy+vec3(33.,8.,7.))/vec3(64.,16.,20.),0.);
+     gi*=gi;
+     float skyGain=day*mix(.38,1.,max(ports,cabin))*smoothstep(-2.,.45,h);
+     vec3 warmLight=vec3(1.,.552,.245)*(.64-.16*day);
+     lit=lit*.87+col*occlusion*(gi.rgb*skyGain*vec3(1.32,1.52,1.69)+warmLight*gi.a*.64);
+     if(profile.w>0.&&rough<.78){
+       float tier=step(-1.75,h)+step(.62,h)+step(2.9,h)+step(5.1,h)+step(7.25,h)+step(9.45,h);
+       float x=clamp((P.x+31.)*.25,0.,15.);
+       float layer=tier*64.+clamp((P.z+6.)*.25,0.,3.)+.5;
+       float blur=smoothstep(.14,.62,rough);
+       vec4 sampleRoom=mix(probe(floor(x),x,layer,refl,blur),probe(min(15.,floor(x)+1.),x,layer,refl,blur),fract(x));
+       vec3 f=mix(mix(vec3(.04),col,metal),vec3(1.),pow(clamp(1.-dot(view,n),0.,1.),5.));
+       lit+=(sampleRoom.rgb*skyGain+warmLight*sampleRoom.a)*profile.w*f*occlusion*(1.-rough)*(1.-rough);
+     }
+   }
+   if(hearth>0.)lit*=mix(vec3(1.),mix(vec3(.48,.56,.63),vec3(.64,.70,.73),max(n.y,0.)),hearth);
+   // Resolve the shallow coal bed separately from the ship's lamps.
+   if((kind==14.||kind==9.||kind==8.)&&abs(P.x-17.872)<.022&&abs(P.y-3.84)<.125&&abs(P.z)<.49){
+     float z=P.z, v=P.y-3.84;
+     float crack=sin(z*81.+v*113.)+sin(v*72.-z*137.);
+     float bed=sin(z*65.+v*14.+crack*.74)*sin(v*82.+z*16.-crack*.39)
+       +sin(z*99.-v*42.)*.33+sin(z*17.)*.44+sin(z*222.+v*145.)*sin(v*191.-z*81.)*.41-v*7.5;
+     float c=clamp(.63*bed+.34,.013,1.);
+     lit=vec3(1.,.025+.175*c*c,.009)*c*c*(1.03+.28*sin(z*39.+clock*4.));
+   }
    float haze=1.-exp(-dist*(outside?.0021:.003));
    lit=mix(lit,mix(vec3(.065,.083,.09),vec3(.68,.79,.85),day*air),haze);
    gl_FragColor=vec4(max(vec3(0.),mix(lit,lit*(1.+lit*.19)/(1.+.57*lit)-.009,grade)),1.);
@@ -227,10 +381,11 @@ export function loadLighting(pool) {
     pool.read('grain', () => new T.TextureLoader().loadAsync(timber).then((t) => channels(T, t, 'grain'))),
     packed(shadeURL),
     packed(fieldURL),
+    transport(T),
     readKelvin(),
   ])
 }
-export function surfaces(scene, J, bones, sd, [map, occ, bytes, tow], breadth) {
+export function surfaces(scene, J, bones, sd, [map, occ, bytes, lighting, tow], breadth) {
   if (bytes.byteLength !== 160 * 40 * 100 * 4) throw Error('Light field layout mismatch')
   if (occ.byteLength !== 2048 * 512 * 5 * 2) throw Error('Deck shade layout mismatch')
   const field = new T.Data3DTexture(bytes, 160, 40, 100),
@@ -265,6 +420,7 @@ export function surfaces(scene, J, bones, sd, [map, occ, bytes, tow], breadth) {
     photoGain: 1,
     grade: 1,
     field,
+    ...lighting,
     shadeMap,
     rug,
     ports: 1,
@@ -290,6 +446,7 @@ export function surfaces(scene, J, bones, sd, [map, occ, bytes, tow], breadth) {
       fragmentShader: frag,
       side: T.DoubleSide,
     })
+  const gunMaterial = make({ ORDNANCE: 1 })
   const mat = make()
   const sky = new T.Mesh(
     new T.SphereGeometry(360, 24, 12),
@@ -387,6 +544,7 @@ export function surfaces(scene, J, bones, sd, [map, occ, bytes, tow], breadth) {
     sea,
     sky,
     material(id, s) {
+      if (id.startsWith('gun/')) return gunMaterial
       if (id.startsWith('flag/'))
         return make({ BUNTING: 1 }, { staff: { value: new T.Vector3(...J.flags[s]) } })
       if (id.startsWith('sail/')) return make({ CANVAS: 1 }, { slot: { value: s.b } })
@@ -399,20 +557,41 @@ export function surfaces(scene, J, bones, sd, [map, occ, bytes, tow], breadth) {
         rigging +
         `
     attribute vec4 A,B,L;attribute float dye;
-    varying vec3 shade;varying float radial;
+    varying vec3 shade,across,front;varying float radial,lay;
+    uniform highp sampler3D field;uniform float ports;
     void main(){
        radial=position.y;
        vec3 a=place(A.xyz,L.z),b=place(B.xyz,L.w);
        float t=mix(L.x,L.y,position.x);
        vec3 p=mix(a,b,t);p.y-=4.*t*(1.-t)*B.w*length(a-b);
        vec3 side=normalize(cross(b-a,cameraPosition-p)+vec3(.00001));
+       across=side;
+       front=normalize(cross(side,b-a));
+       float run=max(0.,-4.-dye);
+       lay=dye< -3.?((position.x*length(b-a)+run+(position.x-.5)*A.w)*(A.w>.023?.377:.45)/max(.009,A.w)+position.y*.573)
+         :(t*length(b-a)/max(.02,3.45*A.w)+position.y*.52);
+       p+=(b-a)/max(.0001,length(b-a))*(position.x-.5)*A.w;
        p+=side*position.y*max(A.w,.00048*distance(cameraPosition,p));
-       shade=dye==1.||dye==6.?vec3(.04,.027,.015):vec3(.32,.193,.097);
+       shade=dye==1.||dye==6.?vec3(.04,.027,.015):vec3(.32,.213,.116);
+       if(dye< -3.){
+          vec4 f=textureLod(field,(p.xzy+vec3(33.,8.,7.))/vec3(64.,16.,20.),0.);
+          f*=f;
+          shade*=mix(.39,.84,ports)*(.55+.45*f.g)*(.81+min(.54,f.r*2.7+f.a));
+          if(A.w>.023)shade*=vec3(.89,.84,.79);
+       }
        gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
     }`,
-      fragmentShader: `varying vec3 shade;varying float radial;uniform float day,photoGain;
+      fragmentShader: `varying vec3 shade,across,front;varying float radial,lay;uniform float day,photoGain;uniform vec3 sun;
     void main(){
-      gl_FragColor=vec4(shade*(.26+.74*day)*(.31+.68*sqrt(max(0.,1.-radial*radial))+.28*radial),1.);
+      float phase=6.28318*lay+.88*radial*radial*radial;
+      float twist=1.+.18*sin(phase)*(1.-smoothstep(.12,.48,fwidth(lay)));
+      float groove=smoothstep(.27,.99,cos(phase))*(1.-smoothstep(.115,.49,fwidth(lay)));
+      twist*=1.-.51*groove;
+      twist+=.084*sin(6.*phase)*(1.-smoothstep(.016,.074,fwidth(lay)));
+      vec3 n=normalize(across*(radial+.21*sin(phase)*(1.-smoothstep(.12,.48,fwidth(lay))))+front*sqrt(max(0.,1.-radial*radial)));
+      float direct=max(0.,dot(n,sun));
+      if(abs(radial)>1.-.118*groove)discard;
+      gl_FragColor=vec4(twist*shade*(.26+.74*day)*(.47+.56*direct+.16*n.y),1.);
       gl_FragColor.rgb*=photoGain;
      #include <colorspace_fragment>
     }`,

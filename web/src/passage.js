@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { workshop } from './battery.js'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { components, replaceParts } from './components.js'
 import { drape } from './trim.js'
 const V = (...p) => new T.Vector3(...p)
@@ -45,6 +46,108 @@ function kit(sky = 0.1) {
     )
   }
   return { add, box, loop, rod, turn, finish: shop.finish }
+}
+// Fit the lid and cutting tools to the surviving bench instead of keeping
+// the tilted slab through the shelf or the flat strips above the worktop.
+function benchTools(k, wood, painted, deckY) {
+  let curls = 0
+  const { box, add } = k
+  const match = (a, b) => Math.abs(a - b) < 0.003
+  const rows = Array.from({ length: 4 }, (_, i) => [-1.445 - 0.005 * i, 3.415 - 0.05 * i])
+  replaceParts(wood, components(wood), (b) => {
+    const [x, y, z] = b.mid
+    if (match(x, -1.075) && match(z, 3.247) && match(b.size[1], 0.337)) {
+      for (const s of [-1, 1]) {
+        box(-1 + s * 0.19, 5.527, 3.5, 0.046, 0.013, 0.346, dark)
+        box(-1 + s * 0.19, 5.789, 3.492, 0.042, 0.019, 0.364, oak)
+      }
+      box(-1, 5.771, 3.492, 0.522, 0.018, 0.378, elm)
+      return true
+    }
+    return match(y, 6.11) && rows.some(([a, c]) => match(x, a) && match(z, c))
+  })
+  replaceParts(painted, components(painted), (b) => {
+    const [x, y, z] = b.mid
+    if (match(y, 6.109) && rows.some(([a, c]) => match(x, a - 0.129) && match(z, c + 0.013))) return true
+    if (
+      x < -2.25 ||
+      x > -0.6 ||
+      z < 2.2 ||
+      z > 3.9 ||
+      (Math.abs(y - 5.28) > 0.12 && Math.abs(y - 6.12) > 0.01) ||
+      b.faces.length !== 68 ||
+      !match(b.r, 0.787) ||
+      !match(b.g, 0.663)
+    )
+      return false
+    // The strip unrolls as its radius increases. Rest its lowest point on the deck.
+    curls++
+    const spiral = new T.Shape()
+    const phase = x * 47 + z * 97
+    const angle = 7.2 + 2.9 * Math.sin(phase)
+    for (const s of [1, -1])
+      for (let j = 0; j <= 26; j++) {
+        const u = s === 1 ? j / 26 : 1 - j / 26,
+          r = 0.005 + u * 0.013 + s * 0.00055
+        const a = phase + u * angle
+        if (s === 1 && !j) spiral.moveTo(Math.cos(a) * r, Math.sin(a) * r)
+        else spiral.lineTo(Math.cos(a) * r, Math.sin(a) * r)
+      }
+    spiral.closePath()
+    const curl = new T.ExtrudeGeometry(spiral, {
+      depth: 0.014 + 0.006 * Math.cos(phase),
+      bevelEnabled: false,
+    }).rotateY(phase)
+    curl.computeBoundingBox()
+    // Seven shavings were embedded in the stock and the tool screen.
+    // Spread them over the two exposed ends of the board.
+    let px = x,
+      pz = z,
+      seat = deckY(x, 5.1, z)
+    if (y > 6) {
+      px = x < -1.9 ? -2.1 + (x + 2.03) * 1.24 : -1.536 + (x + 1.89) * 1.9
+      pz = z > 3.7 ? 3.6 : 3.51
+      seat = 6.162
+    }
+    add(curl.translate(px, seat - curl.boundingBox.min.y - 0.0005, pz), elm, 'wood')
+    return true
+  })
+  rows.forEach(([x, z], i) => {
+    const w = 0.016 - 0.003 * i
+    const y = 6.113
+    const shape = new T.Shape()
+    shape.moveTo(-0.066, -0.004)
+    shape.lineTo(-0.198, -0.016)
+    shape.lineTo(-0.215, -0.016)
+    shape.lineTo(-0.194, -0.008)
+    shape.lineTo(-0.066, 0.004)
+    shape.closePath()
+    add(new T.ExtrudeGeometry(shape, { depth: w * 2, bevelEnabled: false }).translate(x, y, z - w), steel)
+    const grip = new T.LatheGeometry(
+      [
+        [0, -0.078],
+        [0.012, -0.078],
+        [0.012, -0.065],
+        [0.016, -0.053],
+        [0.013, -0.03],
+        [0.016, 0.026],
+        [0.016, 0.046],
+        [0.014, 0.052],
+        [0, 0.052],
+      ].map(([r, h]) => new T.Vector2(r, h)),
+      12
+    )
+    add(grip.rotateZ(-Math.PI / 2).translate(x, y, z), i % 2 ? dark : oak, 'wood')
+    add(
+      new T.CylinderGeometry(0.014, 0.014, 0.015, 18).rotateZ(Math.PI / 2).translate(x - 0.072, y, z),
+      brass
+    )
+  })
+  // Seat the plane and board on thin hardwood soles. Bed the wedge against the iron.
+  box(-1.5, 6.098, 3.55, 1.28, 0.01, 0.187, oak)
+  box(-1.75, 6.164, 3.55, 0.254, 0.011, 0.076, dark)
+  add(new T.BoxGeometry(0.023, 0.061, 0.048).rotateZ(-0.57).translate(-1.746, 6.243, 3.55), dark, 'wood')
+  return curls
 }
 function tools(k) {
   const { box, rod, loop, turn, add } = k
@@ -360,7 +463,7 @@ function galley(k) {
       loop(x, y + 0.15, z, 0.112, 0.0045, brass, 'y')
       loop(x, y + 0.026, z, 0.108, 0.0025, material, 'y')
       for (const sign of [-1, 1]) {
-        const Z = z + 0.112 * sign
+        const Z = z + 0.113 * sign
         rod(
           [
             [x - 0.037, y + 0.113, Z],
@@ -371,29 +474,55 @@ function galley(k) {
           0.006,
           iron
         )
-        for (const X of [x - 0.037, x + 0.037])
-          add(new T.SphereGeometry(0.009, 12, 8).translate(X, y + 0.113, Z), brass)
+        for (const X of [x - 0.037, x + 0.037]) {
+          // Form each strap on the turned wall. A tangent box leaves daylight
+          // at the outer corner, especially on the uncovered pot.
+          const strap = new RoundedBoxGeometry(0.024, 0.031, 0.006, 1, 0.0025)
+          const p = strap.attributes.position
+          for (let i = 0; i < p.count; i++) {
+            const u = X - x + p.getX(i),
+              h = p.getY(i) + 0.108
+            const r = h < 0.115 ? 0.116 + ((h - 0.115) * 0.004) / 0.081 : 0.116 - (h - 0.115) * 0.2
+            p.setZ(i, p.getZ(i) + sign * (Math.sqrt(r * r - u * u) + 0.002))
+          }
+          strap.computeVertexNormals()
+          add(
+            strap.translate(X, y + 0.108, z),
+            material.map((v) => v * 0.68)
+          )
+          add(new T.SphereGeometry(0.005, 12, 8).translate(X, y + 0.101, z + sign * 0.114), brass)
+        }
       }
       if (j !== 1) {
+        for (const side of [-1, 1]) {
+          box(x + side * 0.042, y + 0.191, z, 0.026, 0.006, 0.019, copper, 'metal', 0.002)
+          add(new T.SphereGeometry(0.0045, 10, 6).translate(x + side * 0.05, y + 0.194, z), brass)
+        }
         turn(
           x,
           y + 0.157,
           z,
           [
             [0, 0],
-            [0.116, 0],
-            [0.109, 0.008],
+            [0.113, 0],
+            [0.116, 0.002],
+            [0.115, 0.005],
+            [0.11, 0.007],
+            [0.106, 0.012],
+            [0.093, 0.021],
+            [0.072, 0.029],
             [0.045, 0.034],
-            [0, 0.035],
+            [0.026, 0.036],
+            [0, 0.037],
           ],
           material
         )
         rod(
           [
-            [x - 0.04, y + 0.03 + 0.157, z],
+            [x - 0.04, y + 0.19, z],
             [x - 0.028, y + 0.222, z],
             [x + 0.028, y + 0.222, z],
-            [x + 0.04, y + 0.187, z],
+            [x + 0.04, y + 0.19, z],
           ],
           0.007,
           iron
@@ -450,11 +579,292 @@ function galley(k) {
       add(a, j % 2 ? [0.38, 0.239, 0.114] : [0.473, 0.338, 0.175], 'paint')
     }
   }
+  // The range is built around the existing iron core. The drip trays hang
+  // clear of the sides, leaving a gap under the rim for the suspension straps.
+  const black = [0.015, 0.016, 0.017]
+  const plate = (x, y, z, w, h, d, c = iron) => box(x, y, z, w, h, d, c, 'metal', 0.003)
+  const stud = (x, y, z) => add(new T.SphereGeometry(0.019, 8, 6).translate(x, y, z), black)
+  for (const s of [-1, 1]) {
+    const Z = s * 0.797
+    for (const x of [16.01, 17.79]) {
+      plate(x, 4.104, Z, 0.083, 1.147, 0.065)
+      plate(x, 3.553, Z, 0.15, 0.039, 0.138, black)
+      for (const y of [3.66, 4.08, 4.535]) stud(x, y, s * 0.834)
+    }
+    for (const y of [3.72, 4.054, 4.51]) {
+      plate(16.9, y, Z, 1.724, 0.057, 0.046)
+      for (let j = 0; j < 7; j++) stud(16.116 + j * 0.257, y, 0.82 * s)
+    }
+    rod(
+      [
+        [15.973, 4.602, s * 0.899],
+        [17.819, 4.602, s * 0.899],
+      ],
+      0.019,
+      iron
+    )
+    for (const x of [16.018, 16.92, 17.793]) {
+      rod(
+        [
+          [x, 4.602, Z],
+          [x, 4.602, s * 0.91],
+        ],
+        0.025,
+        black
+      )
+      loop(x, 4.602, 0.899 * s, 0.026, 0.009, black, 'x')
+    }
+    // Folded tray edges, two bent yokes and lifting eyes.
+    for (const x of [16.414, 17.359]) {
+      for (const y of [4.108, 4.293]) {
+        plate(x, y, s * 0.997, 0.554, 0.014, 0.283, black)
+        for (const t of [-1, 1]) {
+          plate(x + 0.27 * t, y + 0.024, 0.997 * s, 0.014, 0.049, 0.281)
+          plate(x, y + 0.024, (0.997 + t * 0.135) * s, 0.527, 0.049, 0.014)
+        }
+      }
+      for (const t of [-1, 1]) {
+        const a = x + t * 0.201
+        rod(
+          [
+            [a, 4.585, 0.873 * s],
+            [a, 4.632, 0.904 * s],
+            [a, 4.59, 0.945 * s],
+            [a, 4.32, 1.116 * s],
+            [a, 4.245, 1.129 * s],
+            [a, 4.103, 1.129 * s],
+            [a, 4.095, 0.871 * s],
+            [a, 4.29, 0.872 * s],
+          ],
+          0.011,
+          iron
+        )
+      }
+      plate(x, 4.449, 0.825 * s, 0.085, 0.102, 0.049, black)
+      loop(x, 4.413, s * 0.865, 0.048, 0.011, iron)
+      rod(
+        [
+          [x, 4.46, 0.825 * s],
+          [x, 4.46, 0.87 * s],
+        ],
+        0.016,
+        iron
+      )
+      // The core ends at 775 mm. Seat the valve flange through its wall
+      // and overlap both the tap and the raised ring at the face.
+      add(
+        new T.CylinderGeometry(0.058, 0.058, 0.047, 24).rotateX(Math.PI / 2).translate(x, 3.909, 0.791 * s),
+        iron
+      )
+      rod(
+        [
+          [x, 3.909, Z],
+          [x, 3.913, 0.943 * s],
+          [x, 3.84, 0.978 * s],
+        ],
+        0.033,
+        steel
+      )
+      rod(
+        [
+          [x, 3.91, 0.902 * s],
+          [x, 4.003, 0.902 * s],
+        ],
+        0.017,
+        steel
+      )
+      rod(
+        [
+          [x - 0.051, 4.0, s * 0.902],
+          [x + 0.051, 4.0, s * 0.902],
+        ],
+        0.014,
+        iron
+      )
+      loop(x, 3.909, s * 0.81, 0.054, 0.012, iron)
+    }
+    // Raised cheeks and returns give the fire opening depth.
+    plate(17.951, 3.844, s * 0.582, 0.202, 0.301, 0.218)
+    plate(18.057, 3.843, s * 0.484, 0.022, 0.309, 0.024, black)
+    for (const y of [3.736, 3.947]) stud(18.06, y, s * 0.643)
+  }
+  for (const y of [3.702, 3.98]) plate(17.97, y, 0, 0.202, 0.034, 0.967, black)
+  // Continue the guard around the working face. Keep the middle clear of
+  // the hanging tools and carry the weight back to both corner posts.
+  rod(
+    [
+      [17.986, 4.602, -0.852],
+      [17.986, 4.602, 0.852],
+    ],
+    0.019,
+    iron
+  )
+  plate(17.864, 4.407, 0, 0.042, 0.116, 1.43, iron)
+  for (const z of [-0.59, -0.29, 0, 0.29, 0.59]) stud(17.897, 4.407, z)
+  for (const s of [-1, 1]) {
+    rod(
+      [
+        [17.819, 4.602, 0.899 * s],
+        [17.93, 4.602, 0.899 * s],
+        [17.986, 4.602, 0.846 * s],
+      ],
+      0.019,
+      iron
+    )
+    plate(17.858, 4.11, 0.735 * s, 0.042, 1.13, 0.069, black)
+    for (const y of [3.658, 4.064, 4.54]) stud(17.886, y, 0.735 * s)
+    rod(
+      [
+        [17.846, 4.602, s * 0.735],
+        [17.995, 4.602, s * 0.735],
+      ],
+      0.023,
+      iron
+    )
+    loop(17.986, 4.602, s * 0.735, 0.026, 0.009, black)
+    // The front pair of slung trays leave the long implements between them.
+    const z = s * 0.446
+    for (const y of [4.237, 4.372]) {
+      plate(18.038, y, z, 0.256, 0.012, 0.34, black)
+      for (const t of [-1, 1]) {
+        plate(18.038 + 0.121 * t, y + 0.019, z, 0.014, 0.041, 0.34, iron)
+        plate(18.038, y + 0.019, z + 0.164 * t, 0.23, 0.041, 0.012, iron)
+      }
+    }
+    for (const t of [-1, 1]) {
+      const Z = z + t * 0.133
+      plate(18.169, 4.319, Z, 0.011, 0.16, 0.026, black)
+      rod(
+        [
+          [18.168, 4.389, Z],
+          [18.106, 4.42, Z],
+          [18.006, 4.604, Z],
+          [17.986, 4.628, Z],
+          [17.962, 4.598, Z],
+        ],
+        0.009,
+        black
+      )
+      for (const y of [4.25, 4.388]) add(new T.SphereGeometry(0.009, 8, 6).translate(18.174, y, Z), iron)
+    }
+    loop(17.912, 4.402, s * 0.688, 0.047, 0.009, black, 'x')
+    plate(17.89, 4.448, s * 0.688, 0.059, 0.033, 0.043, black)
+  }
+  // Long implements hang from the guard clear of the spit below.
+  for (const s of [-1, 1]) {
+    const z = s * 0.093
+    rod(
+      [
+        [17.96, 4.585, z],
+        [17.982, 4.633, z],
+        [18.012, 4.614, z],
+        [18.015, 4.565, z],
+        [18.015, 4.267, z],
+      ],
+      0.009,
+      iron
+    )
+    plate(18.015, 4.249, z, 0.014, 0.071, 0.048, iron)
+    if (s < 0) for (const i of [-1, 0, 1]) plate(18.015, 4.2, z + i * 0.02, 0.009, 0.04, 0.006, iron)
+    else plate(18.015, 4.211, z, 0.013, 0.056, 0.068, iron)
+  }
+  // Partial fire door, set clear of the grate with two hinge knuckles.
+  plate(17.958, 3.84, -0.311, 0.024, 0.23, 0.358, iron)
+  for (const y of [3.762, 3.92]) plate(17.979, y, -0.466, 0.035, 0.043, 0.105, black)
+  // Offset the cylinder to clear the flare of the flue at x=17.8.
+  const cx = 17.913,
+    cy = 4.897
+  add(new T.CylinderGeometry(0.123, 0.123, 1.41, 48).rotateX(Math.PI / 2).translate(cx, cy, 0), copper)
+  for (const s of [-1, 1]) {
+    plate(cx - 0.026, 4.758, s * 0.498, 0.151, 0.128, 0.063, black)
+    loop(cx, cy, s * 0.498, 0.124, 0.009, iron)
+    loop(cx, cy, s * 0.695, 0.12, 0.009, copper)
+    add(new T.SphereGeometry(0.119, 28, 12).scale(1, 1, 0.29).translate(cx, cy, s * 0.703), copper)
+    // The return narrows through the bend into a rolled, open mouth.
+    const bend = new T.CatmullRomCurve3([
+      V(cx, cy, s * 0.729),
+      V(cx, cy + 0.006, s * 0.775),
+      V(cx, cy - 0.016, s * 0.819),
+      V(cx, cy - 0.082, s * 0.853),
+      V(cx, cy - 0.111, s * 0.889),
+    ])
+    const tube = new T.TubeGeometry(bend, 16, 0.021, 14)
+    const attr = tube.attributes.position
+    const point = V()
+    for (let i = 0; i <= 16; i++) {
+      const center = bend.getPointAt(i / 16)
+      for (let j = 0; j <= 14; j++) {
+        const idx = i * 15 + j
+        point.fromBufferAttribute(attr, idx).lerp(center, (0.25 * i) / 16)
+        attr.setXYZ(idx, point.x, point.y, point.z)
+      }
+    }
+    add(tube, copper)
+    const lip = bend.getPointAt(1),
+      axis = bend.getTangentAt(1)
+    const angle = new T.Quaternion().setFromUnitVectors(V(0, 0, 1), axis)
+    add(new T.TorusGeometry(0.0155, 0.0023, 6, 14).applyQuaternion(angle).translate(...lip.toArray()), copper)
+    const inside = lip.clone().addScaledVector(axis, -0.01)
+    add(new T.CircleGeometry(0.016, 14).applyQuaternion(angle).translate(...inside.toArray()), black)
+  }
+  // Inlet on one end only, as seen from the working corner.
+  turn(
+    cx,
+    cy,
+    0.602,
+    [
+      [0.021, 0.114],
+      [0.021, 0.157],
+      [0.069, 0.249],
+      [0.071, 0.254],
+      [0.064, 0.254],
+      [0.016, 0.159],
+      [0.016, 0.114],
+    ],
+    copper,
+    'metal',
+    28
+  )
+  loop(cx, cy + 0.254, 0.602, 0.068, 0.004, copper, 'y')
+  // Ferrules join the offset ladle bowls to their shanks and the overhead rail.
+  for (const start of [-0.6, 0.15])
+    for (const offset of [0, 0.12, 0.25, 0.36]) {
+      const z = -(start + offset)
+      rod(
+        [
+          [18.25, 5.333, z],
+          [18.25, 5.363, z],
+        ],
+        0.008,
+        iron
+      )
+      rod(
+        [
+          [18.25, 5.019, z],
+          [18.246, 4.998, z],
+          [18.224, 4.973, z],
+        ],
+        0.008,
+        iron
+      )
+    }
   // Lift-out ash tray and hammered rivets.
   box(17.949, 3.57, 0, 0.258, 0.035, 1.287, iron, 'metal')
+  plate(18.078, 3.614, 0, 0.024, 0.102, 1.293, black)
+  for (const z of [-0.58, -0.29, 0.29, 0.58]) stud(18.09, 3.618, z)
+  rod(
+    [
+      [18.086, 3.62, -0.105],
+      [18.139, 3.62, -0.093],
+      [18.139, 3.62, 0.093],
+      [18.086, 3.62, 0.105],
+    ],
+    0.012,
+    iron
+  )
   for (let i = 0; i < 13; i++) {
     const z = -0.6 + 0.1 * i
-    for (const y of [3.638, 4.592]) add(new T.SphereGeometry(0.014, 12, 8).translate(17.878, y, z), steel)
+    add(new T.SphereGeometry(0.014, 12, 8).translate(17.856, 3.638, z), iron)
   }
 }
 export function passageWorks(body, node, M, deckY, guns) {
@@ -632,19 +1042,19 @@ export function passageWorks(body, node, M, deckY, guns) {
     const z = -0.249 + 0.019 * s
     rod(
       [
-        [-15.833, -0.684, z],
-        [-15.76, -0.684, -0.249],
-        [-15.693, -0.684, -0.249 + 0.008 * s],
-        [-15.666, -0.681, -0.249 + 0.003 * s],
+        [-15.833, -0.701, z],
+        [-15.76, -0.701, -0.249],
+        [-15.693, -0.701, -0.249 + 0.008 * s],
+        [-15.666, -0.698, -0.249 + 0.003 * s],
       ],
       0.004,
       steel
     )
-    loop(-15.851, -0.684, z, 0.018, 0.003, steel, 'y')
+    loop(-15.851, -0.701, z, 0.018, 0.003, steel, 'y')
   }
   turn(
     -15.759,
-    -0.686,
+    -0.705,
     -0.249,
     [
       [0.004, 0],
@@ -655,6 +1065,12 @@ export function passageWorks(body, node, M, deckY, guns) {
   )
   install(store, 'Sick berth', [-14.5, -0.9, 0], 24)
   const shop = kit(0.152)
+  stats.curls = benchTools(
+    shop,
+    timber,
+    node.Static_inside.children.find((o) => o.material === M.paint).geometry,
+    deckY
+  )
   tools(shop)
   fixtures.push(region(-1.4, 6.54, 3.765, 1.89, 0.896, 0.125))
   for (const s of [-1, 1]) fixtures.push(region(-1.405 + s * 0.912, 6.54, 3.55, 0.064, 0.897, 0.378))
@@ -735,10 +1151,22 @@ export function passageWorks(body, node, M, deckY, guns) {
   }
   fit(drawer, 'tool drawer', [cx, 5.911, 3.239], 'slide', -0.322, region(0, 0, 0.174, 0.597, 0.114, 0.436))
   install(shop, 'Joinery', [-1.4, 6.4, 3.5], 29)
-  // Replace the simple conical bowls on the two galley tables.
+  // Replace the grate and the simple conical bowls on the two galley tables.
+  stats.oldBars = 0
   let count = 0
   replaceParts(metal, components(metal), (b) => {
     const [x, y, z] = b.mid
+    // The six old grate bars protrude through the face above the new firebox.
+    if (
+      near(x, 17.87) &&
+      near(y, 3.974) &&
+      Math.abs(z) < 0.56 &&
+      near(b.size[1], 0.6) &&
+      near(b.size[2], 0.03)
+    ) {
+      stats.oldBars++
+      return true
+    }
     if (near(Math.abs(z), 3.1) && near(y, 4.292) && near(b.size[0], 0.26) && within(x, 18.97, 19.72)) {
       count++
       return true

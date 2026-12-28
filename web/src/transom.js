@@ -1,8 +1,8 @@
 import * as T from 'three/webgpu'
 import { components, replaceParts } from './components.js'
 const V = (...xyz) => new T.Vector3(...xyz)
-const buff = [0.585, 0.344, 0.173],
-  shade = [0.277, 0.133, 0.054],
+const buff = [0.464, 0.252, 0.119],
+  shade = [0.166, 0.084, 0.033],
   edge = [0.756, 0.487, 0.264],
   ink = [0.014, 0.012, 0.012]
 const brass = [0.52, 0.29, 0.084]
@@ -29,6 +29,17 @@ const spindle = [
   [0.93, 0.041],
   [1, 0.041],
 ]
+// The window cornice has about five times the camber of the taffrail.
+// Fit the lower and upper tongues independently into the two rails.
+// Coordinates measured from the exported centre, quarter and end sections.
+export function counterFascia(t, depth, lift) {
+  const z = (t - 0.5) * 9.82,
+    q = z * z
+  const sill = V(-32.765 + 0.02042 * q, 11.41 - 0.00234 * q, z)
+  const cap = V(-32.772 + 0.00417 * q, 11.681 - 0.00331 * q, z)
+  return sill.lerp(cap, lift).add(V(-depth, 0, 0))
+}
+
 // The production hull is the datum. The survey supplied proportions and spacing only.
 export function transom(node, M, kit, stats) {
   const { add, line, rod, turn, ball } = kit
@@ -82,6 +93,8 @@ export function transom(node, M, kit, stats) {
       'paint',
       n
     )
+  profile(counterFascia, 0, 1, 0, -0.165, ink)
+  curve(counterFascia, 0.009, 0.62, 0.014, shade)
   // The stock transom had forty-six faceted posts on each tier. The two
   // balustrades in 132088287 each read as about nine turns per light.
   for (const y of [7.55, 9.68]) {
@@ -234,11 +247,12 @@ export function transom(node, M, kit, stats) {
     for (const side of [-1, 1]) {
       const base = side * (h + 0.079)
       profile(follow, base - 0.057, base + 0.057, 0.119, -0.044, buff)
-      curve(follow, 0.12, base - side * 0.038, 0.014, shade)
-      curve(follow, 0.124, base + side * 0.018, 0.02, edge)
+      // A projecting bead catches the sky above a recessed, shaded return.
+      curve(follow, 0.12, base - 0.039, 0.017, shade)
+      curve(follow, 0.13, base + 0.021, 0.023, edge)
       curve(follow, 0.106, base + side * 0.066, 0.012, buff)
       // Recessed blocks and a fine return along the long rails.
-      profile(follow, side * (h + 0.225) - 0.026, side * (h + 0.225) + 0.026, 0.093, -0.095, buff)
+      profile(follow, side * (h + 0.225) - 0.026, side * (h + 0.225) + 0.026, 0.093, -0.095, shade)
     }
     const spacing = (span - 0.51) / 4
     for (let i = -4; i <= 4; i++) {

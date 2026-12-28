@@ -3,18 +3,35 @@ async function prepare(ship,T,opt,catalog,meta){
  await opt.ready
  const V=()=>new T.Vector3(),m=new T.Matrix4(),v=V(),n=V(),a=V(),b=V(),c=V()
  const bins=new Map(),done=new Set(),collision=[]
+ // An 18 mm simplification allowance can remove the entire mug handle
+ // or flatten a brass hinge. Identify handhelds before splitting into cells.
+ const handhelds=new Set()
+ for(const {group} of ship.desk.props) group.traverse(o=>{if(o.isMesh)handhelds.add(o)})
  const {J,sails,lids,guns}=ship
  for(const [x0,x1,y0,y1,z0,z1,fixture] of [[-2.7,-.15,5.1,7.2,2.25,4.1,ship.passage],[-16.1,-12.7,-1.68,-.53,-5,5,ship.passage],[-15.16,-13.3,-.64,.18,-5,5,ship.yard.press]]){
    for(let i=Math.floor((x0+33)*16);i<(x1+33)*16;i++)for(let j=Math.floor((y0+6.75)*16);j<(y1+6.75)*16;j++)for(let k=Math.floor((z0+8)*16);k<(z1+8)*16;k++)
      if(fixture.contains((i+.5)/16-33,(j+.5)/16-6.75,(k+.5)/16-8))collision.push((j*256+k)*1088+i)
  }
  const kinds=['paint','wood','deck','metal','cloth','gold','carved','hull','lamp','flame','glass','grating','canvas','copper','ink','ensign','admiral']
- const header={kinds,collision,parts:[],sails:{},guns:[],lids:[],lights:[]}
+ const header={kinds,collision,parts:[],sails:{},guns:[],lids:[],lights:[],prints:[],vessels:ship.lightwork.vesselProfiles}
+ // Small sheets need sub-millimetre precision. Sample the fitted surfaces
+ // before mesh reduction, preserving the camber, gutter and page artwork.
+ function printGrid(o,key){
+   const {widthSegments:w,heightSegments:h}=o.geometry.parameters
+   const p=o.geometry.attributes.position
+   const nx=Math.min(w,12),ny=Math.min(h,8),grid=[]
+   for(let j=0;j<=ny;j++)for(let i=0;i<=nx;i++){
+     const k=Math.round(j*h/ny)*(w+1)+Math.round(i*w/nx)
+     v.fromBufferAttribute(p,k).applyMatrix4(o.matrixWorld)
+     grid.push(Math.round(v.x*10000),Math.round(v.y*10000),Math.round(v.z*10000))
+   }
+   header.prints.push([key,nx,ny,grid])
+ }
  // Transparent architecture is a separate pass in Walk, with no decimation.
  for(const o of catalog)if(['Gallery lights','Cabin lights'].includes(o.name)){
    header.lights.push(...Array.from(o.geometry.attributes.position.array,v=>Math.round(v*10000)/10000))
  }
- if(header.lights.length!==83*18)throw Error('Incomplete glazing export')
+ if(header.lights.length!==75*18)throw Error('Incomplete glazing export')
  for(const [name,s] of Object.entries(sails)){
     const {b,area,centre,axis,tackV,ang0}=s
     header.sails[name]={b,area,centre:centre.toArray(),axis:axis?.toArray(),tackV:tackV?.toArray(),ang0}
@@ -55,6 +72,8 @@ async function prepare(ship,T,opt,catalog,meta){
      if(light){sky*=light[0];lamp+=light[1]}
      if(kind==='canvas')rgb=[.95,.887,.745]
      if(kind==='glass')rgb=[.57,.69,.73]
+     const dye=g.attributes.drink
+     if(dye)rgb=[dye.getX(j),dye.getY(j),dye.getZ(j)].map(Math.sqrt)
      if(kind==='lamp'||kind==='flame')rgb=[1,.73,.28]
      part.col.push(damp(rgb[0]),damp(rgb[1]),damp(rgb[2]),damp(sky))
      const cloth=kind==='canvas'||kind==='ensign'||kind==='admiral'
@@ -75,10 +94,44 @@ async function prepare(ship,T,opt,catalog,meta){
       put(idx[i],part);put(idx[i+1],part);put(idx[i+2],part)
    }
  }
+ const apertures=[]
+ for(let j=0;j<header.lights.length;j+=18){
+   const bounds=new T.Box3()
+   for(let i=j;i<j+18;i+=3)bounds.expandByPoint(v.fromArray(header.lights,i))
+   apertures.push(bounds.expandByScalar(.15))
+ }
+ // Simplification across the raked return windows can turn two narrow
+ // muntins into a triangle across the glass. Pin their boundary in both
+ // detail levels. The first pass may still be in local coordinates.
+ function simplify(idx,p,target,error,world,protect){
+   const flags=['Prune','Permissive','ErrorAbsolute']
+   if(protect){
+     const lock=new Uint8Array(p.length/3)
+     let count=0
+     for(let j=0;j<lock.length;j++){
+       v.fromArray(p,j*3)
+       if(world)v.applyMatrix4(world)
+       const cabin=v.y>6.25&&v.y<7.7&&(
+         (Math.abs(v.x+25.2)<.23&&Math.abs(v.z-4.05)<.23)||
+         (Math.abs(v.x+23)<.37&&Math.abs(Math.abs(v.z)-2.8)<.72)||
+         (Math.abs(v.x+21.5)<1.94&&Math.abs(v.z)<1.45&&v.y>6.26&&v.y<7.52))
+       const grille=v.y>-.55&&v.y<.13&&v.x< -13.21&&v.x> -20.25&&Math.abs(Math.abs(v.z)-2.55)<.131
+       if(grille||cabin||(v.y>5&&v.y<12.5&&(v.x< -16||v.x>25)&&apertures.some(box=>box.containsPoint(v)))){
+         lock[j]=1
+         count++
+       }
+     }
+     if(count)return opt.simplifyWithAttributes(idx,p,3,new Float32Array(),0,[],lock,target,error,['Permissive','ErrorAbsolute'])
+   }
+   return opt.simplify(idx,p,3,target,error,flags)
+ }
  let input=0
  for(const o of catalog){
+   // A second reduction of the detailed casks cuts through their hoops.
+   // Bake the closed radial mesh once, before visibility culling.
+   if(o.userData.cooperage)o.visible=o.userData.cooperage==='far'
    const [name,parent,surface,layer,visible,t,count,attrs]=meta(o)
-   if(layer!==1||!visible||!t||name==='Visibility bounds'||o===ship.ropes||o.geometry.isInstancedBufferGeometry||o.material.colorWrite===false)continue
+   if(name==='Moving truck contacts'||layer!==1||!visible||!t||name==='Visibility bounds'||o===ship.ropes||o.geometry.isInstancedBufferGeometry||o.material.colorWrite===false)continue
    let q=o,rootTag=''
    while(q){
      if(!q.visible)break
@@ -91,6 +144,14 @@ async function prepare(ship,T,opt,catalog,meta){
    let tag=rootTag,kind=surface.replace(/I$/,'')
    if(name.startsWith('Sail_')){tag='sail/'+name.slice(5);kind='canvas'}
    if(name==='ensign'||name==='admiral'){tag='flag/'+name;kind=name}
+   const print=o.material.userData.print
+   if(print!==undefined&&o.geometry.parameters?.widthSegments<=60){
+     printGrid(o,print)
+     continue
+   }
+   if(attr.drink)kind='paint'
+   const fine=handhelds.has(o)
+   if(fine&&!kind&&o.material.metalness>.3)kind='metal'
    if(!kind){
      if(attr.source)kind='flame'
      else if(attr.tint||o.material.transparent)continue
@@ -100,7 +161,7 @@ async function prepare(ship,T,opt,catalog,meta){
    if(gunGroups.has(o))tag=gunGroups.get(o)
    else if(lidGroups.has(o))tag=lidGroups.get(o)
    else if(count&&surface.endsWith('I')&&['woodI','metalI'].includes(surface)&&count<100&&catalog.some(it=>it.geometry===g&&it.name==='Ordnance shadows'))continue
-   else if(count&&surface.endsWith('I')&&ship.guns.some(gun=>gun.ms.some(it=>it.count===count))&&['metalI','woodI'].includes(surface))continue
+   else if(!o.userData.cooperage&&count&&surface.endsWith('I')&&ship.guns.some(gun=>gun.ms.some(it=>it.count===count))&&['metalI','woodI'].includes(surface))continue
    if(tag.startsWith('gun/')&&done.has(tag+kind))continue
    done.add(tag+kind)
    const p=attr.position
@@ -108,9 +169,9 @@ async function prepare(ship,T,opt,catalog,meta){
    const staticLevel=parent==='Static_inside'||parent==='Static_outside'||name.startsWith('Section ')&&!!g.attributes.position.normalized
    const shell=['deck','hull'].includes(kind)
    const simple=name.startsWith('Turns ' )?.12:kind==='canvas'?.17:tag.startsWith('gun/')?.65:staticLevel?.44:shell?.65:kind==='ink'?.2:.105
-   if(idx.length>180&&!name.match(/^(ensign|admiral)$/)){
-     const error=shell?.004:kind==='canvas'?.043:staticLevel?.012:kind==='cloth'?.024:.018
-     const [next]=opt.simplify(idx,p.array,3,3*Math.floor(idx.length*simple/3),error,['Prune','Permissive','ErrorAbsolute'])
+   if(!o.userData.cooperage&&idx.length>180&&!name.match(/^(ensign|admiral)$/)){
+     const error=fine?.0012:shell?.004:kind==='canvas'?.043:staticLevel?.012:kind==='cloth'?.024:.018
+     const [next]=simplify(idx,p.array,3*Math.floor(idx.length*simple/3),error,o.matrixWorld,['paint','cloth','wood'].includes(kind)&&!count)
      if(next.length)idx=next
    }
    input+=t
@@ -132,7 +193,7 @@ async function prepare(ship,T,opt,catalog,meta){
     const tri=new Uint32Array(idx)
     let low=new Uint32Array()
     if(id.startsWith('cell/')&&idx.length>5000){
-       const [next]=opt.simplify(tri,new Float32Array(p),3,3*Math.floor(idx.length*.32/3),.055,['Prune','Permissive','ErrorAbsolute'])
+       const [next]=simplify(tri,new Float32Array(p),3*Math.floor(idx.length*.32/3),.055,null,true)
        if(next.length&&next.length<idx.length*.78)low=next
     }
     const num=p.length/3
@@ -144,9 +205,11 @@ async function prepare(ship,T,opt,catalog,meta){
  }
  const attrs=ship.ropes.geometry.attributes
  const rope=[]
- for(let i=0;i<attrs.rP.count;i++){
+ // The portable runtime lays the loose fall after decoding the moving lines.
+ for(let i=0;i<ship.guns[0].first+52*ship.guns.length;i++){
    const {rP:P,rQ:Q,rX:X,rY:Y}=attrs
-   if(P.getW(i)<.009||Y.getX(i)>=60||Y.getY(i)>=60)continue
+   // Preserve the diamond mesh between hammock cranes even at portable quality.
+   if((P.getW(i)<.009&&Y.getZ(i)!==2)||Y.getX(i)>=60||Y.getY(i)>=60)continue
    rope.push(...P.array.subarray(i*4,i*4+4),...Q.array.subarray(i*4,i*4+4),X.getX(i),X.getY(i),Y.getX(i),Y.getY(i),Y.getZ(i))
  }
  header.ropes=rope.length/13

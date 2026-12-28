@@ -27,7 +27,7 @@ function components(geo, accept = () => true) {
   const faces = []
   for (let j = 0; j < indices.length; j += 3) {
     const i = indices[j]
-    if (!accept(c.getX(i), c.getY(i), c.getZ(i))) continue
+    if (!accept(c.getX(i), c.getY(i), c.getZ(i), i)) continue
     const a = vertex(i),
       b = vertex(indices[j + 1]),
       d = vertex(indices[j + 2])
