@@ -122,7 +122,7 @@ Work in this order. Each phase ends on both renderers or records why portable wa
 - Done: local exposure, by a simpler route than the bilateral grid below. Below decks the sea and sky are drawn darker by three quarters of the indoor exposure gain (`S.eye` in [sky.js](../web/src/sky.js)). It costs nothing and cannot halo. It does not hold back sunlit timber seen through a port or the sun patch on the deck.
 - Result: the sea through the entry port gained little colour, 0.25 to 0.28 against 0.47 from outside at a 15° sun behind the camera. Most of the pallor is the grazing view toward the horizon, which exposure cannot change.
 - Done: the fixed floors. Four terms in [ship.js](../web/src/ship.js) kept 32 to 48% of a battery's daylight with every lid shut. They now share one value, `SHUT`, at 14%, for light down the hatchways. That figure is a judgement. The open-port view is unchanged. A fifth term that keeps the central aisle lit under the boat deck was left alone.
-- Checked: the ship's sun and sky light. The sun lamp takes the atmosphere's sun colour and the surroundings are the sky itself, so both are on the model's scale by construction. One difference remains. Below about 30° the ship's sun is tinted warmer by hand in [main.js](../web/src/main.js), up to 29% more red and 45% less blue. The sea's sun is not. The atmosphere already reddens the low sun, so this counts it twice. Left for the maintainer, because it is a deliberate look.
+- Checked: the ship's sun and sky light. The sun lamp takes the atmosphere's sun colour and the surroundings are the sky itself, so both are on the model's scale by construction. Below about 30° the ship's sun was also tinted warmer by hand in [main.js](../web/src/main.js), up to 29% more red and 45% less blue, while the sea's sun was not. The atmosphere already reddens the low sun, so the tint counted it twice. It is removed.
 - Not done: exposure from EV100 and any change to the portable renderer.
 
 **Research for this phase.** [atmos.js](../web/src/atmos.js) already follows Hillaire 2020 on the CPU, so the model stays. The work is to check it and put its output on one scale.
@@ -161,7 +161,10 @@ Work in this order. Each phase ends on both renderers or records why portable wa
 - [wind.js](../web/src/wind.js) defines the gust field as two sizes of smooth cells, 400 by 200 m and 80 by 40 m, carried downwind at the mean wind speed. The factor spans 0.78 to 1.22, the range of the sine waves it replaces, so the ship's handling is not changed. The planned 0.65 to 1.35 was not tried under sail, and the sailing trials do not exercise gusts. It is computed from integers, not a texture, because the sea material has no texture slots to spare, and the shader repeats the same arithmetic.
 - The simulation samples the field at the ship in place of its three sine waves. Sail force, apparent wind, flags, the wind readout and the sound of gusts already followed that one value, so they now follow the field.
 - The water adds or removes ripple slope under each gust by the Cox and Munk rate. In light wind this shows as faint bands. The strength has not been compared with and without, so treat the look as unproven.
-- Not done: direction wobble in the field, local whitecap thresholds, per-mast sampling with height, the wind shadow behind hull and sails, and the storm's own gust formula in [tempest.js](../web/src/tempest.js).
+- The water to leeward of the ship is sheltered: 70% of the wind is taken just behind her and it returns over about 90 m. Both figures are set by eye.
+- Measured with the ripple term on and off, the gusts and the lee patch change the frame by one or two levels in 255 from deck height and less from above. They are physically scaled and nearly invisible. Real cat's paws show because ripples vanish altogether in a lull below about 3 m/s, which this linear rate does not model.
+- Presets now show an established sea at once. Moving a slider still grows or decays the sea over up to 40 seconds.
+- Not done: direction wobble in the field, local whitecap thresholds, per-mast sampling with height, the wind shadow on the sails themselves, and the storm's own gust formula in [tempest.js](../web/src/tempest.js).
 
 ### 5. Foam and whitecaps
 
@@ -249,12 +252,33 @@ Heights already sit near the targets from 13 to 31 knots. Three faults show in t
 - Sun or sky terms unoccluded near the hull make the water glow under the ship.
 - Motorboat foam behind a sailing hull.
 
-## Decisions for the maintainer
+## Known issues
 
-1. **Order.** The plan lights the sea (phases 2 and 3) before wind and wakes because it fixes the most visible fault with the least new machinery. Wind first is the alternative if sailing feel matters more than stills.
-2. **Fourth cascade.** A patch near 1 km gives swell room and hides tiling from the masthead, at a cost in FFT time.
-3. **Sea state versus sailability.** Physically developed seas above force 6 are larger than the viewer allows today. Choose fetch-limited presets or relax the motion limits in the sea trials.
-4. **Atmosphere.** Extend the existing tables, or port a published sky model. A package exists for three.js but is marked work in progress and would be a new dependency.
+- **Wake foam has texture hotspots.** Seen from above, the wake astern and the foam patches near it show bright blotches where the foam texture repeats at one scale, instead of an even lace that thins with age. Reported by the maintainer from the overhead view. The cause is not confirmed. The wake still uses its own stacked noise lookups, which phase 5 is meant to replace, and the sharper foam onset in this branch may make the blotches read more strongly.
+- **Gusts and the lee patch barely show on the water.** See phase 4.
+- **A paused view shows few whitecaps.** See phase 5.
+
+## Decisions taken
+
+The maintainer asked for these to be settled toward realism.
+
+1. **Order.** Light first, then wind and foam. Done in that order.
+2. **Fourth cascade.** Not added. Three patches hold the Beaufort heights and the ship's motion, and tiling has not shown in the captures.
+3. **Sea state versus sailability.** The fetch-limited spectrum stays. Its wave heights already follow the Beaufort table up to force 8, and the sailing trials pass with them. The worst case is a 14.5° roll lying beam-on in a 38 kn gale, inside the 25° limit.
+4. **Atmosphere.** The existing model stays, with a sea-air aerosol load that matches measured daylight.
+5. **Low-sun tint.** Removed from the ship, so she and the sea take the same sunlight.
+6. **Gust range.** 0.78 to 1.22, as before. The wider range was not tried under sail.
+
+## Where this stands
+
+Phases 0 to 2 are done on desktop. Phases 3 to 5 are done in part, as each section records. Still to do:
+
+- **Phase 3:** exposure from the atmosphere's total light, and the bilateral-grid local exposure if the per-surface version proves too weak.
+- **Phase 4:** the items listed there, and a non-linear ripple response so that lulls read on the water.
+- **Phase 5:** foam streaks along the wind, spindrift, and wake foam on the same system.
+- **Phase 6:** not started.
+- **Phase 7:** not started. The portable renderer still has no open sea.
+- The shader cost of the glints and gust cells has not been measured.
 
 ## Sources
 

@@ -132,7 +132,7 @@ export class UI {
       (b) =>
         (b.onclick = () => {
           setWeather(b.dataset.w, fillRange)
-          w()
+          A.weather(readWeather(), true)
           this.labels()
           this.say(b.textContent)
         })

@@ -625,7 +625,8 @@ async function boot() {
       W.sail.value = rig ? 1 : 0
       app.cutOn = side !== 0 || l < 7
     },
-    weather(w) {
+    // A preset names a sea that already exists. Sliders change the wind over one.
+    weather(w, established = false) {
       const ch = w.wind * 0.5144 !== spec.U || w.swell !== spec.swell || w.dir !== app.wd
       sim.windKn = w.wind
       app.wd = w.dir
@@ -633,7 +634,10 @@ async function boot() {
       spec.U = w.wind * 0.5144
       spec.dir = sim.windDir
       spec.swell = w.swell
-      if (ch) spDirty = performance.now() + 60
+      if (ch) {
+        spDirty = performance.now() + 60
+        spEstablished ||= established
+      }
       const relight = app.w?.time !== w.time || app.w?.cloud !== w.cloud || app.w?.sunOffset !== w.sunOffset
       stormLight.value =
         THREE.MathUtils.smoothstep(w.wind, 31, 38) * THREE.MathUtils.smoothstep(w.cloud, 1.65, 2)
@@ -647,8 +651,9 @@ async function boot() {
         w.cloud,
         (13 + (w.sunOffset ?? 0) + 180 * THREE.MathUtils.clamp(h, 0, 1)) * D
       )
-      const warmth = (1 - THREE.MathUtils.smoothstep(S.light.value.y, 0.14, 0.52)) * S.day.value
-      sunTint.set(1 + 0.29 * warmth, 1 - 0.09 * warmth, 1 - 0.45 * warmth)
+      // The atmosphere already reddens the low sun. The ship takes that colour
+      // unaltered, as the sea does.
+      sunTint.set(1, 1, 1)
       if (Clouds.renderer && relight) Clouds.relight = true
       expoWant = Math.min(5.2, 1.06 * Math.pow(0.62 / Math.max(0.001, light), 0.62))
       if (!exposure) exposure = expoWant
@@ -687,7 +692,8 @@ async function boot() {
     capW = 0,
     flash = 0,
     shake = 0,
-    spDirty = 0
+    spDirty = 0,
+    spEstablished = false
   const wv = V(0, 0, 0)
   const size = () => {
     meter.fit()
@@ -1198,8 +1204,9 @@ async function boot() {
     if (spDirty && now > spDirty) {
       // A paused or fixed-step view shows the established sea at once.
       // Under way, the waves grow or decay toward the new wind.
-      rebuild(app.paused || !!app.fixed || qa.size > 0)
+      rebuild(app.paused || !!app.fixed || qa.size > 0 || spEstablished)
       spDirty = 0
+      spEstablished = false
     }
     settle(run)
     if (run) {

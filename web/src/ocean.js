@@ -53,6 +53,10 @@ import {
 } from 'three/tsl'
 import { S, rigSun, skyColor, cloudShade } from './sky.js'
 import { CELLS } from './wind.js'
+// How much of the wind the ship takes from the water in her lee, and the
+// distance in metres over which it returns.
+const LEE_DEPTH = 0.7,
+  LEE_LENGTH = 90
 // Integer mixing shared by the gust cells and the sun glints.
 const mixBits = (v0) => {
   const v1 = v0.bitXor(v0.shiftRight(16)).mul(uint(0x7feb352d)),
@@ -923,7 +927,18 @@ export function makeOcean() {
             .mul(swing)
         )
       })
-      return factor
+      // The hull and sails shelter the water to leeward. The calm patch is as
+      // wide as the ship looks from upwind and fades over a few ship lengths.
+      // Its depth and length are set by eye. No measurement covers a
+      // square-rigger.
+      const downwind = normalize(W.shipInv.mul(vec4(W.wind.x, 0, W.wind.y, 0)).xz),
+        behind = dot(loc.xz, downwind),
+        aside = abs(dot(loc.xz, vec2(downwind.y.negate(), downwind.x))),
+        breadth = abs(downwind.y).mul(30).add(abs(downwind.x).mul(8)),
+        lee = smoothstep(0, 8, behind)
+          .mul(exp(behind.max(0).div(-LEE_LENGTH)))
+          .mul(smoothstep(breadth.add(12), breadth.mul(0.5), aside))
+      return factor.mul(lee.mul(-LEE_DEPTH).add(1))
     })()
     const Nn = normalize(vec3(s.x.negate(), 1, s.y.negate())).toVar(),
       nv = max(dot(Nn, V), 0.03),
