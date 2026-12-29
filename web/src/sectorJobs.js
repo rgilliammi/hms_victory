@@ -19,10 +19,17 @@ function run(worker, attributes, leads) {
     }
     // Keep the original until success. A missing worker asset or a blocked
     // module worker must never leave detached buffers in the viewer.
-    const copy = {}
-    for (const [k, { array, itemSize }] of Object.entries(attributes)) copy[k] = { array, itemSize }
     try {
-      worker.postMessage({ attributes: copy, leads })
+      // Transfer dedicated typed-array copies. Structured cloning the full
+      // workshop streams also deserializes hundreds of MB on the other end.
+      const copy = {},
+        transfer = []
+      for (const [k, { array, itemSize }] of Object.entries(attributes)) {
+        const data = array.slice()
+        copy[k] = { array: data, itemSize }
+        transfer.push(data.buffer)
+      }
+      worker.postMessage({ attributes: copy, leads }, transfer)
     } catch (error) {
       clearTimeout(timer)
       reject(error)

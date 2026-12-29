@@ -8,7 +8,7 @@ const ink = [0.011, 0.011, 0.013],
   light = [0.86, 0.534, 0.177],
   buff = [0.63, 0.348, 0.147],
   iron = [0.059, 0.048, 0.038]
-// Bucket shell triangles by station. Evaluate the lining and skin independently,
+// Bucket shell triangles by station and height. Evaluate the lining and skin independently,
 // preserving the actual cutouts at ports instead of fitting to a beam ellipse.
 export function shell(geo, bottom = -0.5) {
   const p = geo.attributes.position,
@@ -30,14 +30,22 @@ export function shell(geo, bottom = -0.5) {
       d = u * s - v * r
     if (Math.abs(d) < 1e-8) continue
     const tri = [x, y, z, s / d, -r / d, -v / d, u / d, p.getZ(b) - z, p.getZ(c) - z]
+    // Match the barycentric tolerance at a shared edge even if that edge is
+    // exactly on the boundary between rows.
+    const epsilon = (Math.abs(v) + Math.abs(s)) * 2e-6 + 1e-7
+    const row0 = Math.floor(2 * (y + Math.min(0, v, s) - epsilon))
+    const row1 = Math.floor(2 * (y + Math.max(0, v, s) + epsilon))
     for (let k = Math.floor(x + Math.min(0, u, r)); k <= Math.floor(x + Math.max(0, u, r)); k++) {
-      if (!bins.has(k)) bins.set(k, [])
-      bins.get(k).push(tri)
+      for (let row = row0; row <= row1; row++) {
+        const key = k * 128 + row
+        if (!bins.has(key)) bins.set(key, [])
+        bins.get(key).push(tri)
+      }
     }
   }
   return (x, y, side) => {
     let best = 0
-    for (const t of bins.get(Math.floor(x)) || []) {
+    for (const t of bins.get(Math.floor(x) * 128 + Math.floor(y * 2)) || []) {
       if (side * t[2] < 0) continue
       const a = x - t[0],
         b = y - t[1],

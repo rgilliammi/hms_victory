@@ -12,6 +12,37 @@ import { packField } from '../pack-fields.mjs'
 import { behindShell, canSeeHold, cargoHold } from '../src/hold.js'
 import { weld, splitSurface } from '../src/sectorData.js'
 import { prepareSurfaces } from '../src/sectorJobs.js'
+import { shell } from '../src/broadside.js'
+
+test('Port linings preserve the outermost face, station and row edges, and open gaps', () => {
+  // Two sides and two independently sloping layers on each side.
+  const positions = []
+  for (const side of [-1, 1])
+    for (const width of [2, 3])
+      for (const [lo, hi] of [
+        [-1.2, 1],
+        [1.5, 6.25],
+      ])
+        for (const [x, y] of [
+          [-3, lo],
+          [-3, hi],
+          [4, lo],
+          [4, lo],
+          [-3, hi],
+          [4, hi],
+        ])
+          positions.push(x, y, side * (width + 0.05 * x + 0.02 * y))
+  const g = new T.BufferGeometry()
+  g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+  g.setIndex(Array.from({ length: positions.length / 3 }, (_, i) => i))
+  const distance = shell(g, -2)
+  for (const side of [-1, 1])
+    for (const x of [-3, -1, 0, 0.25, 3, 4]) {
+      assert.equal(distance(x, 1.25, side), 0)
+      for (const y of [-1.2, -0.5, 0, 1, 1.5, 4, 6.25])
+        assert(Math.abs(distance(x, y, side) - (3 + 0.05 * x + 0.02 * y)) < 0.00001)
+    }
+})
 
 test('Sector welding preserves every corner including split UVs, dye, finish and normal seams', () => {
   const mesh = workshop().part('cloth', new T.BoxGeometry(1, 1, 1), [0.25, 0.32, 0.4])
@@ -35,7 +66,8 @@ test('A worker failure leaves all workshop buffers usable for inline completion'
     const report = {}
     let terminated = 0
     const result = await prepareSurfaces([{ parent: a }, { parent: b }], [], live, report, () => ({
-      postMessage() {
+      postMessage(payload, transfer) {
+        structuredClone(payload, { transfer })
         throw Error('No worker asset')
       },
       terminate() {
