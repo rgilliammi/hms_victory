@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { cameraFilter, mapCameras } from './camera-filter.mjs'
 
@@ -44,4 +45,20 @@ test('Recheck cameras carry their own lighting without depending on a gallery', 
     { source: { deck: 'MGD', sun: [0, 0, 0] } },
   ])
     assert.throws(() => mapCameras([{ ...shot, ...patch }]))
+})
+
+test('the fixed performance route keeps two probes per level and six exterior cameras', () => {
+  const rows = JSON.parse(readFileSync(new URL('./sailing-probes.json', import.meta.url), 'utf8'))
+  const shots = mapCameras(rows, true)
+  assert.equal(shots.length, 20)
+  for (const deck of ['POOP', 'QD', 'UGD', 'MGD', 'LGD', 'ORL', 'HOLD']) {
+    const points = shots.filter((p) => !p.exterior && p.source.deck === deck)
+    assert.deepEqual(
+      points.map((p) => p.name),
+      [deck + '_cluster', deck + '_outlier']
+    )
+    assert.notDeepEqual(points[0].pose, points[1].pose)
+    for (const p of points) assert.deepEqual(Object.keys(p).sort(), ['fov', 'name', 'pose', 'source'])
+  }
+  assert.equal(shots.filter((p) => p.exterior).length, 6)
 })

@@ -35,17 +35,22 @@ The entry column averages each trial's longest initial gap at that stop. The oth
 
 ### Reusing the performance map
 
-The small `probes.json` from `load-scan.mjs` or `sweep-review.mjs` includes poses and sun directions. Preserve the input alongside performance measurements. Replaying it does not require the old capture gallery. Set a path to that file, then use the same set across revisions.
+The checked-in `sailing-probes.json` preserves the 14 shipboard positions and light directions selected by the previous map, without machine timings. The mixed route adds six sea views. The two positions per level include a busy area and an outlier. For a fresh survey, substitute the `probes.json` from `load-scan.mjs` or `sweep-review.mjs` and preserve it with the measurements. Use the same input for both revisions.
 
 ```powershell
-$env:VICTORY_PROBES = $probeFile
+$env:VICTORY_PROBES = 'qa/sailing-probes.json'
 node qa/first-sail.mjs "$p/MapFirefox" firefox 1920 1080 180 standard
 node qa/first-sail.mjs "$p/MapChrome" chrome 1920 1080 180 standard
 node qa/lighting-run.mjs $p HighMap "." 3840 120 2 --mixed --live
+node qa/lighting-run.mjs $p ShadowTransfers "^(UGD_cluster|MGD_cluster|HOLD_outlier)$" 3840 520 1 --mixed --live --check-casters
 Remove-Item Env:VICTORY_PROBES
 ```
 
-The first two runs append each recorded eye position and six sea views to the ordinary route. They keep daylight advancing and exercise turning. The last command runs headless Chrome uncapped with the live animation loop and checks pose and lighting against the input. Report these throughput measurements separately. A list of probes samples the original map. Rebuild the map after geometry or navigation changes before making a claim about the whole ship.
+The first two runs append each recorded eye position and six sea views to the ordinary route. They keep daylight advancing and exercise turning. The HighMap command runs headless Chrome uncapped with the live animation loop and checks pose and lighting against the input. Report these throughput measurements separately. A list of probes samples the original map. Rebuild the map after geometry or navigation changes before making a claim about the whole ship.
+
+The final command exercises shadow updates as the ship rolls under daylight. Measure at rest relative to the hull, after the initial camera change. A single change to the visible set once rewrote more than two million indices in a frame. The check rejects rewrites over 262,144 indices or a test where the selection never changed. Inspect the largest update and how often it happens in the motion record. The test targets slow motion in the three named views. A sharp camera cut can legitimately invalidate most of a shadow.
+
+Only opaque sun proxies may reorder whole blocks. The camera keeps face order. The cluster tests reconstruct the uploaded indices from pending writes across skipped draws and compare the exact set and winding with the direct selector. Use the lossless image comparison below as a second check.
 
 ## Pinpointing a delay
 

@@ -500,7 +500,11 @@ export async function sectors(
   const submit = batchSectors(cells, report)
   const casters = sunMeshes
     .filter((o) => o.geometry.index.count >= 60000)
-    .map((mesh) => ({ mesh, full: mesh.geometry, select: clusterStream(mesh.geometry, 384) }))
+    .map((mesh) => ({
+      mesh,
+      full: mesh.geometry,
+      select: clusterStream(mesh.geometry, 384, { depthOnly: true }),
+    }))
   const volume = new T.Frustum(),
     sunDir = new T.Vector3()
   const budget = { remaining: 0, trim: true },

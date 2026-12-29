@@ -22,6 +22,9 @@ const watch = process.argv.includes('--watch')
 const still = !count
 const turn = process.argv.includes('--turn')
 const live = process.argv.includes('--live')
+const checkCasters = process.argv.includes('--check-casters')
+if (checkCasters && (!live || turn || count < 360))
+  throw Error('Check shadow updates on a fixed live view over at least 360 frames')
 if (live && still) throw Error('Live timing requires frames')
 if (turn && (still || count < 240)) throw Error('Use at least 240 frames per revolution')
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
@@ -490,6 +493,10 @@ try {
             turn,
             reverse: meta.reverse,
           })
+          if (checkCasters) {
+            const { frames, indices, peak } = trial.casterUpdates
+            console.log(key, 'shadow changes', frames, 'frames', indices, 'indices, peak', peak)
+          }
           if (turn) {
             save(key + '_turn.json', JSON.stringify(trial.trace))
             delete trial.trace
@@ -583,6 +590,13 @@ try {
         2
       )
     )
+    if (checkCasters) {
+      if (!results.some((r) => r.motion.casterUpdates.frames))
+        throw Error('No changing shadow selections in this test. Use the hold and battery probes.')
+      for (const { name, motion } of results)
+        if (motion.casterUpdates.peak > 262144)
+          throw Error('Shadow stream rewrite at ' + name + ' of ' + motion.casterUpdates.peak + ' indices')
+    }
   }
 } finally {
   await browser?.close()
