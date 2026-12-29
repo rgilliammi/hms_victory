@@ -14,6 +14,18 @@ function printing(t) {
   t.anisotropy = 12
   return t
 }
+async function readPage(name) {
+  const t = await loader.loadAsync('history/' + name + '.jpg')
+  // Loading the file can finish before decoding the full-size pixels.
+  // Keep the preview bound until the browser can hand them to WebGPU.
+  try {
+    await t.image.decode?.()
+    return t
+  } catch (error) {
+    t.dispose()
+    throw error
+  }
+}
 export function facsimile(name) {
   if (library.has(name)) return library.get(name)
   const url = previews['./materials/folios/' + name + '.webp']
@@ -36,7 +48,7 @@ export function facsimile(name) {
       until = now + 1800
       if (large || pending || now < retry) return
       pending = true
-      loader.loadAsync('history/' + name + '.jpg').then(
+      readPage(name).then(
         (t) => {
           pending = false
           // The reader can leave the room or turn again during the request.

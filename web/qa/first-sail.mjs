@@ -37,6 +37,16 @@ const diagnostic = process.env.VICTORY_DIAGNOSE === '1'
 function traceGPU() {
   if (!window.GPUDevice) return
   const shaders = new WeakMap()
+  const pipelineUsage = new WeakMap()
+  // Only the first call controls the backing store. Re-requesting a 2D
+  // context with readback enabled after drawing cannot fix the stall.
+  const painted = new WeakMap()
+  const context = HTMLCanvasElement.prototype.getContext
+  HTMLCanvasElement.prototype.getContext = function (type, opts, ...args) {
+    const result = context.call(this, type, opts, ...args)
+    if (result && type === '2d' && !painted.has(this)) painted.set(this, !!opts?.willReadFrequently)
+    return result
+  }
   let id = 0
   let origin
   Object.defineProperty(window, 'victory', {
@@ -180,9 +190,20 @@ function traceGPU() {
       bin.bytes += bytes
       bin.ms += t
       bin.max = Math.max(bin.max, t)
+      if (name === 'setPipeline') {
+        const usage = pipelineUsage.get(args[0])
+        if (usage) usage.calls++
+      }
       if (name === 'createShaderModule') shaders.set(value, [++id, args[0].code.length])
       if (name === 'createRenderPipeline' || name === 'createRenderPipelineAsync') {
         const { vertex, fragment, multisample } = args[0]
+        const usage = { label: args[0].label, calls: 0 }
+        if (name === 'createRenderPipelineAsync')
+          value.then(
+            (p) => pipelineUsage.set(p, usage),
+            () => {}
+          )
+        else pipelineUsage.set(value, usage)
         ;(bin.pipelines ??= []).push([
           Math.round(start),
           origin,
@@ -190,6 +211,7 @@ function traceGPU() {
           shaders.get(fragment?.module),
           multisample?.count,
           vertex?.buffers?.map((b) => b?.arrayStride),
+          usage,
         ])
       }
       if (name === 'createComputePipeline' || name === 'createComputePipelineAsync') {
@@ -204,6 +226,7 @@ function traceGPU() {
           s.height,
           Math.round(t),
           Math.round(start),
+          painted.get(s),
         ])
       }
       return value
@@ -443,6 +466,7 @@ async function sail(count) {
     sources: startup && a?.ship.yard.stats.sectors.sources,
     assembly: a && {
       workers: a.ship.yard.stats.sectors.workers,
+      work: a.ship.yard.stats.sectors.work,
       fallback: a.ship.yard.stats.sectors.fallback,
       triangles: a.ship.yard.stats.sectors.triangles,
       reduced: a.ship.yard.stats.sectors.reduced,
@@ -676,6 +700,11 @@ try {
     if (!below.length || committed) errors.push('Exterior uploaded enclosed workshops')
     // Check ordering, not an arbitrary time cutoff on a shared desktop.
     // External canvas transfers can stall behind queued WebGPU compilations.
+    // A later GPU-backed canvas can simply inherit the wait avoided by
+    // an earlier one. Check every painted 2D source, regardless of time.
+    const stalls = canvas.filter((row) => row[5] === false && row[4] > timeline.get('victory:prime'))
+    if (engine === 'firefox' && stalls.length)
+      errors.push('Late GPU canvas readback ' + stalls.map((row) => row[1] + 'x' + row[2]))
     if (flags.length < 2 || flags.some((row) => row[4] > timeline.get('victory:prime')))
       errors.push('Flag textures submitted after shader work')
     if (
@@ -699,6 +728,12 @@ try {
       console.log(row.view, 'graphics and compute uniform writes', calls, bytes, 'bytes per frame')
       if (!calls || calls > 0.5 * draws) errors.push('Per-draw uniform writes at ' + row.view)
     }
+    // Inspect actual shader creations at camera changes. These formats
+    // used to stall the first gun deck, cabin or quarterdeck frame.
+    const late = runs.flatMap((r) => r.events.flatMap((e) => e.render || []))
+    for (const [, source] of late)
+      if (['Bow spill', 'Laid breeching', 'Joinery flame'].includes(source?.[1]))
+        errors.push('Late pipeline for ' + source[1])
     if (result.coldHold?.loaded) errors.push('Opening exterior built the hold')
   }
   if (

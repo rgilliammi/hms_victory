@@ -28,10 +28,58 @@ export function boreMask(leads) {
   }
 }
 
+// The workshop produces millions of face corners. Test
+// its five channels directly in the inner loop. A new channel, dye with
+// alpha or a different vector width must still use the complete check.
+function comparator(attributes) {
+  const all = Object.values(attributes)
+  const { position, normal, color, uv, uv1 } = attributes
+  if (
+    all.length === 5 &&
+    position.itemSize === 3 &&
+    normal?.itemSize === 3 &&
+    color?.itemSize === 3 &&
+    uv?.itemSize === 2 &&
+    uv1?.itemSize === 2
+  ) {
+    const p = position.array,
+      n = normal.array,
+      c = color.array,
+      l = uv.array,
+      m = uv1.array
+    return (a, b) => {
+      const i = a * 3,
+        j = b * 3,
+        x = a * 2,
+        y = b * 2
+      return (
+        p[i] === p[j] &&
+        p[i + 1] === p[j + 1] &&
+        p[i + 2] === p[j + 2] &&
+        n[i] === n[j] &&
+        n[i + 1] === n[j + 1] &&
+        n[i + 2] === n[j + 2] &&
+        c[i] === c[j] &&
+        c[i + 1] === c[j + 1] &&
+        c[i + 2] === c[j + 2] &&
+        l[x] === l[y] &&
+        l[x + 1] === l[y + 1] &&
+        m[x] === m[y] &&
+        m[x + 1] === m[y + 1]
+      )
+    }
+  }
+  return (a, b) => {
+    for (const { array: v, itemSize: d } of all)
+      for (let l = 0; l < d; l++) if (v[d * a + l] !== v[d * b + l]) return false
+    return true
+  }
+}
+
 // Hash positions, compare every component before welding. In particular UV0 and
 // UV1 hold irradiance and surface properties, not disposable texture coordinates.
 export function weld(attributes, faces) {
-  const attrs = Object.values(attributes)
+  const same = comparator(attributes)
   const bits = new Uint32Array(
     attributes.position.array.buffer,
     attributes.position.array.byteOffset,
@@ -53,18 +101,7 @@ export function weld(attributes, faces) {
           Math.imul(bits[s + 2], 83492791)) >>>
         0
       h = (h ^ (h >>> 16)) & (table.length - 1)
-      lookup: while (table[h] >= 0) {
-        const b = remap[table[h]]
-        for (let t = 0; t < attrs.length; t++) {
-          const { array: v, itemSize: d } = attrs[t]
-          for (let l = 0; l < d; l++)
-            if (v[d * a + l] !== v[d * b + l]) {
-              h = (h + 1) & (table.length - 1)
-              continue lookup
-            }
-        }
-        break
-      }
+      while (table[h] >= 0 && !same(a, remap[table[h]])) h = (h + 1) & (table.length - 1)
       if (table[h] === -1) {
         remap[n] = a
         table[h] = n++
@@ -74,7 +111,22 @@ export function weld(attributes, faces) {
   const buffers = {}
   for (const [key, { array: v, itemSize: d }] of Object.entries(attributes)) {
     const buf = new v.constructor(n * d)
-    for (let i = 0; i < n; i++) for (let j = 0; j < d; j++) buf[i * d + j] = v[remap[i] * d + j]
+    if (d === 3) {
+      for (let i = 0; i < n; i++) {
+        const x = i * 3,
+          y = remap[i] * 3
+        buf[x] = v[y]
+        buf[x + 1] = v[y + 1]
+        buf[x + 2] = v[y + 2]
+      }
+    } else if (d === 2) {
+      for (let i = 0; i < n; i++) {
+        const x = i * 2,
+          y = remap[i] * 2
+        buf[x] = v[y]
+        buf[x + 1] = v[y + 1]
+      }
+    } else for (let i = 0; i < n; i++) for (let j = 0; j < d; j++) buf[i * d + j] = v[remap[i] * d + j]
     buffers[key] = buf
   }
   return { buffers, indices }
@@ -111,8 +163,11 @@ function simplify(positions, ids32, protect) {
 
 // Inputs and outputs are plain typed arrays so a worker and the in-process
 // path can run exactly the same weld, pin selection and simplification.
-export async function splitSurface(attributes, leads) {
+export async function splitSurface(attributes, leads, times = {}) {
+  const start = performance.now()
   if (simplifier.supported) await simplifier.ready
+  const ready = performance.now()
+  times.setup = ready - start
   const protect = leads?.length ? boreMask(leads) : null
   const p = attributes.position.array,
     bins = new Map()
@@ -132,9 +187,15 @@ export async function splitSurface(attributes, leads) {
     }
   if (small.length) bins.set('rest', small)
   const parts = []
+  times.bins = performance.now() - ready
+  times.weld = times.reduce = 0
   for (const [key, faces] of bins) {
+    const t0 = performance.now()
     const { buffers, indices } = weld(attributes, faces)
+    const t1 = performance.now()
+    times.weld += t1 - t0
     const reduced = simplify(buffers.position, indices, protect)
+    times.reduce += performance.now() - t1
     parts.push({ key, buffers, indices, reduced })
   }
   return parts

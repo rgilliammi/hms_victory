@@ -4,13 +4,17 @@ function launch() {
   return new Worker(new URL('./sectorWorker.js', import.meta.url), { type: 'module' })
 }
 
-function run(worker, attributes, leads) {
+function run(worker, attributes, leads, times) {
+  const start = performance.now()
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(Error('Surface worker timed out')), 30000)
     worker.onmessage = ({ data }) => {
       clearTimeout(timer)
       if (data.error) reject(Error(data.error))
-      else resolve(data.parts)
+      else {
+        Object.assign(times, data.times)
+        resolve(data.parts)
+      }
     }
     worker.onmessageerror = worker.onerror = (err) => {
       clearTimeout(timer)
@@ -30,6 +34,7 @@ function run(worker, attributes, leads) {
         transfer.push(data.buffer)
       }
       worker.postMessage({ attributes: copy, leads }, transfer)
+      times.send = performance.now() - start
     } catch (error) {
       clearTimeout(timer)
       reject(error)
@@ -54,8 +59,12 @@ export async function prepareSurfaces(
   const slots = live && make ? Math.min(3, Math.max(1, Math.floor(cores / 3)), jobs.length) : 0
   report.workers = slots
   report.fallback = live && !make
+  // Record construction costs separately. Worker durations overlap, so
+  // summing them cannot replace the elapsed time to the last result.
+  const start = performance.now()
+  report.work = []
   let next = 0
-  async function consume() {
+  async function consume(_, slot) {
     let worker
     try {
       if (slots) {
@@ -69,9 +78,12 @@ export async function prepareSurfaces(
         const { parent, protect } = queue[next++]
         const attrs = parent.geometry.attributes
         const pins = protect ? leads : null
+        const times = { slot, faces: attrs.position.count / 3, start: performance.now() - start }
+        report.work.push(times)
         if (worker) {
           try {
-            results.set(parent, await run(worker, attrs, pins))
+            results.set(parent, await run(worker, attrs, pins, times))
+            times.end = performance.now() - start
             continue
           } catch {
             report.fallback = true
@@ -79,7 +91,8 @@ export async function prepareSurfaces(
             worker = null
           }
         }
-        results.set(parent, await splitSurface(attrs, pins))
+        results.set(parent, await splitSurface(attrs, pins, times))
+        times.end = performance.now() - start
       }
     } finally {
       worker?.terminate()

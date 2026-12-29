@@ -1,3 +1,4 @@
+import { textureContext } from './texels.js'
 import { wheelPivot } from './helmLayout.js'
 import { output, normalView, roughness as surfaceRoughness } from 'three/tsl'
 import { finishes, stock as finishClass } from './finishes.js'
@@ -3445,7 +3446,7 @@ const cv = (w, h, f) => {
     const c = document.createElement('canvas')
     c.width = w
     c.height = h
-    f(c.getContext('2d'))
+    f(textureContext(c))
     const t = new THREE.CanvasTexture(c)
     t.colorSpace = THREE.SRGBColorSpace
     t.anisotropy = 8

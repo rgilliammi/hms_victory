@@ -7,6 +7,7 @@ import { axisProbe, clothProbe } from '../src/axisProbe.js'
 import { patterns } from '../src/woolD.js'
 import { components, replaceParts } from '../src/components.js'
 import { primeShip } from '../src/primer.js'
+import { surfacePacker } from '../src/sectors.js'
 import { workshop } from '../src/battery.js'
 import { restoreField } from '../src/packedField.js'
 import { packField } from '../pack-fields.mjs'
@@ -57,6 +58,36 @@ test('Sector welding preserves every corner including split UVs, dye, finish and
         assert.equal(buffers[name][indices[j] * attr.itemSize + k], attr.array[j * attr.itemSize + k], name)
 })
 
+test('Every component can break a weld and new attributes still participate', () => {
+  // Fourteen unique corners and one repeat. Change just one of the
+  // thirteen values at each corner, including both packed map channels.
+  const attrs = {}
+  let next = 1
+  for (const [name, d] of [
+    ['position', 3],
+    ['normal', 3],
+    ['color', 3],
+    ['uv', 2],
+    ['uv1', 2],
+  ]) {
+    const array = new Float32Array(d * 15)
+    for (let k = 0; k < d; k++) array[next++ * d + k] = 0.25
+    attrs[name] = { array, itemSize: d }
+  }
+  const faces = [0, 3, 6, 9, 12]
+  const expected = Array.from({ length: 15 }, (_, i) => i % 14)
+  const fast = weld(attrs, faces)
+  assert.deepEqual([...fast.indices], expected)
+  attrs.mask = { array: new Float32Array(4 * 15), itemSize: 4 }
+  const slow = weld(attrs, faces)
+  assert.deepEqual(fast.indices, slow.indices)
+  for (const key of Object.keys(fast.buffers)) assert.deepEqual(fast.buffers[key], slow.buffers[key])
+  attrs.mask.array[59] = 1
+  const last = weld(attrs, faces)
+  assert.equal(last.indices[14], 14)
+  assert.deepEqual(last.buffers.mask, attrs.mask.array)
+})
+
 test('A worker failure leaves all workshop buffers usable for inline completion', async () => {
   const g = workshop().part('wood', new T.PlaneGeometry(4, 4, 48, 48), [0.1, 0.13, 0.08])
   const a = { geometry: g },
@@ -77,6 +108,12 @@ test('A worker failure leaves all workshop buffers usable for inline completion'
     }))
     assert.equal(terminated, report.workers)
     assert.equal(report.fallback, live)
+    assert.equal(report.work.length, 2)
+    for (const task of report.work) {
+      assert.equal(task.faces, g.attributes.position.count / 3)
+      assert.ok(task.start <= task.end)
+      assert.ok([task.bins, task.reduce, task.weld].every((t) => Number.isFinite(t) && t >= 0))
+    }
     assert.deepEqual(result.get(a), expected)
     assert.deepEqual(result.get(b), expected)
   }
@@ -350,13 +387,50 @@ test('Batched workshop preserves reused sources, edited grips, non-indexed piece
     assert.deepEqual(a.array, result.attributes[name].array)
 })
 
+test('Opaque imported surfaces share RGB layouts and retain the exact paint at either source depth', () => {
+  for (const ArrayType of [Uint8Array, Uint16Array]) {
+    const full = ArrayType === Uint8Array ? 255 : 65535
+    const factor = 65535 / full
+    for (const alpha of [full, full - 1]) {
+      const original = new T.BufferAttribute(
+        new ArrayType([17, 42, full, full, 0, full, full - 3, alpha]),
+        4,
+        true
+      )
+      const store = surfacePacker()
+      function apply(color) {
+        const g = new T.BufferGeometry()
+        g.setAttribute('position', new T.Float32BufferAttribute([0, 0, 0, 1, 0, 0], 3))
+        g.setAttribute('color', color)
+        store(g, true)
+        return g.attributes.color
+      }
+      const a = apply(original)
+      assert.equal(apply(original), a)
+      assert.equal(a.itemSize, alpha === full ? 3 : 4)
+      assert.equal(a.count, 2)
+      assert.equal(a.normalized, true)
+      for (let i = 0; i < 2; i++)
+        for (let j = 0; j < a.itemSize; j++)
+          assert.equal(a.array[i * a.itemSize + j], original.array[i * 4 + j] * factor)
+      const active = original.clone().setUsage(T.DynamicDrawUsage)
+      assert.equal(apply(active), active)
+    }
+  }
+})
+
 test('Hull primer covers each layout once, handles a failed list and leaves no temporary geometry in the scene', async () => {
   const scene = new T.Scene()
   const m = new T.MeshBasicMaterial()
-  const M = new Proxy({}, { get: () => m })
+  const M = new Proxy(
+    {},
+    { get: (materials, key) => (materials[key] ??= new T.MeshBasicMaterial({ name: key })) }
+  )
+  const sea = new T.Mesh(new T.PlaneGeometry(20, 20, 12, 12), m)
   for (const failed of [true, false]) {
     const seen = new Set()
-    let errors = 0
+    let errors = 0,
+      lists = 0
     const pass = {
       async compileAsync() {
         const group = scene.children[0]
@@ -365,14 +439,24 @@ test('Hull primer covers each layout once, handles a failed list and leaves no t
           if (seen.has(mesh) || mesh.geometry.attributes.position.count !== 3) errors++
           seen.add(mesh)
         }
-        if (failed && seen.size === 7) throw Error('Unavailable GPU pipeline')
+        if (++lists === 2 && failed) throw Error('Unavailable GPU pipeline')
       },
     }
-    const done = primeShip({}, scene, pass, M)
+    const done = primeShip({}, scene, pass, M, null, [sea])
     if (failed) await assert.rejects(done, /Unavailable/)
     else (await done)()
     assert.equal(errors, 0)
-    assert.equal(seen.size, 26)
+    assert.equal(seen.size, 24)
+    assert.equal(lists, 4)
+    const samples = [...seen]
+    assert.equal(samples.filter((o) => o.material === m).length, 1)
+    assert.ok(sea.geometry.attributes.position.count > 3)
+    for (const material of ['cloth', 'flame']) {
+      const raw = samples.find(
+        (o) => o.material.name === material && o.geometry.attributes.color.array instanceof Float32Array
+      )
+      assert.equal(raw.geometry.attributes.color.itemSize, 3)
+    }
     assert.equal(scene.children.length, 0)
   }
 })

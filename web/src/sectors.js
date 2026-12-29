@@ -33,14 +33,33 @@ export function surfacePacker(stats = { attributeBytesSaved: 0 }) {
     if (
       name === 'color' &&
       a.normalized &&
-      v instanceof Uint8Array &&
+      (v instanceof Uint8Array || v instanceof Uint16Array) &&
       !a.isInterleavedBufferAttribute &&
+      !a.isInstancedBufferAttribute &&
       a.usage === T.StaticDrawUsage
     ) {
-      const pixels = Uint16Array.from(v, (n) => n * 257)
-      const packed = new T.BufferAttribute(pixels, a.itemSize, true)
+      // The imported opaque surfaces have a fourth channel. A vec4 input
+      // costs a second vertex program for every RGB workshop material.
+      // Only drop constant full opacity. Never strip a real alpha sample.
+      const byte = v instanceof Uint8Array
+      let size = a.itemSize
+      if (size === 4) {
+        size = 3
+        const full = byte ? 255 : 65535
+        for (let i = 3; i < v.length; i += 4)
+          if (v[i] !== full) {
+            size = 4
+            break
+          }
+      }
+      if (!byte && size === a.itemSize) return a
+      const pixels = new Uint16Array(size * a.count)
+      const factor = byte ? 257 : 1
+      for (let src = 0, dst = 0; src < v.length; src += a.itemSize)
+        for (let j = 0; j < size; j++) pixels[dst++] = v[src + j] * factor
+      const packed = new T.BufferAttribute(pixels, size, true)
       encoded.set(a, packed)
-      stats.attributeBytesSaved -= v.byteLength
+      stats.attributeBytesSaved += v.byteLength - pixels.byteLength
       return packed
     }
     if (

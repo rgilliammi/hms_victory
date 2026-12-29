@@ -1,3 +1,4 @@
+import { textureContext } from './texels.js'
 import { plankDepth } from './deckLevel.js'
 import { binnacleX, screenX } from './helmLayout.js'
 import { finishes } from './finishes.js'
@@ -886,7 +887,7 @@ export function cabinetShadows(node, M, deckY, texture, stats, helm, rope, mop) 
   const canvas = texture.image,
     size = canvas.height,
     scale = size / 14
-  const ctx = canvas.getContext('2d')
+  const ctx = textureContext(canvas)
   ctx.fillStyle = 'black'
   ctx.fillRect(0, 0, canvas.width, size)
   const levels = [2.9, 5.1, 7.25],
@@ -966,7 +967,7 @@ export function cabinetShadows(node, M, deckY, texture, stats, helm, rope, mop) 
   const buffer = document.createElement('canvas')
   buffer.width = canvas.width
   buffer.height = size
-  const pad = buffer.getContext('2d')
+  const pad = textureContext(buffer)
   ctx.globalCompositeOperation = 'lighter'
   for (let tier = 0; tier < 3; tier++)
     for (let i = 0; i < 3; i++) {

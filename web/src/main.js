@@ -334,7 +334,7 @@ async function boot() {
             performance.mark('victory:filters')
           }
           const start = () =>
-            primeShip(renderer, scene, sp, M, fittings, [preparedSky, preparedOcean])
+            primeShip(renderer, scene, sp, M, fittings, [preparedSky, preparedOcean, preparedOcean.breakers])
               .then((free) => {
                 releasePrime.push(free)
               })

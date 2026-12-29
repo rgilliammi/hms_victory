@@ -1,10 +1,11 @@
+import { textureContext } from './texels.js'
 export function northAngle(yaw) {
   return ((77 - 90) * Math.PI) / 180 - yaw
 }
 export function compassFace() {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 768
-  const c = canvas.getContext('2d')
+  const c = textureContext(canvas)
   c.fillStyle = '#e4cca0'
   c.fillRect(0, 0, 768, 768)
   c.translate(384, 384)

@@ -1,3 +1,4 @@
+import { textureContext } from './texels.js'
 import { diningSurface } from './cabinFit.js'
 import { finishes } from './finishes.js'
 import { compassFace } from './bearing.js'
@@ -66,7 +67,7 @@ function label(text) {
   const cv = document.createElement('canvas')
   cv.width = 512
   cv.height = 220
-  const c = cv.getContext('2d')
+  const c = textureContext(cv)
   c.fillStyle = '#ccb17b'
   c.fillRect(0, 0, 512, 220)
   c.strokeStyle = '#613b25'

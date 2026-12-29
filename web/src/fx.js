@@ -1,3 +1,4 @@
+import { textureContext } from './texels.js'
 // Powder smoke, spray, shot splashes and gulls.
 import * as THREE from 'three/webgpu'
 import {
@@ -26,7 +27,7 @@ import { T } from './ship.js'
 function sprayMask() {
   const c = document.createElement('canvas')
   c.width = c.height = 128
-  const ctx = c.getContext('2d')
+  const ctx = textureContext(c)
   let seed = 1347
   const rand = () => ((seed = Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
   ctx.fillStyle = 'white'

@@ -1,8 +1,9 @@
+import { textureContext } from './texels.js'
 export function floorcloth(T, scale = 1) {
   const canvas = document.createElement('canvas')
   canvas.width = Math.round(1536 * scale)
   canvas.height = Math.round(1280 * scale)
-  const c = canvas.getContext('2d'),
+  const c = textureContext(canvas),
     indigo = '#182331',
     wine = '#762d22',
     cream = '#d2b67c',

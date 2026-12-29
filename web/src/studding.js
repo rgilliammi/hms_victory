@@ -1,3 +1,4 @@
+import { textureContext } from './texels.js'
 import * as T from 'three/webgpu'
 
 // The head follows the topsail yard, the foot follows the lower yard.
@@ -6,7 +7,7 @@ export function studding(ship, bones) {
   const timber = new T.MeshStandardMaterial({ color: 0x704327, roughness: 0.77 })
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 512
-  const ctx = canvas.getContext('2d')
+  const ctx = textureContext(canvas)
   ctx.fillStyle = '#e7dac0'
   ctx.fillRect(0, 0, 512, 512)
   for (let i = 0; i < 512; i++) {

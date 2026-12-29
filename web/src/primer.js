@@ -108,14 +108,18 @@ export async function primeShip(renderer, scene, pass, M, fittings, horizon = []
     const simple = layout(true, false, false),
       wide = layout(true, true, false),
       source = layout(false, false, false, true),
-      imported = layout(true, false, false, true),
       battery = layout(false, false, true)
-    for (const k of ['wood', 'paint', 'cloth', 'metal', 'carved']) add(k, simple)
+    for (const k of ['wood', 'paint', 'cloth', 'metal', 'carved', 'gold']) add(k, simple)
     for (const k of ['cloth', 'paint']) add(k, wide)
-    for (const k of ['metal', 'cloth', 'wood', 'paint', 'carved', 'gold']) add(k, imported)
     for (const k of ['deck', 'grating', 'hull', 'copper', 'flame']) add(k, source)
     for (const k of ['woodI', 'metalI', 'paintI', 'clothI']) add(k, battery, true, true)
     for (const k of ['metal', 'wood', 'paint']) add(k, simple, false)
+    // The close gun restraints and small joinery flames have uncompressed
+    // vertex colours. A different vertex stride makes a separate GPU pipeline.
+    const live = layout(false, false, false)
+    live.setAttribute('color', new BufferAttribute(new Float32Array(9), 3))
+    add('cloth', live)
+    add('flame', live)
     // The carried instruments retain their original four-channel dye.
     const fine = layout(false, false, false, true)
     fine.setAttribute('color', new BufferAttribute(new Float32Array(12), 4))

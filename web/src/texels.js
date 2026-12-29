@@ -1,3 +1,13 @@
+// In Firefox a canvas copied to WebGPU waits behind unrelated shader
+// work. Request a readback surface from its first draw. Keep the native
+// backend elsewhere as it affects rasterisation of thin strokes and blur.
+const firefox = /Firefox\//.test(globalThis.navigator?.userAgent || '')
+export function textureContext(canvas, readback = firefox) {
+  const c = readback ? canvas.getContext('2d', { willReadFrequently: true }) : canvas.getContext('2d')
+  if (!c) throw Error('Unable to allocate texture canvas')
+  return c
+}
+
 // Scalar roughness, XY normal slopes and portable grain need fewer channels
 // than the source JPEG. Decode in strips to keep the temporary canvas small.
 export function channels(T, source, mode) {
@@ -8,8 +18,7 @@ export function channels(T, source, mode) {
   const canvas = document.createElement('canvas')
   canvas.width = w
   canvas.height = Math.min(h, 64)
-  const c = canvas.getContext('2d', { willReadFrequently: true })
-  if (!c) throw Error('Unable to allocate texture decoding canvas')
+  const c = textureContext(canvas, true)
   const bytes = new Uint8Array(w * h * n)
   for (let y = 0, out = 0; y < h; y += canvas.height) {
     const rows = Math.min(canvas.height, h - y)

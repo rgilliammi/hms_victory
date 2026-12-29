@@ -1,3 +1,4 @@
+import { textureContext } from './texels.js'
 import { BALLAST } from './hold.js'
 import { plankDepth } from './deckLevel.js'
 import { binnacleX, binnacleBase } from './helmLayout.js'
@@ -260,7 +261,7 @@ export function survey({ body, node, M, J, deckY, cutMask, U, paintings, hold })
   // Rows of black leather buckets on iron hooks with a painted crown and royal cypher.
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 256
-  const ctx = canvas.getContext('2d')
+  const ctx = textureContext(canvas)
   ctx.fillStyle = ctx.strokeStyle = '#d6a853'
   // Interlaced brush strokes below the crown, with a long returning tail.
   ctx.lineCap = 'round'
