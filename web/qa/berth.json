@@ -1,0 +1,15 @@
+[
+  {"groups":[[["SickBerth","daycot","A line of cots beside the guns"]]]},
+  {
+    "title":"A suspended berth",
+    "medium":"I  /  Cord and canvas",
+    "note":"The small lines pass around a wooden batten. Behind them the barrel of a gun catches the light from the port.",
+    "groups":[[["SickBerth","bridle","The bridle and batten"]]]
+  },
+  {
+    "title":"The turned blanket",
+    "medium":"II  /  Wool",
+    "note":"The light falls across the pillow and the turned edge of the red blanket. Open the last image at its full size to see the threads.",
+    "groups":[[["SickBerth","linenfold","At the head of the cot"]],[["SickBerth","turnback","The folded edge"]]]
+  }
+]

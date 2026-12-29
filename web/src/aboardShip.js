@@ -243,6 +243,7 @@ export async function fit(scene, progress, renderer) {
   const size = (await read(Uint32Array, 1))[0]
   const data = JSON.parse(new TextDecoder().decode(await read(Uint8Array, size)))
   await read(Uint8Array, (4 - (size % 4)) % 4)
+  if (data.workingSpaces) J.lamps = data.workingSpaces.lamps
   const light = surfaces(scene, J, bones, sd.slice(0, 64), lighting, breadth),
     cells = [],
     parts = {},
@@ -255,7 +256,10 @@ export async function fit(scene, progress, renderer) {
   for (const q of data.collision) bits[q >> 3] |= 1 << (q & 7)
   if (data.lights) {
     const pane = new T.BufferGeometry()
-    pane.setAttribute('position', new T.Float32BufferAttribute(data.lights, 3))
+    pane.setAttribute(
+      'position',
+      new T.Float32BufferAttribute(data.lights.concat(data.workingSpaces?.sash ?? []), 3)
+    )
     pane.computeVertexNormals()
     const glazing = new T.Mesh(
       pane,
@@ -287,7 +291,7 @@ export async function fit(scene, progress, renderer) {
     scene.add(glazing)
   }
   const detail = cabinDetails(scene, data, light.uniforms.day)
-  const walker = new Walker(bits, upper)
+  const walker = new Walker(bits, upper, !!data.workingSpaces)
   J.bones.forEach((key, i) => (B[key] = i))
   for (const [key, s] of Object.entries(data.sails)) {
     const q = (sails[key] = {

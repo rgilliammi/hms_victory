@@ -12,7 +12,7 @@ const stops = {
   cabin: ['Great cabin', -24.6, 2.85, 148, 'UGD'],
   gangway: ['Starboard gangway', 3, 11.4, 154, 'MGD'],
   MGD: ['Middle gun deck', -0.9, 1, 2],
-  galley: ['Galley', 20.3, 1.5, 205, 'MGD'],
+  galley: ['Galley', 17.158, 1.29, 128, 'MGD'],
   LGD: ['Lower gun deck', 12, 2.2, 176],
   ORL: ['Orlop', -11.3, 0.9, 176],
   HOLD: ['Hold', 5.6, 0.5, 178],
@@ -65,7 +65,7 @@ export function navigation(game, camera, rig, renderer, sound) {
     const [, x, z, yaw, d = name] = stops[name]
     if (!w.put(x, d === 'HOLD' ? -6.12 : deckY(x, ship.J.decks[d], z), z)) return false
     state.yaw = yaw * rad
-    state.pitch = -0.105
+    state.pitch = name === 'galley' ? -14 * rad : -0.105
     state.trip = null
     state.climb = null
     w.crouch = state.crouch = false

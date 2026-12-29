@@ -44,6 +44,8 @@
 /docs/images/*
 !/docs/images/underway.gif
 !/docs/images/helm.webp
+!/docs/images/dresser.webp
+!/docs/images/dining.webp
 !/docs/images/battery.webp
 !/docs/images/cabin.webp
 !/docs/images/galleries.webp

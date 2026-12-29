@@ -1,4 +1,5 @@
 import { facsimile, releasePrints } from './bellin.js'
+import { cabinChart, seatPapers, levelChartTable, chartTableY, chartRise } from './cabinDetails.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import * as T from 'three/webgpu'
 import {
@@ -18,7 +19,7 @@ import { components, replaceParts } from './components.js'
 import { S } from './sky.js'
 
 const V = (...a) => new T.Vector3(...a)
-export function charts(body, cutMask, U, node, M, lightwork, deckY) {
+export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
   const props = [],
     papers = new Map(),
     volumes = []
@@ -26,14 +27,12 @@ export function charts(body, cutMask, U, node, M, lightwork, deckY) {
     if (papers.has(name)) return papers.get(name)
     const ink = texture(undefined, uv())
     facsimile(name).bind((t) => (ink.value = t))
-    const m = new T.MeshBasicNodeMaterial({ side: T.DoubleSide })
+    // Preserve the facsimile albedo. Direct sun, the moving ship shadow
+    // and the actual room light also reach the paper and the turned leaf.
+    const m = new T.MeshStandardNodeMaterial({ side: T.DoubleSide, roughness: 0.84 })
     m.maskNode = cutMask()
-    m.colorNode = ink.rgb.mul(
-      vec3(0.93, 0.96, 1)
-        .mul(S.day.mul(0.42))
-        .add(vec3(1, 0.68, 0.39).mul(U.lamps.mul(0.24)))
-        .add(0.009)
-    )
+    m.colorNode = ink.rgb.mul(0.86)
+    illuminate(m)
     if (name !== 'bellin') m.colorNode = m.colorNode.mul(attribute('fold', 'float'))
     m.userData.print = name
     papers.set(name, m)
@@ -45,6 +44,10 @@ export function charts(body, cutMask, U, node, M, lightwork, deckY) {
     obj.traverse((o) => {
       if (!o.geometry) return
       o.userData.decorative = true
+      if (o.material?.isMeshStandardNodeMaterial) {
+        o.receiveShadow = true
+        illuminate(o.material)
+      }
       const p = o.geometry.attributes.position,
         v = V()
       for (let i = 0; i < p.count; i++)
@@ -164,9 +167,10 @@ export function charts(body, cutMask, U, node, M, lightwork, deckY) {
       leaves.forEach((o, i) => (o.material = paper(spreads[page] + i)))
     }
   }
+  levelChartTable(node, M)
   const tables = [
     [-26.6, 9.6313, 0, 1.9, 1.1],
-    [-26.8, 7.4756, 1.7, 1.26, 1.26],
+    [-26.8, chartTableY, 1.7, 1.26, 1.26],
   ]
   for (const [i, [x, y, z, w, d]] of tables.entries()) {
     for (const b of list) {
@@ -189,11 +193,13 @@ export function charts(body, cutMask, U, node, M, lightwork, deckY) {
         v = (2 * p.getZ(j)) / depth
       p.setY(
         j,
-        0.0004 +
-          0.00031 * Math.cos(17 * v + 4 * u) +
-          0.00076 * (1 + Math.cos(10 * u - 5 * v)) * v ** 4 +
-          u ** 18 * (0.003 + 0.021 * (v * 0.5 + 0.5) ** 6) +
-          0.001 * v ** 10
+        i
+          ? chartRise(u, v)
+          : 0.0004 +
+              0.00031 * Math.cos(17 * v + 4 * u) +
+              0.00076 * (1 + Math.cos(10 * u - 5 * v)) * v ** 4 +
+              u ** 18 * (0.003 + 0.021 * (v * 0.5 + 0.5) ** 6) +
+              0.001 * v ** 10
       )
     }
     g.computeVertexNormals()
@@ -220,10 +226,14 @@ export function charts(body, cutMask, U, node, M, lightwork, deckY) {
         )
       }
     edge.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
-    const material = new T.MeshBasicNodeMaterial({ side: T.DoubleSide, color: 0x8a704f })
+    const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide, color: 0x8a704f, roughness: 0.82 })
     material.maskNode = cutMask()
     const sheet = new T.Mesh(g, paper('bellin'))
-    sheet.add(new T.Mesh(edge, material))
+    const edging = new T.Mesh(edge, material)
+    illuminate(material)
+    edging.receiveShadow = true
+    sheet.receiveShadow = true
+    sheet.add(edging)
     sheet.position.set(i ? -26.726 : -26.585, y + 0.0004, i ? 1.65 : -0.042)
     body.add(sheet)
     sheet.userData.decorative = true
@@ -239,24 +249,12 @@ export function charts(body, cutMask, U, node, M, lightwork, deckY) {
     )
       erase.add(b)
   }
-  const floorMap = new T.PlaneGeometry(1.15, 0.818, 48, 32)
-    .rotateX(-Math.PI / 2)
-    .rotateY(0.5)
-    .translate(-25.35, 0, -0.25)
-  const attr = floorMap.attributes.position
-  for (let i = 0; i < attr.count; i++)
-    attr.setY(
-      i,
-      deckY(attr.getX(i), 5.1, attr.getZ(i)) +
-        0.016 +
-        0.021 * ((2 * (i % 49)) / 48 - 1) ** 12 +
-        0.002 * Math.cos(13 * attr.getZ(i))
-    )
-  floorMap.computeVertexNormals()
-  const floorSheet = new T.Mesh(floorMap, paper('bellin'))
-  floorSheet.userData.decorative = true
-  body.add(floorSheet)
   replaceParts(paint, list, (b) => erase.has(b))
+  seatPapers(node, M, deckY)
+  const floorChart = cabinChart(deckY, paper('bellin'), cutMask)
+  illuminate(floorChart.material)
+  floorChart.receiveShadow = true
+  body.add(floorChart)
   // Separate the original baked instruments, preserving their vertex material channels.
   // Pair the exported mug handles with their bowls before separating them.
   const metal = node.Static_inside.children.find((o) => o.material === M.metal).geometry
@@ -334,6 +332,43 @@ export function charts(body, cutMask, U, node, M, lightwork, deckY) {
     if (y < 9 || x > -27.3) tables.push([at, y, z, 0.21, 0.21])
   }
   replaceParts(metal, pewter, (b) => paired.has(b))
+  // Every cup uses the same turned profile. Retain the individual logical
+  // objects for hands, picking and section export. Submit only one pewter
+  // draw with the current transforms, including a lifted or rotated mug.
+  const cups = props.filter((p) => p.name === 'Pewter mug').map((p) => p.group.children[0])
+  let updateCups = () => {}
+  if (cups.length > 1) {
+    const g = cups[0].geometry
+    g.computeBoundingSphere()
+    const instances = new T.InstancedMesh(g, finish, cups.length)
+    instances.name = 'Table pewter'
+    instances.receiveShadow = true
+    instances.frustumCulled = false
+    instances.userData.drawOnly = true
+    instances.raycast = () => {}
+    instances.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    body.add(instances)
+    for (const cup of cups) cup.layers.set(2)
+    const frustum = new T.Frustum(),
+      matrix = new T.Matrix4(),
+      sphere = new T.Sphere()
+    updateCups = (camera) => {
+      matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(body.matrixWorld)
+      frustum.setFromProjectionMatrix(matrix, camera.coordinateSystem, camera.reversedDepth)
+      let n = 0
+      for (const cup of cups) {
+        if (!cup.visible || !cup.parent.visible) continue
+        cup.parent.updateMatrix()
+        cup.updateMatrix()
+        matrix.multiplyMatrices(cup.parent.matrix, cup.matrix)
+        if (frustum.intersectsSphere(sphere.copy(g.boundingSphere).applyMatrix4(matrix)))
+          instances.setMatrixAt(n++, matrix)
+      }
+      instances.count = n
+      instances.visible = n > 0
+      instances.instanceMatrix.needsUpdate = true
+    }
+  }
   const groups = new Map()
   for (const o of node.Static_inside.children) {
     if (![M.paint, M.wood, M.metal, M.cloth].includes(o.material)) continue
@@ -425,7 +460,8 @@ export function charts(body, cutMask, U, node, M, lightwork, deckY) {
     const p = movable(item, name),
       onMap = ['Parallel rule', 'Dividers'].includes(name)
     const pos = p.group.position
-    pos.y = tables[i][1] + p.half.y + (onMap ? 0.00155 : 0.0005)
+    const rest = i ? (onMap ? 0.0007 : 0.00005) : onMap ? 0.00155 : 0.0005
+    pos.y = tables[i][1] + p.half.y + rest
     if (name === 'Sextant') {
       pos.x = i ? -26.73 : -27.238
       pos.z = i ? 2.081 : -0.34
@@ -526,7 +562,7 @@ export function charts(body, cutMask, U, node, M, lightwork, deckY) {
     if (maps.some((p) => eye.distanceToSquared(p) < (3.5 * scale) ** 2)) facsimile('bellin').focus(now)
     releasePrints(now)
   }
-  return { props, tables, focus }
+  return { props, tables, focus, updateCups }
 }
 // Match the two surveyed footprints. The links rotate about the
 // same centres as the round-headed pins, including when carried.

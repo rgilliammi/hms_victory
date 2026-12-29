@@ -1,0 +1,23 @@
+[
+  {"groups":[[["BlueWatch","nightsea","Moonlight on the swell"]]]},
+  {
+    "title":"The night watch",
+    "medium":"I  /  Under sail",
+    "note":"From astern, the pale bands along the hull pick up the light. From ahead the sails stand out against the sky.",
+    "groups":[
+      [["BlueWatch","closehauled","The dark side of the sails"],["BlueWatch","belltime","Stern lanterns"]],
+      [["BlueWatch","lunar","The moon path"]],
+      [["BlueWatch","moonwake","Looking along the wake"],["BlueWatch","dawnsea","Off the bow before dawn"]]
+    ]
+  },
+  {
+    "title":"The morning watch",
+    "medium":"II  /  First light",
+    "note":"The first light reaches the sails and the upper galleries while the water is still in shadow. These are separate studies of the ship in changing light.",
+    "groups":[
+      [["BlueWatch","hush","Light on the quarter"]],
+      [["BlueWatch","rising","From the bow"],["BlueWatch","daystar","The stern windows"]],
+      [["BlueWatch","gold","Sun across the water"]]
+    ]
+  }
+]

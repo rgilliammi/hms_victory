@@ -1,11 +1,11 @@
-import { float, texture, uniform, vec2 } from 'three/tsl'
+import { float, texture, uniform, vec2, Fn, If } from 'three/tsl'
 import * as T from 'three/webgpu'
 
 // Resolution is independent of sun-map and geometry detail. User choices always
 // win. Sample asynchronously, never put a queue barrier in the frame loop.
 export function telemetry(renderer, resize) {
   const timer = new T.GPUTimer(renderer),
-    m = { gpu: null, cpu: 0, profile: false, auto: true, target: 60, scale: 1, samples: 0 }
+    m = { gpu: null, cpu: 0, profile: false, auto: true, native: false, target: 60, scale: 1, samples: 0 }
   let active = false,
     pending = false,
     disabled = false,
@@ -17,7 +17,11 @@ export function telemetry(renderer, resize) {
     const w = Math.max(1, innerWidth),
       h = Math.max(1, innerHeight)
     const max = renderer.backend.device.limits.maxTextureDimension2D
-    const baseline = [0.85, 1, Math.min(Math.max(1.18, devicePixelRatio), 1.6)][quality]
+    // Native keeps the high-detail scene, removing the minimum 1.18x
+    // supersampling factor. Respect the same high-DPI ceiling as High.
+    const baseline = m.native
+      ? Math.min(devicePixelRatio, 1.6)
+      : [0.85, 1, Math.min(Math.max(1.18, devicePixelRatio), 1.6)][quality]
     // Apply logical size and pixel ratio together to avoid oversizing either
     // dimension for one frame during a resize or a display change.
     renderer.setDrawingBufferSize(
@@ -36,7 +40,8 @@ export function telemetry(renderer, resize) {
     m.scale = scale
     resize()
   }
-  function select(q, automatic) {
+  function select(q, automatic, native = false) {
+    m.native = native
     m.auto = automatic
     quality = q
     cooldown = performance.now() + 4000
@@ -44,10 +49,11 @@ export function telemetry(renderer, resize) {
     apply(1)
   }
   function begin(i) {
-    active = !disabled && !pending && (m.profile || i % 15 === 0)
+    active = !m.passProbe && !disabled && !pending && (m.profile || i % 15 === 0)
     if (active) timer.begin()
   }
   function end(t, i, elapsed, paused) {
+    m.frame = i
     m.cpu = performance.now() - t
     if (active) {
       pending = true
@@ -58,6 +64,7 @@ export function telemetry(renderer, resize) {
             disabled = true
             return
           }
+          m.sampleFrame = i
           m.gpu = r.delta
           m.samples++
         })
@@ -93,22 +100,32 @@ export function stabilize(sun) {
   const axis = new T.Vector3()
   const size = uniform(sun.shadow.mapSize)
   const filterWidth = uniform(1.26)
-  // Fixed separable tent weights, with bilinear depth comparison at each tap.
-  // No screen-space random rotation on narrow window bars or bright jambs.
-  sun.shadow.filterNode = ({ depthTexture, shadowCoord }) => {
-    let sum = float(0)
-    for (const x of [-1, 0, 1])
-      for (const y of [-1, 0, 1]) {
-        const uv = shadowCoord.xy.add(vec2(x, y).mul(filterWidth).div(size))
-        const w = (x ? 1 : 2) * (y ? 1 : 2)
-        sum = sum.add(
-          texture(depthTexture, uv)
-            .compare(shadowCoord.z)
-            .mul(w / 16)
+  // At widths below half a texel, the three bilinear reads per axis
+  // straddle at most one texel centre. Two symmetric reads have exactly
+  // the same 1:2:1 weights if their separation shrinks near that centre.
+  sun.shadow.filterNode = ({ depthTexture, shadowCoord }) =>
+    Fn(() => {
+      const read = (offset) =>
+        texture(depthTexture, shadowCoord.xy.add(offset.div(size))).compare(shadowCoord.z)
+      const result = float(0).toVar()
+      If(filterWidth.lessThanEqual(0.5), () => {
+        const distance = shadowCoord.xy.mul(size).fract().sub(0.5).abs()
+        const radius = distance.min(vec2(filterWidth)).add(filterWidth).mul(0.5)
+        const other = radius.mul(vec2(1, -1))
+        result.assign(
+          read(radius).add(read(radius.negate())).add(read(other)).add(read(other.negate())).mul(0.25)
         )
-      }
-    return sum
-  }
+      }).Else(() => {
+        let sum = float(0)
+        for (const x of [-1, 0, 1])
+          for (const y of [-1, 0, 1]) {
+            const w = (x ? 1 : 2) * (y ? 1 : 2)
+            sum = sum.add(read(vec2(x, y).mul(filterWidth)).mul(w / 16))
+          }
+        result.assign(sum)
+      })
+      return result
+    })()
   let last = ''
   sun.shadow.autoUpdate = false
   sun.shadow.camera.layers.enable(2)

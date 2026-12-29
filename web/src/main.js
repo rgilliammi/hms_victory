@@ -7,6 +7,7 @@ import { gangways } from './gangway.js'
 import { photoMode } from './photo.js'
 import { lens } from './lens.js'
 import { telemetry, stabilize } from './budget.js'
+import { uniformWrites } from './uniformWrites.js'
 import { hands } from './hands.js'
 import { companionways, moveRig, shroudPath, jumpFromRig, rigHint } from './ladders.js'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
@@ -97,6 +98,7 @@ async function boot() {
     console.warn('WebGPU unavailable', error)
     return fail('Desktop rendering needs a working WebGPU adapter. You can still explore every deck.', true)
   }
+  uniformWrites(renderer.backend)
   renderer.toneMapping = THREE.AgXToneMapping
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
@@ -137,7 +139,8 @@ async function boot() {
     towWeights = new THREE.Vector4()
   const sky = makeSky()
   scene.add(sky, ship.root)
-  gangways(THREE, ship.root, false, ship.gangwayTimber)
+  if (!new URLSearchParams(location.search).has('dayWatch'))
+    gangways(THREE, ship.root, false, ship.gangwayTimber)
   const sim = new Sim(ship),
     snd = new Sound(),
     fx = new Fx(scene, noise)
@@ -197,7 +200,11 @@ async function boot() {
     average = average.add(aoTex.sample(uv).r.mul(w))
     weights = weights.add(w)
   }
-  const shade = average.div(weights).mul(0.82).add(0.18)
+  const ambientVisibility = average.div(weights).clamp(0, 1)
+  const shade = ambientVisibility
+    .mul(0.82)
+    .add(0.18)
+    .mul(mix(1, ambientVisibility.mul(0.38).add(0.62), smoothstep(9, 2, abs(z))))
   const bl = bloom(col, squall ? 0.21 : 0.128, 0.37, squall ? 1.65 : 2.1),
     vg = smoothstep(1.05, 0.35, length(screenUV.sub(0.5).mul(vec3(1.15, 1, 1).xy)))
       .mul(0.28)
@@ -345,7 +352,8 @@ async function boot() {
     bench: detail('Carpenter’s bench', 'UGD', -1.64, 6.98, 2.8, -1.4, 6.07, 3.5),
     medicine: detail('Medicine press', 'ORL', -14.06, -0.12, -1.32, -14.625, -0.228, -2.4),
     physic: detail('Surgeon’s kit', 'ORL', -13.72, -0.43, 0.25, -14.18, -0.7, -0.19),
-    stove: detail('The hearth', 'MGD', 19.65, 4.84, 0.78, 16.95, 4.21, 0),
+    stove: detail('The hearth', 'MGD', 16.618, 4.365, 0.234, 17.412, 4.162, 0),
+    dresser: detail('Galley dresser', 'MGD', 17.169, 4.71, 0.352, 15.788, 4.445, 0),
     compass: detail('Box compass', 'QD', -26.135, 10.28, -0.039, -25.862, 9.737, -0.312),
     portrait: { g: 'sea', t: 'Under full sail', p: [38, 4, 127], q: [4, 26, 0], f: 39 },
     quarter: { g: 'sea', t: 'Weather quarter', p: [-81, 16, -76], q: [3, 27, 0], f: 39 },
@@ -373,7 +381,7 @@ async function boot() {
     dining: { g: 'below', t: 'Dining cabin', b: [-19.5, 'UGD', 1.9], y: 158, x: -10 },
     hardy: { g: 'below', t: 'Captain’s cabin', b: [-24.3, 'QD', -1.6], y: 192, x: -9 },
     ward: { g: 'below', t: 'Wardroom', b: [-21.0, 'MGD', 0.9], y: 176, x: -9 },
-    galley: { g: 'below', t: 'Galley', b: [20.3, 'MGD', 1.5], y: 205, x: -8 },
+    galley: { g: 'below', t: 'Galley', b: [17.158, 'MGD', 1.29], y: 128, x: -14 },
     sick: { g: 'below', t: 'Sick berth', b: [16.6, 'UGD', 3.2], y: -5, x: -6 },
     battery: { g: 'below', t: 'At the guns', b: [3.45, 'MGD', 3.6], y: -58, x: -23 },
     gangway: { g: 'deck', t: 'Starboard gangway', b: [3, 'MGD', 11.4], y: 154, x: 0 },
@@ -624,6 +632,7 @@ async function boot() {
         rig && $('#b-flags').getAttribute('aria-pressed') === 'true'
       W.sail.value = rig ? 1 : 0
       app.cutOn = side !== 0 || l < 7
+      ship.cutMaterials(app.cutOn)
     },
     // A preset names a sea that already exists. Sliders change the wind over one.
     weather(w, established = false) {
@@ -662,8 +671,9 @@ async function boot() {
     },
     quality(q) {
       const auto = q === -1
-      if (auto) q = 2
-      if (q === app.q && auto === meter.m.auto) return
+      const native = q === 3
+      if (auto || native) q = 2
+      if (q === app.q && auto === meter.m.auto && native === meter.m.native) return
       if (!ocean) {
         ocean = makeOcean()
         optics.water?.(ocean)
@@ -676,7 +686,7 @@ async function boot() {
         app.q = q
       }
       $('#auto-target').hidden = !auto
-      meter.select(q, auto)
+      meter.select(q, auto, native)
     },
   })
   for (const v of Object.values(views))
@@ -717,6 +727,7 @@ async function boot() {
     renderer.getOutputBufferType() === THREE.HalfFloatType && sp.getTexture().type === THREE.HalfFloatType
   const selector = $('#s-q')
   const control = rendererMenu(selector)
+  selector.add(new Option('High · native', '3'), 1)
   selector.add(new Option('Auto', '-1'), 0)
   selector.value = '-1'
   app.quality(-1)
@@ -1116,6 +1127,7 @@ async function boot() {
   for (const n in ship.sails) ship.sails[n].set = 1
   for (let i = 0; i < 240; i++) sim.step(1 / 30)
   sim.hold = sim.yaw
+  ship.cutMaterials(!!app.cutOn)
   app.go('portrait')
   st(82, 'Watching the sky')
   Clouds.init(renderer)
@@ -1443,6 +1455,7 @@ async function boot() {
       if (qa.has('tow')) fx.mesh.visible = false
       else fx.update(run, camera.position, ship.root.position)
     }
+    fx.gulls.visible = S.day.value > 0.35 && fx.gulls.geometry.instanceCount > 0
     if (fp.on && (fp.deck === 'ORL' || fp.deck === 'HOLD')) fx.mesh.visible = false
     // camera
     const moved = V(sim.x - prevShip.x, 0, sim.z - prevShip.z)
@@ -1695,7 +1708,8 @@ async function boot() {
     }
     meter.m.shadow = snap(
       run,
-      [U.side.value, U.off.value, U.level.value].join('/'),
+      // The projected minimum rope width also affects the sun pass.
+      [U.side.value, U.off.value, U.level.value, U.pxk.value].join('/'),
       ship.flags.ensign.visible
     )
     sun.target.updateMatrixWorld()
@@ -1709,6 +1723,7 @@ async function boot() {
     ship.rig.userData.sortBlocks(camera)
     ship.yard.step(camera)
     ship.passage.step(camera, app.cutOn)
+    ship.updateCasters(sun, app.cutOn)
     const localEye = camera.position.clone().applyMatrix4(W.shipInv.value)
     ship.desk.focus(localEye, camera)
     meter.m.refined = ship.detail(localEye, app.q)

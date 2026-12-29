@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { components, replaceParts } from './components.js'
+import { counterLetters } from './counterLetters.js'
 const V = (...xyz) => new T.Vector3(...xyz)
 const buff = [0.464, 0.252, 0.119],
   shade = [0.166, 0.084, 0.033],
@@ -40,11 +41,35 @@ export function counterFascia(t, depth, lift) {
   return sill.lerp(cap, lift).add(V(-depth, 0, 0))
 }
 
+// The outer glazing bars belong to the painted trim. Retain the original
+// colour on the inner faces, on the rebates and on deck skylights.
+export function outsideBars(geometry) {
+  const { position: p, normal: n, color: c } = geometry.attributes
+  let painted = 0
+  for (let i = 0; i < p.count; i++) {
+    if (
+      p.getX(i) > -26 ||
+      Math.abs(c.getX(i) - 0.7746) > 0.001 ||
+      Math.abs(c.getY(i) - 0.728) > 0.001 ||
+      Math.abs(c.getZ(i) - 0.6325) > 0.001
+    )
+      continue
+    const z = p.getZ(i)
+    const outward = Math.abs(z) > 5.6 ? Math.sign(z) * n.getZ(i) : -n.getX(i)
+    if (outward < 0.75) continue
+    c.setXYZ(i, 0.708, 0.558, 0.388)
+    painted++
+  }
+  c.needsUpdate = true
+  return painted
+}
+
 // The production hull is the datum. The survey supplied proportions and spacing only.
 export function transom(node, M, kit, stats) {
   const { add, line, rod, turn, ball } = kit
   const outside = node.Static_outside.children
   const paint = outside.find((o) => o.material === M.paint).geometry
+  outsideBars(paint)
   const { position: p, color: c } = paint.attributes
   const details = components(paint, (r) => Math.abs(r - 0.7211) < 0.001)
   for (let i = 0; i < p.count; i++)
@@ -320,27 +345,16 @@ export function transom(node, M, kit, stats) {
   )
   for (const o of outside)
     if (o.material === M.gold) {
-      const g = o.geometry,
-        attr = g.attributes.position
+      const g = o.geometry
       const letters = components(g).filter(
         (b) => Math.abs(b.mid[1] - 4.61) < 0.03 && b.mid[0] < -29.8 && Math.abs(b.mid[2]) < 2
       )
       if (letters.length !== 7) continue
-      for (const part of letters) {
-        const ids = [...new Set(part.faces.flatMap((f) => [0, 1, 2].map((k) => g.index.getX(f + k))))]
-        for (const i of ids) {
-          const z = attr.getZ(i),
-            dy = attr.getY(i) - part.mid[1],
-            dx = attr.getX(i) - part.mid[0]
-          const depth = -dx * 0.57 - dy * 0.82
-          const v = board(z * 1.94, (dy * 0.57 - dx * 0.82) * 1.52, 0.028 + depth * 0.7)
-          attr.setXYZ(i, v.x, v.y, v.z)
-          g.attributes.color.setXYZ(i, 0.963, 0.9, 0.758)
-        }
+      replaceParts(g, letters, () => true)
+      for (const glyph of counterLetters(board)) {
+        add(glyph, [0.798, 0.723, 0.568], 'paint')
         A.letters++
       }
-      attr.needsUpdate = g.attributes.color.needsUpdate = true
-      g.computeVertexNormals()
       g.computeBoundingSphere()
     }
 }

@@ -16,24 +16,6 @@ import {
   roughness,
 } from 'three/tsl'
 
-// Coarse two-bounce RGB transport. Alpha carries the response to the lamp
-// survey separately so that it cannot light a room when the lamps go out.
-export function transfer(grid, p, n) {
-  const uvw = p
-    .add(n.mul(0.235))
-    .xzy.add(vec3(33, 8, 7))
-    .div(vec3(64, 16, 20))
-  const v = texture3D(
-    grid,
-    uvw
-      .mul(vec3(128, 32, 80))
-      .clamp(vec3(0.5), vec3(127.5, 31.5, 79.5))
-      .add(vec3(0, 0, 100))
-      .div(vec3(320, 80, 180))
-  ).level(0)
-  return v.mul(v)
-}
-
 export function roomSpecular(material, atlas, p, h, n, view, day, lamps, weight) {
   const setup = material.setupLightingModel.bind(material)
   material.setupLightingModel = (...args) => {
@@ -68,7 +50,7 @@ export function roomSpecular(material, atlas, p, h, n, view, day, lamps, weight)
             t.mod(6).add(uv.x).mul(32).add(128),
             floor(t.div(6)).mod(2).add(uv.y).mul(32),
             floor(t.div(12)).mul(4).add(100.5).add(z)
-          ).div(vec3(320, 80, 180))
+          ).div(vec3(320, 80, atlas.image.depth))
           return texture3D(atlas, coord).level(0)
         }
         const a = sample(tile)

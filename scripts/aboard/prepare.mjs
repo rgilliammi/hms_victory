@@ -32,6 +32,10 @@ async function prepare(ship,T,opt,catalog,meta){
    header.lights.push(...Array.from(o.geometry.attributes.position.array,v=>Math.round(v*10000)/10000))
  }
  if(header.lights.length!==75*18)throw Error('Incomplete glazing export')
+ const sash=catalog.find(o=>o.name==='Galley sash glass')
+ if(!sash||!ship.yard.stats.gratingBeds?.cuts.soffit||!ship.yard.stats.beakhead?.doors)throw Error('Incomplete working spaces')
+ const pane=sash.geometry.toNonIndexed().attributes.position
+ header.workingSpaces={lamps:ship.J.lamps,sash:Array.from(pane.array,v=>Math.round(v*10000)/10000)}
  for(const [name,s] of Object.entries(sails)){
     const {b,area,centre,axis,tackV,ang0}=s
     header.sails[name]={b,area,centre:centre.toArray(),axis:axis?.toArray(),tackV:tackV?.toArray(),ang0}
@@ -77,7 +81,12 @@ async function prepare(ship,T,opt,catalog,meta){
      if(kind==='lamp'||kind==='flame')rgb=[1,.73,.28]
      part.col.push(damp(rgb[0]),damp(rgb[1]),damp(rgb[2]),damp(sky))
      const cloth=kind==='canvas'||kind==='ensign'||kind==='admiral'
-     part.surf.push(damp(lamp),damp(uv1?.getX(j)??.6),damp(cloth?uv.getX(j):1-(uv1?.getY(j)??1)),damp(cloth?uv.getY(j):0))
+     // Desktop rope vertices store a discriminator and twist phase in uv1.
+     // Decode them here so packed hemp does not become polished metal.
+     const laid=kind==='cloth' && uv1 && uv1.getX(j)<-.5
+     const roughness = laid ? .87 : (uv1?.getX(j) ?? .6)
+     const metal = laid ? 0 : 1-(uv1?.getY(j)??1)
+     part.surf.push(damp(lamp),damp(roughness),damp(cloth?uv.getX(j):metal),damp(cloth?uv.getY(j):0))
    }
    for(let i=0;i<idx.length;i+=3){
       let id=tag
@@ -103,6 +112,7 @@ async function prepare(ship,T,opt,catalog,meta){
  // Simplification across the raked return windows can turn two narrow
  // muntins into a triangle across the glass. Pin their boundary in both
  // detail levels. The first pass may still be in local coordinates.
+ const bore=boreMask(ship.measured.messLeads)
  function simplify(idx,p,target,error,world,protect){
    const flags=['Prune','Permissive','ErrorAbsolute']
    if(protect){
@@ -116,7 +126,11 @@ async function prepare(ship,T,opt,catalog,meta){
          (Math.abs(v.x+23)<.37&&Math.abs(Math.abs(v.z)-2.8)<.72)||
          (Math.abs(v.x+21.5)<1.94&&Math.abs(v.z)<1.45&&v.y>6.26&&v.y<7.52))
        const grille=v.y>-.55&&v.y<.13&&v.x< -13.21&&v.x> -20.25&&Math.abs(Math.abs(v.z)-2.55)<.131
-       if(grille||cabin||(v.y>5&&v.y<12.5&&(v.x< -16||v.x>25)&&apertures.some(box=>box.containsPoint(v)))){
+       // Open outlines of the painted name can collapse under area pruning.
+       // Use the same curved face as transom.js in both portable detail levels.
+       const h=v.y-4.9+.00152*v.z*v.z
+       const nameboard=Math.abs(v.z)<4.45&&Math.abs(h)<.36&&Math.abs(v.x+31.045+.34*h-.0143*v.z*v.z)<.003
+       if(bore(v.x,v.y,v.z)||nameboard||grille||cabin||(v.y>5&&v.y<12.5&&(v.x< -16||v.x>25)&&apertures.some(box=>box.containsPoint(v)))){
          lock[j]=1
          count++
        }
@@ -171,7 +185,7 @@ async function prepare(ship,T,opt,catalog,meta){
    const simple=name.startsWith('Turns ' )?.12:kind==='canvas'?.17:tag.startsWith('gun/')?.65:staticLevel?.44:shell?.65:kind==='ink'?.2:.105
    if(!o.userData.cooperage&&idx.length>180&&!name.match(/^(ensign|admiral)$/)){
      const error=fine?.0012:shell?.004:kind==='canvas'?.043:staticLevel?.012:kind==='cloth'?.024:.018
-     const [next]=simplify(idx,p.array,3*Math.floor(idx.length*simple/3),error,o.matrixWorld,['paint','cloth','wood'].includes(kind)&&!count)
+     const [next]=simplify(idx,p.array,3*Math.floor(idx.length*simple/3),error,o.matrixWorld,['paint','cloth','wood','metal'].includes(kind)&&!count)
      if(next.length)idx=next
    }
    input+=t
@@ -222,6 +236,7 @@ async function prepare(ship,T,opt,catalog,meta){
 }
 
 import {loadShip} from './ship.js'
+import {boreMask} from './messBoards.js'
 import * as T from 'three/webgpu'
 import {MeshoptSimplifier as opt} from 'meshoptimizer/simplifier'
 async function exportShip(){

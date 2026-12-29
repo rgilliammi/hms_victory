@@ -1,5 +1,6 @@
 import { finishes } from './finishes.js'
 import { fitLeaf } from './cabinFit.js'
+import { leadSeat, standOffset } from './steering.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import * as T from 'three/webgpu'
 import { components, replaceParts } from './components.js'
@@ -871,7 +872,8 @@ export function cabinetShadows(node, M, deckY, texture, stats, helm, rope, mop) 
   for (const side of [-1, 1]) {
     bearing(helm[0] + side * 0.42, 0, 0.137, 0.88, 1)
     bearing(helm[0] + side * 0.42, 0, 0.23, 1.48, 2)
-    bearing(helm[0] + side * 0.309, side * 0.18, 0.16, 0.16, 0)
+    bearing(helm[0] + side * standOffset, 0, 0.14, 0.4, 0)
+    bearing(...leadSeat(helm, side), 0.16, 0.16, 0)
     for (const direction of [-1, 1]) bearing(helm[0] + 2 + side * 0.254, direction * 0.777, 0.141, 0.145, 0)
   }
   // The helm bulkhead ends at the two passage openings.

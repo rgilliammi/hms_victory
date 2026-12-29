@@ -1,8 +1,9 @@
 import { transport } from './transport.js'
+import { fittedLamp } from './cockpitDesk.js'
 import { finishes, stock } from './finishes.js'
 import { condition, readKelvin } from './kelvin.js'
 import { SternTrack } from './wake.js'
-import { hatches } from './hatches.js'
+import { riseRange, turnRange } from './pantry.js'
 import { channels } from './texels.js'
 // Portable light model. The ship stays at the origin for tracking precision.
 // Sky and water move relative to the deck. All distances below are metres.
@@ -142,7 +143,9 @@ const frag =
    float dist=length(view);view/=max(.001,dist);
    if(dot(n,view)<0.)n=-n;
    float h=P.y-(P.x<3.?1.6*pow(abs(P.x-3.)/31.,2.):.95*pow(abs(P.x-3.)/25.,2.));
-   if(kind==2.&&(${hatches.map(([x, y, w, d]) => 'abs(P.x-(' + x + '))<' + (w / 2 + 0.006) + '&&abs(P.z)<' + (d / 2 + 0.006) + '&&abs(h-' + (y + 0.13) + ')<.14').join('||')}))discard;
+   // Hatches are cut through both the planks and their lining at export.
+   bool batteryFloor=kind==2.&&h>.45&&h<5.35&&n.y>.7;
+   vec2 footprint=fwidth(P.xz);
    bool outside=h>7.1&&(P.x> -16.5||h>9.63)||h>5.12&&P.x>1.&&P.x<11.&&abs(P.z)<4.;
    vec3 col=tint.rgb*tint.rgb;
    float air=outside?1.:clamp(.1+.14*(h-.25),.085,.8);
@@ -150,7 +153,8 @@ const frag =
    float light=air*(.32+.68*sky);
    vec3 an=abs(n);
    vec2 st=an.y>.66?P.xz:(an.x>an.z?P.zy:P.xy);
-   float row=floor(st.y*4.2),offset=hash(row);
+   float courseZ=st.y/.23;
+   float row=floor(batteryFloor?courseZ:st.y*4.2),offset=hash(row);
    float cut=kind==2.?offset:hash(floor(st.y*.75));
    vec2 woodUV=vec2(.39*st.x+cut,st.y*.95);
    #ifdef ORDNANCE
@@ -176,17 +180,48 @@ const frag =
      shadow=contacts.y*k*day;
    }
    float hearth=0.;
-   if((kind==3.||kind==0.)&&abs(P.x-16.9)<1.48&&abs(P.z)<1.27&&P.y>3.32){
+   if((kind==3.||kind==0.)&&abs(P.x-${turnRange - 16.9})<1.48&&abs(P.z)<1.27&&P.y>3.32){
      hearth=1.-smoothstep(5.,5.61,P.y);
      if(kind==0.&&P.y<3.56)grain=mix(.5,grain,.16);
    }
    if(kind==2.||kind==1.||kind==0.||kind==7.||kind==6.||kind==14.){
      float board=kind==2.?1.:.1;
+     // Match the pale oil coat and sanded planks of the covered batteries.
+     if(kind==0.&&distance(tint.rg,vec2(.7,.5385))<.004&&abs(P.z)>1.&&h>.62&&h<7.18&&P.x> -18.8){
+       col=mix(vec3(.665,.548,.372),vec3(.674,.516,.291),step(2.87,h)*step(h,5.07));
+     }
+     if(kind==2.&&h>.5&&h<7.18&&n.y>.9){
+       col=mix(col,mix(vec3(.308,.234,.163),vec3(.403,.336,.247),step(2.84,h)),.65);
+     }
      float line=abs(fract(st.y*4.2)-.5);
      float seam=1.-smoothstep(.003,.012+fwidth(st.y)*3.,.5-line);
      seam*=1.-smoothstep(.032,.11,fwidth(st.y));
      float butt=(1.-smoothstep(0.,.001+fwidth(st.x)*.19,abs(fract(st.x*.205+offset)-.5)))*(1.-smoothstep(.05,.23,fwidth(st.x)));
-     col*=mix(.50,1.4,grain)*(.78+mix(.52,offset,board)*.32)*max(.25,1.-board*(seam*.71+butt*.55));
+     // Oil paint hides the grain. Scrubbed decks keep a quiet one under crisp seams.
+     col*=(kind==0.?mix(.85,1.1,grain):kind==2.?mix(.58,1.33,grain):mix(.50,1.4,grain))*(.78+mix(.52,offset,board)*.32);
+     if(batteryFloor){
+       // Match the gun-deck 230 mm strakes and staggered butts. The paired
+       // heads sit on each beam and either side of the 6.8 m planking ends.
+       float lower=1.-step(1.14,h);
+       float frame=P.x/1.7,course=(frame+fract(row*.25)*4.)*.25;
+       float u=(fract(course+.5)-.5)*6.8;
+       float across=(fract(courseZ+.5)-.5)*.23+(timber.g-.38)*.009;
+       float width=.0048+.0015*grain+lower*(.001+.005*smoothstep(.54,.81,grain));
+       float aa=max(.0006,.53*max(footprint.x,footprint.y));
+       float dx=max(.0006,.52*footprint.x),dz=max(.0006,.52*footprint.y);
+       float gapX=(1.-smoothstep(width-dx,width+dx,abs(u)))*min(1.,width/dx);
+       float gapZ=(1.-smoothstep(width-dz,width+dz,abs(across)))*min(1.,width/dz);
+       vec2 hole=vec2(min(abs(fract(frame)-.5)*1.7,abs(abs(u)-.055)),abs(across)-.049);
+       float nail=(1.-smoothstep(.017-aa,.017+aa,length(hole)))*min(1.,.000289/(aa*aa));
+       float pay=max(gapX,gapZ);
+       col=mix(col,vec3(.012,.008,.006)*(.69+.71*grain),pay);
+       col=mix(col,vec3(.008,.006,.005)*(.66+.81*grain),nail);
+       rough=mix(rough,.59-.27*nail,max(pay,nail));
+       // The exposed edges roll into the paying, with shallow cupping inboard.
+       vec2 d=vec2(u,across);
+       vec2 roll=sign(d)*(1.-smoothstep(vec2(.003),vec2(.014),abs(abs(d)-width)));
+       n=normalize(n+vec3(-.28*roll.x,0.,-.28*roll.y+.059*sin(courseZ*6.283185))*(1.-smoothstep(.004,.024,aa)));
+     }else col*=max(.28,1.-board*(seam*.62+butt*.51));
      if((kind==2.||kind==0.)&&an.y>.96&&P.x< -19.&&(abs(h-5.24)<.14||abs(h-7.39)<.14)&&n.y>.94){
        // Align the painted squares to windowSeats, including the aft infill.
        float tile=mod(floor((P.x+(h<7.16?29.4:29.8))/.62)+floor(P.z/.62),2.);
@@ -225,8 +260,8 @@ const frag =
        float rings=sin(radius*218.+timber.r*12.);
        float board=tint.r*tint.r/.492;
        if(board>.85&&board<1.1&&abs(tint.g*tint.g-.232*board)<.005)
-         col=vec3(.524,.212,.034)*board*(.77+grain*.43);
-       col=mix(col,vec3(.128,.078,.043)*(.58+grain*.65)*(.95+.106*rings),wheel);
+         col=vec3(.524,.212,.034)*board*(.93+grain*.12);
+       col=mix(col,vec3(.123,.09,.061)*(.58+grain*.65)*(.95+.106*rings),wheel);
        col*=.8+.2*smoothstep(-.86,-.42,q.y);
        rough=.46+.19*grain;
      }
@@ -282,7 +317,7 @@ const frag =
    // The masonry and the iron casing shield the outer tiles from
    // the fire. Limit the portable lamp approximation to the opening.
    if(hearth>0.){
-     vec3 bed=(P-vec3(17.9,3.84,.17))*vec3(1.,1.,.5);
+     vec3 bed=(P-vec3(${turnRange - 17.9},${3.84 + riseRange},-.17))*vec3(1.,1.,.5);
      float door=1.-smoothstep(.02,.097,dot(bed,bed));
      warm*=mix(1.,.17+.66*door,hearth);
    }
@@ -290,6 +325,12 @@ const frag =
    vec3 d=burst-P;
    warm+=flash*9./(1.+dot(d,d));
    vec3 lit=col*(ambient*occlusion*(shade*vec3(.88,.935,1.)+.13*max(0.,dot(n,vec3(-.45,.22,.58))))+deckSun*(.98*ndl+.055)+vec3(1.,.52,.206)*warm*1.4);
+   if(h>2.91&&h<5.28&&abs(P.x-15.82)<2.6&&abs(P.z)<2.6){
+     vec3 aperture=vec3(15.821,5.42,.565)-vec3(P.xy,abs(P.z));
+     float opening=1.-smoothstep(.18,2.13,length(aperture.xz));
+     float face=max(0.,dot(n*vec3(1.,1.,sign(P.z)),normalize(aperture)));
+     lit+=day*occlusion*opening*col*vec3(.83,.93,1.)*(.33+face*1.27);
+   }
    // Interior bounce off the painted lining. Keep it below the overhead
    // and taper off inboard rather than raising the entire exposure.
    float battery=smoothstep(2.8,4.2,abs(P.z))*(1.-smoothstep(6.9,7.45,abs(P.z)))*step(.68,h)*step(h,7.18);
@@ -299,7 +340,7 @@ const frag =
    float dx=abs(fract((P.x+24.2-1.7*middle)/3.4+.5)-.5)*3.4;
    float windowLight=battery*(1.-smoothstep(.3,1.65,dx))*day*ports;
    lit+=col*windowLight*occlusion*vec3(.42,.49,.61)*(.48+.52*n.y);
-   if(kind==2. && h<7.15 && !(P.x< -19. && h>5.))lit*=vec3(.91,.76,.63)*(.8+.37*grain);
+   if(kind==2. && h<7.15 && !(P.x< -19. && h>5.))lit*=vec3(.93,.87,.79)*(.88+.22*grain);
    if(kind==12.)lit+=col*day*vec3(.36,.245,.13)*max(0.,-dot(n,sun));
    lit+=mix(vec3(.22),col,metal)*gloss*(.33+.97*metal)*(.25+day)*(.4+ndl);
    if(kind==3.&&abs(P.x-19.255)<.445&&abs(abs(P.z)-3.067)<.14&&P.y>4.211&&P.y<4.409){
@@ -360,8 +401,8 @@ const frag =
    }
    if(hearth>0.)lit*=mix(vec3(1.),mix(vec3(.48,.56,.63),vec3(.64,.70,.73),max(n.y,0.)),hearth);
    // Resolve the shallow coal bed separately from the ship's lamps.
-   if((kind==14.||kind==9.||kind==8.)&&abs(P.x-17.872)<.022&&abs(P.y-3.84)<.125&&abs(P.z)<.49){
-     float z=P.z, v=P.y-3.84;
+   if((kind==14.||kind==9.||kind==8.)&&abs(P.x-${turnRange - 17.872})<.022&&abs(P.y-${3.84 + riseRange})<.125&&abs(P.z)<.49){
+     float z=-P.z, v=P.y-${3.84 + riseRange};
      float crack=sin(z*81.+v*113.)+sin(v*72.-z*137.);
      float bed=sin(z*65.+v*14.+crack*.74)*sin(v*82.+z*16.-crack*.39)
        +sin(z*99.-v*42.)*.33+sin(z*17.)*.44+sin(z*222.+v*145.)*sin(v*191.-z*81.)*.41-v*7.5;
@@ -398,7 +439,7 @@ export function surfaces(scene, J, bones, sd, [map, occ, bytes, lighting, tow], 
   const rug = floorcloth(T, 0.75)
   map.wrapS = map.wrapT = T.RepeatWrapping
   map.anisotropy = 2
-  const lamps = J.lamps.map((a) => new T.Vector3(...a)),
+  const lamps = J.lamps.map((a) => new T.Vector3(...fittedLamp(a))),
     positions = lamps.slice(0, 5)
   const shell = new T.DataTexture(
     Uint16Array.from(breadth, (x) => T.DataUtils.toHalfFloat(x)),

@@ -1,7 +1,17 @@
-import { diffuseContribution, output, normalView, roughness as surfaceRoughness } from 'three/tsl'
+import { output, normalView, roughness as surfaceRoughness } from 'three/tsl'
 import { finishes, stock as finishClass } from './finishes.js'
-import { transfer, roomSpecular } from './roomLight.js'
+import { roomSpecular } from './roomLight.js'
+import { interiorLight, gunPorts } from './interiorLight.js'
 import { fixedCordage, closeBreeching } from './breeching.js'
+import { dayWatch } from './dayWatch.js'
+import { fitCapstan } from './capstan.js'
+import { beakhead } from './beakhead.js'
+import { galley } from './galley.js'
+import { stockFinish } from './provisions.js'
+import { rangeLayout } from './rangeLayout.js'
+import { gratingBeds } from './gratingBeds.js'
+import { sources, turnRange, riseRange } from './pantry.js'
+import { shelfCord } from './orlopJoinery.js'
 import { clearBatteryScreens } from './apertures.js'
 import { capstanReach } from './walk.js'
 import { squall } from './settings.js'
@@ -16,7 +26,10 @@ import { seatTimbers } from './seating.js'
 import { sectors } from './sectors.js'
 import { chisel, finishCarvings } from './carving.js'
 import { hatches } from './hatches.js'
+import { openHatches } from './openTimber.js'
 import { refurnish, inspectFit } from './watch.js'
+import { fittedLamp } from './cockpitDesk.js'
+import { clearCarronadeCoil } from './carronadeSlide.js'
 import { passageWorks } from './passage.js'
 import { canvasTexture, keelY, keel } from './trim.js'
 import { floorcloth, yardMaps, irradiance, finishYard } from './yard.js'
@@ -37,10 +50,11 @@ async function surface(pool, url, name) {
 }
 import { seatSwab, exterior, bindNets, ratlines, fairCanvas } from './exterior.js'
 import { contacts } from './contacts.js'
-import { survey } from './survey.js'
+import { survey, lanternLeads } from './survey.js'
+import { repairs } from './repairs.js'
 import { charts } from './chart.js'
 import { details } from './details.js'
-import { optics } from './optics.js'
+import { optics, watchLights, landingLights } from './optics.js'
 import { wheelRims, cable, layCable } from './joinery.js'
 import { clearance, stores } from './stores.js'
 import { battery, carriageOchre, tubeFinish } from './battery.js'
@@ -52,6 +66,7 @@ import {
   If,
   uniform,
   uniformArray,
+  renderGroup,
   attribute,
   varying,
   vec2,
@@ -83,12 +98,13 @@ import {
   positionGeometry,
   normalGeometry,
   positionWorld,
+  positionView,
+  normalViewGeometry,
   normalWorld,
   transformNormalToView,
   cameraPosition,
   bumpMap,
   faceDirection,
-  Loop,
 } from 'three/tsl'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
@@ -108,7 +124,9 @@ export const U = {
   pick: uniform(-1),
 }
 export const soak = Array.from({ length: 21 }, () => new THREE.Vector2())
-const stains = uniformArray(soak, 'vec2')
+const stains = uniformArray(soak, 'vec2').setGroup(renderGroup)
+// Keep changing ship, sky and lens uniforms in their original bindings.
+// Share the array inputs that are constant across all draws of a pass.
 const V3 = (a) => new THREE.Vector3(...a)
 import { deckY, sheer } from './deckLevel.js'
 export { deckY, sheer }
@@ -119,7 +137,7 @@ const gunFinish = new URLSearchParams(globalThis.location?.search).get('glossgun
 // reaches the deck through hatchways and gratings. Set by judgement. No
 // measurement was found.
 const SHUT = 0.14
-const glossGuns = gunFinish === null ? 0 : gunFinish === 'satin' ? 0.12 : 0.27
+const glossGuns = gunFinish === null ? 0.083 : gunFinish === 'satin' ? 0.12 : 0.27
 const sheerN = Fn(([x]) =>
   select(x.lessThan(3), x.sub(3).div(31).pow(2).mul(1.6), x.sub(3).div(25).pow(2).mul(0.95))
 )
@@ -127,9 +145,7 @@ const cutMask = Fn(() => {
   const zz = shp.y.sub(sheerN(shp.x))
   return U.side.notEqual(0).and(shp.z.mul(U.side).greaterThan(U.off)).or(zz.greaterThan(U.level)).not()
 })
-// --------------------------------------------------------------- lantern light below decks, worked per pixel so it falls on both sides of every bulkhead
-const LP = Array.from({ length: 46 }, () => new THREE.Vector4(0, -99, 0, 0)),
-  LU = uniformArray(LP, 'vec4')
+// Include the underside of the uppermost deck but leave its walking surface outdoors.
 const below = Fn(([bias]) => {
   const zz = shp.y.sub(sheerN(shp.x)).sub(shp.z.div(7.5).pow(2).oneMinus().mul(0.16)).sub(bias),
     waist = shp.x.greaterThan(0.5).and(shp.x.lessThan(12.5)).and(abs(shp.z).lessThan(4.6)),
@@ -141,68 +157,27 @@ const below = Fn(([bias]) => {
     .mul(step(-32.4, shp.x))
     .mul(step(shp.x, 26.5))
 })
-const lantern = Fn(([n, reflected]) => {
-  const highlight = float(0).toVar()
-  const s = float(0).toVar(),
-    p = shp.toVar()
-  Loop(46, ({ i }) => {
-    const d = LU.element(i).xyz.sub(p).toVar(),
-      r2 = dot(d, d).toVar()
-    If(r2.lessThan(60), () => {
-      const r = r2.max(0.0001).sqrt(),
-        hold = LU.element(i).y.lessThan(-2),
-        w = smoothstep(-1.15, -0.85, d.y).mul(
-          smoothstep(select(hold, float(4.2), float(2.1)), select(hold, float(3.6), float(1.7)), d.y)
-        )
-      const phase = LU.element(i).x.mul(13.73).add(LU.element(i).z.mul(3.47)),
-        twitch = sin(T.mul(7.54).add(phase))
-          .mul(0.054)
-          .add(sin(T.mul(14.23).add(phase.mul(0.79))).mul(0.037))
-          .add(1)
-      // One light list for diffuse and the broken reflection in rubbed boards.
-      if (reflected) {
-        const lobe = dot(reflected, d).div(r).clamp(0, 1).pow(52)
-        highlight.addAssign(lobe.mul(w).mul(twitch).div(r2.mul(0.046).add(0.72)))
-      }
-      s.addAssign(
-        w
-          // Aisle lanterns pick out the near chimes. Keep the far stacks dark.
-          .mul(select(hold, float(6.35), float(1.14)))
-          .mul(twitch)
-          .mul(dot(n, d).div(r).mul(0.62).add(0.38).max(0))
-          .div(r2.mul(0.72).add(0.29))
-          .mul(smoothstep(select(hold, 4.62, 4.45), select(hold, 1.75, 1.85), r))
-      )
-    })
-  })
-  return reflected ? vec2(s, highlight) : s
-})
-// The ship-local field already includes blocked paths and integrates radiance
-// over the diffuse hemisphere. The sky AO mask is for the environment only.
-// Applying it again here extinguishes light in enclosed decks. Respect the
-// material's diffuse share and Fresnel energy loss on the return path.
-function indirectReturn(material, bounce) {
-  const setup = material.setupLightingModel.bind(material)
-  material.setupLightingModel = (...args) => {
-    const model = setup(...args)
-    const diffuse = model.indirectDiffuse.bind(model)
-    model.indirectDiffuse = (builder) => {
-      diffuse(builder)
-      builder.context.reflectedLight.indirectDiffuse.addAssign(
-        bounce.mul(diffuseContribution).mul(model.totalScatteringDielectric.oneMinus())
-      )
-    }
-    return model
-  }
-}
-// Broad sky source through the nearest broadside, diffuse floor return below.
-const portResponse = (normal) => {
-  const outward = shp.z.div(2).clamp(-1, 1)
-  const incidence = normal.z.mul(outward).mul(0.83).add(normal.y.mul(0.48))
-  return incidence.mul(0.54).add(0.89).clamp(0.42, 1.43)
-}
+
 const LAMPC = vec3(1, 0.552, 0.245),
   lampK = U.lamps.mul(U.flick).mul(S.day.mul(-0.25).add(1)).mul(0.635)
+
+// The procedural seams, joints and recessed heads are defined in metres.
+// Offsetting texture UVs cannot sample a change in their height. Differentiate
+// the assembled height once, retaining both pixel dimensions in view space.
+const reliefNormal = Fn(([h]) => {
+  const n = normalViewGeometry.mul(faceDirection)
+  const x = positionView.dFdx(),
+    y = positionView.dFdy()
+  const a = cross(y, n),
+    b = cross(n, x)
+  const det = dot(x, a)
+  const delta = a
+    .mul(h.dFdx())
+    .add(b.mul(h.dFdy()))
+    .mul(det.sign().div(det.abs().max(1e-10)))
+  const filtered = delta.div(dot(delta, delta).mul(1.46).add(1).sqrt())
+  return normalize(n.sub(filtered))
+})
 // --------------------------------------------------------------- hull, deck and fittings
 export function makeMaterials(noise, oak, finish, stock, maps) {
   const carpet = floorcloth(THREE),
@@ -309,8 +284,9 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
             .add(step(3.44, zz).mul(step(zz, 4.66)))
             .add(step(5.62, zz).mul(step(zz, 6.74)))
             .add(step(7.7, zz).mul(step(zz, 8.5)))
-            .mul(step(p.x, 28.25))
-            .mul(step(0.42, az))
+            // Carry the bands round the bow. They die out against the stem itself.
+            .mul(step(p.x, 31))
+            .mul(step(mix(float(0.42), float(0.3), step(0, p.x)), az))
         const row = zz.div(0.285),
           id = floor(row),
           h = hash(id.add(40)),
@@ -324,8 +300,8 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
           wear = t1.x.mul(0.6).add(t2.y.mul(0.4)),
           fade = smoothstep(0.42, 0.72, wear)
         const o = mix(
-            mix(vec3(0.566, 0.336, 0.19), vec3(0.443, 0.234, 0.125), pid.mul(0.6)),
-            vec3(0.56, 0.375, 0.16),
+            mix(vec3(0.592, 0.413, 0.196), vec3(0.545, 0.371, 0.17), pid.mul(0.6)),
+            vec3(0.61, 0.443, 0.226),
             fade.mul(0.5)
           ),
           b = mix(
@@ -337,20 +313,20 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         pc = mix(
           pc,
           mix(vec3(0.023, 0.022, 0.022), vec3(0.21, 0.125, 0.055), och),
-          smoothstep(0.52, 0.8, st.y.mul(0.6).add(st.x.mul(0.4))).mul(0.7)
+          smoothstep(0.62, 0.9, st.y.mul(0.6).add(st.x.mul(0.4))).mul(0.16)
         )
         pc = mix(
           pc,
           vec3(0.19, 0.15, 0.11),
           smoothstep(0.8, 0.86, t2.y)
             .mul(smoothstep(0.5, 0.7, t1.w))
-            .mul(0.8)
+            .mul(0.24)
         )
         // Lampblack over the wales stays dark in raking sun. Let worn
         // patches and the exposed edges catch light individually.
         const black = och.oneMinus().mul(smoothstep(0.42, 1.2, p.y))
         pc = pc.mul(mix(vec3(1), vec3(0.51, 0.59, 0.66), black))
-        pc = mix(pc, vec3(0.005, 0.005, 0.006), seam.mul(0.62))
+        pc = mix(pc, vec3(0.005, 0.005, 0.006), seam.mul(0.43))
         // Dark plugged fastenings near the ends of each strake. Fade with distance.
         const fine = smoothstep(0.0, 1, float(1).sub(length(cameraPosition.sub(positionWorld)).div(24)))
         const butt = abs(fract(sx.add(0.5)).sub(0.5)).mul(6.4)
@@ -360,8 +336,8 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
           .sub(smoothstep(0.008, 0.017, dist))
           .mul(fine)
         const stockSide = texture(stock, vec2(sx.add(h), zz.mul(0.65).add(pid)))
-        pc = pc.mul(stockSide.r.sub(0.5).mul(0.88).add(1))
-        pc = pc.mul(nail.mul(-0.48).add(1))
+        pc = pc.mul(stockSide.r.sub(0.5).mul(0.052).add(1))
+        pc = pc.mul(nail.mul(-0.2).add(1))
         const tide = smoothstep(2.2, 0.5, p.y.add(t1.x.mul(1.4))),
           salt = smoothstep(0.3, 1.2, p.y)
             .mul(smoothstep(2.6, 1.4, p.y))
@@ -383,32 +359,51 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         const oxideEdge = cs.mul(smoothstep(0.33, 0.74, vd))
         cc = mix(cc, vec3(0.086, 0.177, 0.136), oxideEdge.mul(0.48))
         const isC = step(p.y, 0.38)
-        col = mix(pc.mul(grain(p.x, p.y).mul(0.43).add(1)), cc, isC)
+        col = mix(pc.mul(grain(p.x, p.y).mul(0.035).add(1)), cc, isC)
         rough = mix(float(0.4).add(fade.mul(0.2)).sub(tide.mul(0.2)).sub(black.mul(0.085)), float(0.42), isC)
         metal = isC.mul(smoothstep(0.75, 0.4, vd)).mul(0.75)
         bump = mix(
-          pid.mul(0.35).add(t2.y.mul(0.22)).sub(seam),
+          pid.mul(0.18).add(t2.y.mul(0.071)).sub(seam.mul(0.72)),
           cid.mul(0.4).add(t2.x.mul(0.3)).sub(cs),
           isC
         ).mul(0.018)
-        bump = bump.sub(nail.mul(0.004)).add(stockSide.g.mul(0.0016).mul(isC.oneMinus()))
+        bump = bump.sub(nail.mul(0.004)).add(stockSide.g.mul(0.00058).mul(isC.oneMinus()))
         const streaks = texture(finish, vec2(p.x.mul(0.31), p.y.mul(0.19)))
         const run = smoothstep(0.54, 0.82, streaks.b.mul(0.77).add(t1.x.mul(0.23)))
-        const flake = smoothstep(0.73, 0.89, finishAt.r.add(run.mul(0.07)).add(seam.mul(0.09)))
-        col = col.mul(timber.r.mul(0.62).add(0.69)).mul(run.mul(-0.27).add(1))
+        // Copper keeps its broken film. Painted strakes lose only small chips along a seam.
+        const flake = mix(
+          smoothstep(0.88, 0.98, finishAt.r.add(run.mul(0.04)).add(seam.mul(0.12))),
+          smoothstep(0.73, 0.89, finishAt.r.add(run.mul(0.07)).add(seam.mul(0.09))),
+          isC
+        )
+        col = col
+          .mul(mix(timber.r.mul(0.055).add(0.9725), timber.r.mul(0.62).add(0.69), isC))
+          .mul(run.mul(mix(float(-0.09), float(-0.27), isC)).add(1))
         // Keep small chips distinct from the darker paint on the wales.
         const exposed = mix(vec3(0.156, 0.082, 0.037), vec3(0.069, 0.169, 0.118), isC)
         col = mix(col, exposed, flake.mul(max(och, isC).mul(0.42).add(0.35)))
         // Preserve narrower highlights on dark paint between the weathered areas.
         const tar = max(och, isC).oneMinus()
         m.specularIntensityNode = mix(1, streaks.b.mul(0.18).add(0.067), tar)
-        rough = rough.add(streaks.b.sub(0.5).mul(0.45)).add(flake.mul(0.22))
+        rough = rough.add(streaks.b.sub(0.5).mul(mix(float(0.225), float(0.45), isC))).add(flake.mul(0.22))
         rough = mix(rough, rough.mul(0.46).add(0.365), tar)
-        bump = bump.mul(0.41).add(timber.g.mul(0.0018)).add(finishAt.g.mul(0.0008)).sub(flake.mul(0.001))
+        bump = bump
+          .mul(0.41)
+          .add(timber.g.mul(mix(float(0.0003), float(0.0018), isC)))
+          .add(finishAt.g.mul(mix(float(0.00022), float(0.0004), isC)))
+          .sub(flake.mul(0.001))
       } else if (cls === 'deck') {
         // 230 mm strakes, staggered four-frame butts and paired timber plugs.
-        const edge = texture(finish, p.xz.mul(0.89)),
-          row = p.z.add(edge.r.sub(0.5).mul(0.009)).div(0.23)
+        const top = step(0.45, n.y.mul(faceDirection))
+        const inside = top.mul(step(0.45, zz)).mul(step(zz, 5.35))
+        const lower = inside.mul(step(zz, 1.14))
+        const edge = texture(finish, p.xz.mul(0.89))
+        const checks = texture(finish, p.xz.mul(vec2(2.31, 6.78)))
+        const spread = checks.r.mul(0.62).add(edge.g.mul(0.38))
+        const row = p.z
+          .add(edge.r.sub(0.5).mul(0.009))
+          .add(checks.g.sub(0.5).mul(0.004).mul(inside))
+          .div(0.23)
         const id = floor(row),
           frame = p.x.div(1.7),
           course = frame.add(id.mul(0.25).fract().mul(4)).div(4)
@@ -416,13 +411,38 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         const dist = (a, pitch) => abs(fract(a.add(0.5)).sub(0.5)).mul(pitch)
         const across = dist(row, 0.23),
           end = dist(course, 6.8)
-        const gap = min(across, end),
-          seam = line(gap, edge.r.mul(0.003).add(0.0031)),
-          lip = line(gap, float(0.012))
+        // Pitch is proud in short stretches and sunk elsewhere. The paying
+        // feathers into the wood at checks and around the ends of the planks.
+        const gap = min(across, end)
+        const packed = smoothstep(0.46, 0.74, spread).mul(inside)
+        const bleed = smoothstep(0.086, 0.009, end).mul(lower)
+        const width = edge.r
+          .mul(0.002)
+          .add(0.0036)
+          .add(packed.mul(0.0023))
+          .add(lower.mul(0.00083))
+          .add(lower.mul(smoothstep(0.54, 0.72, spread)).mul(0.0053))
+          .add(bleed.mul(0.0024))
+        const seam = line(gap, width)
+        const lip = line(gap, mix(float(0.012), width.add(0.008).add(packed.mul(0.007)), inside))
         const bolt = min(dist(frame.add(0.5), 1.7), abs(end.sub(0.055)))
-        const hole = length(vec2(bolt, abs(across.sub(0.049))))
-        const plug = line(hole, float(0.016)),
-          rim = line(hole, float(0.019)).sub(plug)
+        const pin = hash(
+          id
+            .mul(83)
+            .add(floor(frame.mul(2).add(0.5)))
+            .add(step(0.5, fract(row)).mul(67))
+            .add(5670)
+        )
+        const hole = length(
+          vec2(
+            bolt.mul(pin.sub(0.5).mul(inside).mul(0.27).add(1)),
+            abs(across.sub(0.049).add(pin.sub(0.5).mul(inside).mul(0.009)))
+          )
+        )
+        const head = float(0.016).add(pin.sub(0.32).mul(inside).mul(0.0054)).add(lower.mul(0.0016))
+        const plug = line(hole, head)
+        const rim = line(hole, head.add(0.003)).sub(plug)
+        const stain = smoothstep(0.053, 0.016, hole.add(checks.r.sub(0.5).mul(0.026))).mul(inside)
         // Each length of timber has its own cut, width of growth rings and direction.
         const cut = hash(
           id
@@ -459,7 +479,6 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
           grime = wood.b.mul(0.55).add(edge.r.mul(0.45))
         const patch = texture(finish, p.xz.mul(vec2(0.115, 0.22))).r
         const scuff = smoothstep(0.61, 0.79, grime.add(patch.sub(0.5).mul(0.47)).add(pid.sub(0.5).mul(0.11)))
-        const top = step(0.45, n.y.mul(faceDirection))
         const outer = max(
           step(7.21, zz),
           step(5, zz)
@@ -469,37 +488,58 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         )
         const path = smoothstep(4.6, 1.4, abs(p.z)).mul(0.64).add(patch.mul(0.56)).min(1)
         const oakTone = mix(
-          vec3(0.138, 0.081, 0.042),
-          vec3(0.359, 0.242, 0.15),
+          vec3(0.176, 0.118, 0.071),
+          vec3(0.372, 0.273, 0.182),
           pid.mul(0.45).add(path.mul(0.55))
         )
         const sun = mix(
-          vec3(0.271, 0.198, 0.141),
-          vec3(0.56, 0.514, 0.441),
+          vec3(0.302, 0.275, 0.236),
+          vec3(0.398, 0.372, 0.33),
           pid.mul(0.45).add(patch.mul(0.55))
         )
-        const bleach = mix(sun, vec3(0.475, 0.429, 0.36), 0.24)
+        const bleach = mix(sun, vec3(0.362, 0.336, 0.294), 0.3)
         const soak = exp(end.mul(-11)).mul(patch.mul(0.39)).add(lip.mul(0.122))
-        const tone = mix(vec3(0.69, 0.584, 0.46), vec3(1.19, 1.18, 1.15), cut.mul(0.72).add(path.mul(0.28)))
+        const tone = mix(
+          mix(vec3(0.72, 0.65, 0.57), vec3(0.84, 0.82, 0.79), outer),
+          vec3(1.17, 1.16, 1.14),
+          cut.mul(0.72).add(path.mul(0.28))
+        )
         // Retain the scan's pores and end checks. Reduce the colour jump between
         // adjoining scrubbed boards without washing out the grain.
-        const worn = mix(oakTone, vec3(0.235, 0.155, 0.094), 0.38)
+        // Sanded pale stock in the upper batteries. Retain more of the
+        // darker oak colour below, where drying limited wet scrubbing.
+        const sanded = mix(vec3(0.308, 0.234, 0.163), vec3(0.403, 0.336, 0.247), step(2.84, zz))
+        const worn = mix(oakTone, sanded, 0.68)
+        // On the exposed deck the scan and the procedural vein describe
+        // the same grain. Reduce the doubled contrast in raking sunlight.
+        const openDeck = step(7.21, zz).mul(top)
         const boards = mix(worn, bleach, outer)
-          .mul(mix(vec3(1), albedo.rgb.mul(1.24).add(0.45), 0.78))
+          .mul(
+            mix(
+              vec3(1),
+              albedo.rgb.mul(1.24).add(0.45),
+              mix(float(0.74), float(0.5), outer).sub(openDeck.mul(0.105))
+            )
+          )
           .mul(tone)
           .mul(soak.oneMinus())
-          .mul(vein.mul(1.24).add(1).max(0.23))
-          .mul(patch.mul(0.56).add(0.71))
-        col = mix(boards, boards.mul(vec3(0.37, 0.233, 0.172)), scuff.mul(outer.mul(0.44).add(0.53)))
+          .mul(
+            vein
+              .mul(mix(float(0.91), float(0.92), outer).sub(openDeck.mul(0.22)))
+              .add(1)
+              .max(0.26)
+          )
+          .mul(patch.mul(0.26).add(0.87))
+        col = mix(boards, boards.mul(vec3(0.62, 0.56, 0.5)), scuff.mul(outer.mul(-0.2).add(0.42)))
         col = mix(
           col,
-          mix(vec3(0.19, 0.111, 0.048), vec3(0.58, 0.399, 0.218), outer).mul(edge.r.mul(0.61).add(0.72)),
+          mix(vec3(0.31, 0.235, 0.155), vec3(0.53, 0.485, 0.41), outer).mul(edge.r.mul(0.61).add(0.72)),
           plug
         )
         col = mix(
-          col.mul(rim.mul(-0.37).add(1)).mul(lip.mul(-0.23).add(1)),
+          col.mul(rim.mul(-0.19).add(1)).mul(lip.mul(-0.16).add(1)),
           vec3(0.012, 0.009, 0.008),
-          seam.mul(0.96)
+          seam.mul(openDeck.mul(-0.042).add(0.91))
         )
         const wq = shp.xz.sub(vec2(-9.5, -2.4))
         const wet = smoothstep(1.05, 0.8, length(wq.div(vec2(1.5, 1.05))).add(patch.sub(0.5).mul(0.62)))
@@ -510,7 +550,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
           col.mul(wet.mul(-0.55).add(1)),
           top
         )
-        rough = mix(float(0.52).sub(path.mul(0.235)), float(0.635), outer)
+        rough = mix(float(0.57).sub(path.mul(0.155)), float(0.635), outer)
           .add(vein.mul(0.51).add(cut.sub(0.5).mul(0.18)))
           .add(scuff.mul(0.19))
           .sub(wet.mul(0.43))
@@ -538,25 +578,63 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         finishProfile = mix(finishProfile, profile('wornOak'), top.mul(outer.oneMinus()))
         const grainWear = curl.mul(0.86).add(edge.g.sub(0.5).mul(0.24)).clamp(-0.34, 0.31)
         col = col.mul(grainWear.mul(top).add(1))
+        // The museum floor is heavily worn. Keep the contrast of dark
+        // fastening seats in dry scrubbed oak without duplicating its finish.
+        const ferrule = mix(vec3(0.027, 0.021, 0.016), vec3(0.074, 0.051, 0.032), pin).mul(
+          checks.g.mul(0.96).add(0.62)
+        )
+        const tar = vec3(0.012, 0.009, 0.007).mul(checks.g.mul(1.32).add(0.44))
+        const drag = smoothstep(0.84, 0.35, spread).mul(lip).mul(0.2).add(0.72)
+        const salt = wood.b.mul(0.62).add(checks.r.mul(0.38))
+        const split = smoothstep(0.56, 0.76, salt).mul(lip).mul(inside)
+        col = col.mul(stain.mul(-0.47).add(1)).mul(split.mul(-0.58).add(1))
+        col = mix(col, mix(ferrule, tar, lower.mul(0.19)), plug.mul(inside))
+        // A little paying gathers in pulled end grain and drags along a
+        // few fasteners. Break the trail at the grain, never in the bore.
+        const streak = smoothstep(0.022, 0.003, across.sub(0.049).add(checks.r.sub(0.5).mul(0.014)).abs())
+          .mul(smoothstep(0.118, 0.016, bolt.add(checks.g.sub(0.5).mul(0.054))))
+          .mul(smoothstep(0.54, 0.94, pin))
+          .mul(smoothstep(0.34, 0.77, salt.add(spread.mul(0.22))))
+          .mul(lower)
+        const wick = smoothstep(0.047, 0.005, gap)
+          .mul(smoothstep(0.052, 0.009, end))
+          .mul(smoothstep(0.38, 0.73, spread.add(checks.g.mul(0.18))))
+          .mul(lower)
+        const residue = max(streak, wick)
+        col = mix(col, tar, max(seam.mul(inside).mul(drag), residue.mul(0.86)))
+        col = col.mul(rim.mul(pin.mul(0.72).add(0.24)).mul(inside).add(1))
         rough = rough
           .sub(grainWear.mul(top).mul(0.32))
           .add(curl.mul(0.52))
           .add(aged.mul(0.074))
           .add(cut.sub(0.6).mul(0.21).mul(traffic))
           .sub(plug.mul(0.09))
+        rough = mix(rough, checks.g.mul(0.26).add(0.426), seam.max(plug).max(residue).mul(inside))
         // Wear follows the raised sides of the plank seams. Keep pitch
         // and plugs matte and leave the weather decks alone.
         const ridge = smoothstep(0.057, 0.009, across).mul(seam.oneMinus()).mul(plug.oneMinus())
         const rubbedEdge = traffic.mul(ridge).mul(smoothstep(0.23, 0.73, edge.g.add(curl.mul(0.6))))
         rough = rough.sub(rubbedEdge.mul(0.17)).max(0.22)
-        slopes = vec3(fibre.y, 0, fibre.x).mul(top.mul(0.88))
+        slopes = vec3(fibre.y, 0, fibre.x).mul(top.mul(openDeck.mul(-0.19).add(0.88)))
         bump = wood.g
           .mul(0.00236)
           .add(edge.g.mul(0.00062))
-          .sub(lip.mul(0.0016))
-          .sub(seam.mul(0.0024))
+          .sub(lip.mul(0.001))
+          .sub(seam.mul(0.0016))
           .sub(scuff.mul(0.0008))
-          .sub(rim.mul(0.0008))
+          .sub(rim.mul(0.0004))
+        const hollow = smoothstep(0.045, 0.013, hole)
+        const eased = smoothstep(0.028, 0.005, gap)
+        const cup = fract(row).sub(0.5).pow(2).mul(cut.sub(0.32).mul(0.009))
+        const wear = eased
+          .mul(-0.0017)
+          .sub(hollow.mul(0.0027))
+          .sub(plug.mul(0.0013))
+          .sub(residue.mul(0.00084))
+          .sub(split.mul(0.0016))
+          .sub(seam.mul(spread.mul(0.0031).add(0.00042)))
+          .add(cup)
+        bump = bump.add(wear.mul(inside).mul(smoothstep(0.046, 0.009, fwidth(p.x).max(fwidth(p.z)))))
       } else if (cls === 'wood') {
         const cutFace = vec2(
           p.z
@@ -671,7 +749,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         rough = rough.sub(burnish.mul(0.148)).add(hold.mul(0.052))
         col = col.mul(burnish.mul(0.24).add(0.901))
         metal = metal.mul(oxide.oneMinus())
-        const hearth = vec3(shp.x.sub(16.9), shp.y.sub(4.37), shp.z)
+        const hearth = vec3(shp.x.sub(turnRange - 16.9), shp.y.sub(4.37 + riseRange), shp.z)
         const soot = smoothstep(1.91, 0.42, dot(hearth, hearth)).mul(smoothstep(0.18, 0.71, t2.x))
         col = col.mul(soot.mul(-0.63).add(1))
         const pits = smoothstep(0.62, 0.82, t2.z).mul(oxide.mul(0.78).add(0.18))
@@ -703,13 +781,15 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
           // Oiled iron reads through the specular lobe. Suppress the broad
           // timber streaks and retain small pits. Axial position is gun-local.
           const bore = L0.x.oneMinus().mul(3).clamp(0, 1)
-          // Cast iron under old blacking is a mottled dark grey with brown oxide
-          // in the hollows. Pure black hid the pits and the casting scale.
+          // Keep the blacking continuous. Limit warm oxide to pits and
+          // worn corners, leaving the aperture reflection legible.
           const mottle = scale.g.sub(0.5).mul(tube)
-          const rust = smoothstep(0.52, 0.8, tri(p, n, 2.6).x.add(mottle.mul(0.7))).mul(tube)
-          const black = mix(vec3(0.014, 0.015, 0.017), vec3(0.046, 0.044, 0.043), tube)
-            .mul(grain.mul(0.42).add(1))
-            .mul(mottle.mul(0.95).add(1))
+          const rust = smoothstep(0.63, 0.84, tri(p, n, 2.6).x.add(mottle.mul(0.48)))
+            .mul(tube)
+            .mul(pores.mul(0.55).add(edge.mul(0.23)).add(0.22))
+          const black = mix(vec3(0.014, 0.015, 0.017), vec3(0.012, 0.013, 0.015), tube)
+            .mul(grain.mul(0.28).add(1))
+            .mul(mottle.mul(0.51).add(1))
           const skin = mix(
             mix(black, vec3(0.069, 0.059, 0.052), rubbed.mul(0.31)),
             vec3(0.07, 0.041, 0.025),
@@ -724,8 +804,8 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
               .sub(rubbed.mul(0.125))
               .add(pores.mul(0.16))
               .add(bore.mul(0.46))
-              .add(tube.mul(0.12))
-              .add(mottle.mul(0.34))
+              .add(tube.mul(0.007))
+              .add(mottle.mul(0.19))
               .add(rust.mul(0.16)),
             casting
           )
@@ -837,7 +917,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         const valley = smoothstep(0.4, 1, cos(rm.y))
         const yarn = wrap.mul(2.0).sub(run.mul(39)).add(fuzz.mul(3.4))
         const filaments = sin(yarn).mul(smoothstep(3.1, 0.68, fwidth(yarn)))
-        let fibre = fuzz.mul(1.34).add(ridges.mul(0.23)).add(filaments.mul(0.17)).sub(valley.mul(0.33))
+        let fibre = fuzz.mul(0.9).add(ridges.mul(0.23)).add(filaments.mul(0.17)).sub(valley.mul(0.26))
         if (maps.fitting) {
           // Resolve the smaller yarn bundles at arm's length on the P09 bight.
           const here = step(19, rm.y)
@@ -872,10 +952,10 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
       } else if (cls === 'paint') {
         const st = nz(vec2(p.x.add(p.z).mul(0.5), p.y.mul(0.05))),
           dirt = smoothstep(0.55, 0.85, st.y.mul(0.6).add(t1.x.mul(0.4)))
-        col = mix(C.mul(t2.x.mul(0.34).add(0.8)), C.mul(0.45).add(0.01), dirt.mul(0.45))
+        col = mix(C.mul(t2.x.mul(0.09).add(0.94)), C.mul(0.62).add(0.01), dirt.mul(0.16))
         rough = rm.x.add(t2.y.mul(0.18))
         finishProfile = mix(finishProfile, profile('whitewash'), step(0.48, min(C.r, min(C.g, C.b))))
-        const tooth = timber.g.sub(0.5).mul(0.48)
+        const tooth = timber.g.sub(0.5).mul(0.24)
         col = col.mul(tooth.add(1))
         rough = rough.sub(tooth.mul(0.48))
         bump = t2.y.mul(0.0014).add(tooth.mul(0.0017))
@@ -912,11 +992,11 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
       if (cls === 'paint' && !inst) {
         // Keep the continuous bed under the shingle when distance removes loose chips.
         const bed = smoothstep(-5.96, -6.1, p.y).mul(smoothstep(0.58, 0.91, abs(n.y)))
-        const peb = texture(shingle, p.xz.mul(0.61))
+        const peb = texture(shingle, p.xz.mul(1.04))
         slopes = vec3(peb.x.sub(0.5), 0, peb.y.sub(0.5)).mul(bed.mul(0.83))
         col = mix(
           col,
-          vec3(0.245, 0.194, 0.148).mul(peb.z.mul(0.63).add(0.38)).mul(peb.w.mul(0.61).add(0.67)),
+          vec3(0.134, 0.116, 0.098).mul(peb.z.mul(0.63).add(0.38)).mul(peb.w.mul(0.61).add(0.67)),
           bed
         )
         rough = mix(rough, float(0.89), bed)
@@ -951,8 +1031,17 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         const lime = step(abs(C.r.sub(0.62)), 0.002).mul(step(abs(C.g.sub(0.57)), 0.002))
         const trim = step(abs(C.r.sub(0.52)), 0.002).mul(step(abs(C.g.sub(0.3)), 0.002))
         const cabin = step(p.x, -18.8).mul(step(4.99, zz)).mul(step(zz, 9.5))
-        const orlop = step(p.x, -10.5).mul(step(p.y, 0.68))
-        const planking = step(1, abs(p.z)).mul(step(zz, 7.18)).mul(sidePlanks)
+        // Follow the underside of the lower gun deck. A horizontal cutoff
+        // put a hard colour change through the raised cockpit stiles.
+        const over = float(0.62)
+          .add(sheerN(p.x).mul(0.913))
+          .add(float(1).sub(p.z.div(7.5).pow(2)).mul(0.16))
+        const orlop = step(p.x, -10.5).mul(step(p.y, over))
+        // The planked counter closes the gunroom right across the centre line.
+        const counter = step(p.x, -27.2).mul(step(zz, 2.92))
+        const planking = max(step(1, abs(p.z)), counter)
+          .mul(step(zz, 7.18))
+          .mul(sidePlanks)
         const course = zz.div(0.274)
         const reveal = line(abs(fract(course).sub(0.5)), float(0.014))
         const driven = vec2(
@@ -967,9 +1056,11 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
           .mul(step(4.3, abs(p.z)))
           .mul(sidePlanks)
         const wash = mix(vec3(0.645, 0.574, 0.446), vec3(0.399, 0.479, 0.462), cabin)
+        // Pale yellow oil paint is an interpretation. Avoid equating the
+        // museum's present white coating with Victory's wartime scheme.
         const stripe = mix(
-          vec3(0.625, 0.508, 0.361),
-          vec3(0.556, 0.302, 0.113),
+          vec3(0.665, 0.548, 0.372),
+          vec3(0.674, 0.516, 0.291),
           step(2.87, zz).mul(step(zz, 5.07))
         )
         const field = zz.div(0.274),
@@ -982,7 +1073,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
             )
           )
         const rubbed = texture(finish, vec2(p.x.mul(0.43), field.mul(0.48))).r
-        const patina = lumber.mul(0.195).add(0.78).add(rubbed.mul(0.19)).sub(foot.mul(0.44))
+        const patina = lumber.mul(0.07).add(0.91).add(rubbed.mul(0.06)).sub(foot.mul(0.24))
         bump = bump.sub(reveal.mul(planking).mul(0.002))
         col = mix(
           col,
@@ -1001,18 +1092,18 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
           vec2(p.x.mul(0.215).add(lumber), zz.mul(0.78).add(lumber.mul(0.31)))
         )
         const rubbedThrough = smoothstep(
-          0.61,
-          0.85,
+          0.8,
+          0.95,
           stockPaint.b.mul(0.65).add(finishAt.r.mul(0.35)).add(foot.mul(0.19))
         )
         const boardMask = max(planking, bulwark)
         col = mix(
           col,
-          col.mul(stockPaint.r.sub(0.5).mul(0.76).add(1)).mul(lumber.mul(0.15).add(0.918)),
+          col.mul(stockPaint.r.sub(0.5).mul(0.3).add(1)).mul(lumber.mul(0.11).add(0.942)),
           boardMask
         )
-        col = mix(col, vec3(0.158, 0.082, 0.039), boardMask.mul(rubbedThrough).mul(0.57))
-        col = col.mul(halo.mul(-0.22).add(1)).mul(head.mul(-0.61).add(1))
+        col = mix(col, vec3(0.158, 0.082, 0.039), boardMask.mul(rubbedThrough).mul(0.4))
+        col = col.mul(halo.mul(-0.09).add(1)).mul(head.mul(-0.29).add(1))
         bump = bump.add(stockPaint.g.mul(0.0013).mul(boardMask)).sub(head.mul(0.002))
         // Split leather on the fire buckets, with a fine grain under the dressing.
         const leather = step(abs(C.r.sub(0.032)), 0.0003).mul(step(abs(C.g.sub(0.023)), 0.0003))
@@ -1022,16 +1113,47 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         bump = bump.add(hide.b.mul(0.0015).mul(leather))
         rough = mix(rough, hide.r.mul(0.38).add(0.22), leather)
         rough = mix(rough, float(0.42).add(rubbedThrough.mul(0.21)), max(planking, lime))
-        // Brush relief along the transverse grain of the painted overhead.
-        const overhead = lime.mul(step(2.4, zz)).mul(step(zz, 5.24))
-        const brush = texture(stock, vec2(p.z.mul(0.37), p.x.add(zz).mul(1.89)))
+        // Linear R/G/B = wash, raised brush marks, local roughness. Keep
+        // each stroke on its timber, also on the newly fitted galley sash.
+        const washMask = max(lime, max(planking, step(0.46, min(C.r, min(C.g, C.b)))))
+          .mul(step(0.57, zz))
+          .mul(step(zz, 7.28))
+        const plane = stockUV(vec2(p.x, p.y.add(p.z)), vec2(p.z, p.x.add(p.y)))
+        const brush = texture(maps.brush, plane.mul(vec2(1.14, 1.63)))
         const shadowBand = smoothstep(0.65, 0.99, abs(n.x))
         const soffit = zz.sub(float(1).sub(p.z.div(7.5).pow(2)).mul(0.16)).add(0.05)
         const bearing = smoothstep(0.087, 0.009, min(abs(soffit.sub(2.9)), abs(soffit.sub(5.1))))
         col = col.mul(bearing.mul(shadowBand).mul(transverse).mul(-0.39).add(1))
-        bump = bump.add(brush.g.mul(0.00082).mul(overhead))
-        rough = rough.add(brush.b.sub(0.5).mul(0.22).mul(overhead))
-        col = col.mul(brush.r.sub(0.5).mul(0.29).mul(overhead).add(1))
+        bump = bump.add(brush.g.sub(0.52).mul(0.00069).mul(washMask))
+        rough = rough.add(brush.b.sub(0.531).mul(0.84).mul(washMask))
+        const chalk = brush.r.sub(0.5).mul(0.326).add(brush.g.sub(0.518).mul(0.079))
+        col = col.mul(chalk.mul(washMask).add(1))
+        // The food and earthenware share the same draw call as white paint.
+        // Reuse the fine surface samples, with different colour and gloss
+        // at a biscuit's toasted rim, the cut cheese and the hanging skins.
+        const provisions = step(abs(rm.x.sub(stockFinish.rough)), 0.0003).mul(
+          step(abs(sky.sub(stockFinish.sky)), 0.0003)
+        )
+        const skins = step(4.29, zz).mul(step(0.5, abs(p.z)))
+        // The colour ratios survive the contact darkening around a foot.
+        const redClay = step(abs(C.g.sub(C.r.mul(0.092 / 0.283))), 0.001)
+        const chinaClay = step(abs(C.g.sub(C.r.mul(0.565 / 0.621))), 0.001)
+        const clay = max(redClay, chinaClay).mul(skins.oneMinus())
+        const pore = hide.g.mul(0.66).add(hide.r.mul(0.34)).sub(0.5)
+        const flecks = smoothstep(0.588, 0.796, hide.b.add(finishAt.r.mul(0.15)))
+        const roast = smoothstep(0.2, 0.84, abs(n.y)).mul(0.35).add(0.65)
+        const grooves = sin(n.x.mul(27).add(n.z.mul(21)).add(brush.r.mul(2))).mul(0.051)
+        const bodyTint = C.mul(pore.mul(0.72).add(1))
+          .mul(flecks.mul(-0.27).add(1))
+          .mul(mix(roast, grooves.add(0.81).add(n.y.mul(0.29)), skins))
+          .mul(mix(vec3(1, 0.906, 0.841), vec3(1, 0.985, 0.96), clay))
+        col = mix(col, bodyTint, provisions)
+        rough = mix(
+          rough,
+          mix(float(0.655), float(0.244), clay).sub(skins.mul(0.23)).add(pore.mul(0.48)),
+          provisions
+        )
+        bump = mix(bump, pore.mul(0.00093).sub(flecks.mul(0.00024)).add(brush.g.mul(0.00035)), provisions)
         const mess = step(p.x, -20.45)
           .mul(step(2.84, zz))
           .mul(step(zz, 5.02))
@@ -1056,9 +1178,31 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         const tooth = finishAt.r.sub(0.5)
         const brush = fabric ? tooth : timber.r.sub(0.5)
         const dirt = smoothstep(0.59, 0.86, finishAt.b.mul(0.68).add(t1.x.mul(0.32)))
-        const loss = smoothstep(0.78, 0.92, finishAt.r.add(dirt.mul(0.085)))
-        col = col.mul(brush.mul(0.47).add(tooth.mul(0.23)).add(1)).mul(dirt.mul(-0.235).add(1))
-        if (!fabric) col = mix(col, vec3(0.153, 0.087, 0.036), loss.mul(0.62))
+        // Oil paint hides the grain. Its wear is a few small chips, not a wash.
+        const solid = cls === 'paint'
+        const loss = solid
+          ? smoothstep(0.84, 0.93, finishAt.r.add(dirt.mul(0.04)).add(brush.mul(0.07)))
+          : smoothstep(0.78, 0.92, finishAt.r.add(dirt.mul(0.085)))
+        col = col
+          .mul(
+            brush
+              .mul(solid ? 0.24 : 0.47)
+              .add(tooth.mul(solid ? 0.13 : 0.23))
+              .add(1)
+          )
+          .mul(dirt.mul(solid ? -0.15 : -0.235).add(1))
+        if (!fabric) col = mix(col, vec3(0.153, 0.087, 0.036), loss.mul(solid ? 0.42 : 0.62))
+        if (solid && !inst) {
+          // Sheltered cabin trim. Retain brush relief but reduce grey mottling
+          // on the painted overhead and casings in the after cabin.
+          const casing = smoothstep(-20, -22, p.x)
+            .mul(step(6.69, zz))
+            .mul(step(zz, 7.26))
+            .mul(step(0.36, C.r))
+            .mul(step(0.37, C.b))
+            .mul(step(0.4, C.g))
+          col = mix(col, mix(C, col, 0.37), casing.mul(0.83))
+        }
         rough = rough.add(tooth.mul(0.39)).add(dirt.mul(0.14)).sub(0.044)
         bump = (bump || float(0)).add(finishAt.g.mul(0.00063)).add(brush.mul(0.00088))
       }
@@ -1130,26 +1274,49 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         // Exposed edges pick up polish. Abrasion and grain break up the paint.
         const rounded = smoothstep(0.997, 0.8, max(abs(n.x), max(abs(n.y), abs(n.z))))
         const wear = rounded.mul(abrasion).mul(cheek)
-        // The ochre film softens the pores along the lengths of the cheeks.
+        // Resolve the coat and the exposed timber separately. Offset the
+        // two cheeks so their scratches don't run through the carriage.
+        const film = texture(
+          maps.brush,
+          vec2(p.x.mul(1.13).add(p.z.mul(0.36)), p.y.add(p.z.mul(0.78)).mul(1.53))
+        )
         const oakFace = texture(maps.detail, vec2(p.y.add(p.z), p.x).div(1.83))
         const pores = oakFace.b.sub(0.5)
-        const pigment = vec3(0.524, 0.212, 0.034)
+        const thin = smoothstep(0.38, 0.165, film.r).mul(lower.mul(0.38).add(rounded.mul(0.52)).add(0.34))
+        const pigment = vec3(0.478, 0.234, 0.061)
           .mul(value)
-          .mul(timber.g.mul(0.44).add(0.76))
-          .mul(strokes.mul(0.35).add(0.94))
-          .mul(pores.mul(1.39).add(1))
-        const chipped = mix(pigment, vec3(0.245, 0.119, 0.049), abrasion.mul(lower).mul(0.52))
+          .mul(timber.g.mul(0.12).add(0.93))
+          .mul(strokes.mul(0.08).add(0.98))
+          .mul(pores.mul(0.3).add(1))
+          .mul(film.r.sub(0.5).mul(0.56).add(1))
+        const chips = smoothstep(0.51, 0.76, abrasion.mul(0.42).add(pores.mul(0.8)).add(rounded.mul(0.33)))
+        const chipped = mix(
+          pigment,
+          vec3(0.209, 0.11, 0.047),
+          abrasion.mul(lower).mul(0.41).max(chips).max(thin.min(1))
+        )
         col = mix(col, chipped.mul(lower.mul(-0.24).add(1)), cheek).mul(wear.mul(0.38).add(1))
         const dx = min(abs(p.x.add(0.055)), abs(p.x.sub(1.24)))
         const radial = length(vec2(dx, p.y.add(select(p.x.lessThan(0.6), 0.915, 0.889))))
         const growth = sin(radial.mul(218).add(timber.r.mul(12)))
-        col = mix(col, C.mul(timber.g.mul(0.65).add(0.58)).mul(growth.mul(0.106).add(0.95)), truck)
-        rough = mix(rough, abrasion.mul(0.29).add(0.34), max(cheek, truck))
+        col = mix(
+          col,
+          C.mul(vec3(0.96, 1.16, 1.42))
+            .mul(timber.g.mul(0.65).add(0.58))
+            .mul(growth.mul(0.106).add(0.95)),
+          truck
+        )
+        rough = mix(rough, abrasion.mul(0.16).add(mix(float(0.44), float(0.52), cheek)), max(cheek, truck))
           .sub(wear.mul(0.22))
-          .add(oakFace.a.sub(0.53).mul(0.31).mul(cheek))
+          .add(oakFace.a.sub(0.53).mul(0.24).mul(cheek))
+          .add(film.b.sub(0.55).mul(0.8).mul(cheek))
         bump = mix(
           bump,
-          timber.r.mul(0.00078).add(pores.mul(0.0012).mul(cheek)).add(growth.mul(0.00021).mul(truck)),
+          timber.r
+            .mul(0.00078)
+            .add(pores.mul(0.0012).mul(cheek))
+            .add(growth.mul(0.00021).mul(truck))
+            .add(film.g.sub(0.52).mul(0.00094).sub(thin.mul(0.00035)).mul(cheek)),
           max(cheek, truck)
         )
       }
@@ -1172,10 +1339,24 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         rough = mix(rough, surface.x, match)
         bump = mix(bump, bump.mul(surface.z), match)
       }
+      if (cls === 'cloth' && !inst) {
+        // A light sailcloth panel scatters more softly than a dark wool
+        // blanket. Preserve the yarn relief and leave laid rope alone.
+        const linen = laid.oneMinus().mul(step(0.295, C.g)).mul(step(0.167, C.b))
+        col = mix(col, mix(col, C, 0.37).mul(1.17), linen)
+        bump = bump.mul(linen.mul(-0.23).add(1))
+        // Lambskin gun sponges share the cloth draw but have a matted pile.
+        const wool = step(C.sub(vec3(0.56, 0.49, 0.36)).length(), 0.003).mul(step(0.949, rm.x))
+        const lockUV = vec2(shp.x.add(shp.z.mul(0.79)), shp.y.add(shp.z.mul(0.47)))
+        const locks = texture(maps.brush, lockUV.mul(7.3))
+        const tuft = locks.r.sub(0.5).mul(1.38).add(locks.g.sub(0.5).mul(0.65))
+        col = mix(col, C.mul(vec3(0.86, 0.84, 0.8)).mul(tuft.add(0.93).clamp(0.42, 1.38)), wool)
+        bump = mix(bump, bump.mul(0.31).add(tuft.mul(0.0031)), wool)
+      }
       if (checkedFloor) {
         // Clear dressing over painted canvas. Keep the raking window reflection
         // continuous rather than cutting holes in it with the oak pore field.
-        rough = mix(rough, finishAt.g.mul(0.034).add(0.394), checkedFloor)
+        rough = mix(rough, finishAt.g.mul(0.055).add(0.485), checkedFloor)
         bump = bump.mul(checkedFloor.mul(-0.87).add(1))
         col = mix(col, mix(col, C.mul(vec3(0.956, 0.978, 1.0)), 0.53), checkedFloor)
         // Upholstery shares the trim batch, but only needs light hide grain.
@@ -1190,7 +1371,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         const bulkhead = step(shp.x, -20)
           .mul(step(2.86, zz))
           .mul(step(zz, 5.02))
-          .mul(step(abs(n.y), 0.1))
+          .mul(step(abs(n.y), 0.62))
           .mul(step(abs(C.r.sub(0.62)), 0.002).max(step(abs(C.r.sub(0.52)), 0.002)))
         rough = mix(rough, rough.mul(0.12).add(0.437), bulkhead)
         bump = bump.mul(bulkhead.mul(-0.82).add(1))
@@ -1271,47 +1452,9 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
       m.aoNode = clamp(sk.mul(1.08), 0, 1)
       if (!out_ && cls !== 'pane')
         m.metalnessNode = float(metal).mul(smoothstep(0.0, 0.45, sk).mul(0.85).add(0.15))
-      const alb = em ? C : col,
-        w0 = LAMPC.mul(lampK)
+      const w0 = LAMPC.mul(lampK)
       const floorRay = cls === 'deck' ? normalize(W.shipInv.mul(vec4(cameraPosition, 1)).xyz.sub(shp)) : null
-      const li = out_
-        ? null
-        : Fn(() => {
-            const q = lamp.mul(0.69).toVar(),
-              dayl = float(0).toVar(),
-              reflected = float(0).toVar()
-            If(
-              below(cls === 'deck' ? select(faceDirection.lessThan(0), 0.06, -0.05) : float(0)).greaterThan(
-                0.5
-              ),
-              () => {
-                // The hull mask can split a derivative quad at the port. Use
-                // transformed vertex normals inside this non-uniform branch.
-                const nn = inst
-                  ? normalize(W.shipInv.mul(vec4(normalWorld, 0)).xyz)
-                  : normalize(n).mul(faceDirection)
-                const floorNormal = floorRay && normalize(nn.add(slopes.mul(0.7)))
-                const lights = floorRay
-                  ? lantern(nn, floorNormal.mul(dot(floorNormal, floorRay).mul(2)).sub(floorRay)).toVar()
-                  : lantern(nn)
-                if (floorRay) reflected.assign(lights.y)
-                q.addAssign(
-                  select(shp.x.lessThan(-27.4).and(nn.x.lessThan(-0.12)), 0, 1)
-                    .mul(floorRay ? lights.x : lights)
-                    .mul(clamp(sk.mul(-0.5).add(1), 0.4, 1))
-                    .add(0.027)
-                )
-                dayl.assign(
-                  smoothstep(0.2, 0.9, shp.y)
-                    .mul(smoothstep(0.8, 5.2, abs(shp.z)).mul(0.082).add(0.044))
-                    .mul(clamp(sk.mul(-2.5).add(1), 0, 1))
-                    .mul(abs(nn.y).mul(0.4).add(0.6))
-                )
-              }
-            )
-            return vec3(q, dayl, reflected)
-          })() // y: daylight scattered in through the open ports
-      // Cool bounce through the battery ports and raking stern light.
+
       const normalShip = normalize(W.shipInv.mul(vec4(normalWorld, 0)).xyz)
       const rel = shp.y.sub(sheerN(shp.x))
       // Work in deck height, including the transverse crown. At the
@@ -1320,108 +1463,21 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
       // Sample the room on the visible side of the slab. Coplanar planks
       // cross the nominal deck by millimetres along the cambered mesh.
       const room = storey.add(normalShip.y.mul(0.09))
-      const offset = step(2.9, room).mul(step(room, 5.1)).mul(1.7)
-      const dx = abs(fract(shp.x.add(24.2).sub(offset).div(3.4).add(0.5)).sub(0.5)).mul(3.4)
+      const stagger = step(2.9, room).mul(step(room, 5.1)).mul(1.7)
+      const dx = abs(fract(shp.x.add(24.2).sub(stagger).div(3.4).add(0.5)).sub(0.5)).mul(3.4)
       const ports = smoothstep(2.2, 6.6, abs(shp.z))
-        .mul(smoothstep(1.65, 0.13, dx))
-        .mul(U.ports)
-        .mul(smoothstep(0.36, 0.62, storey))
-        .mul(smoothstep(7.4, 6.9, rel))
       const windows = smoothstep(-21, -30, shp.x).mul(smoothstep(2.6, 3.6, rel))
-      const side = normalShip.z.mul(shp.z.sign()).mul(0.48).add(0.52)
-      const spillLine = smoothstep(0.97, 0.34, dx)
-        .mul(smoothstep(5.86, 3, abs(shp.z)))
-        .mul(normalShip.y.max(0))
-      const bounced = ports
-        .mul(side.mul(0.55).add(spillLine.mul(0.52)))
-        .add(windows.mul(normalShip.x.mul(-0.42).add(0.58)).mul(0.54))
-      const cool = out_
-        ? float(0)
-        : bounced
-            .add(ports.mul(0.092))
-            .add(smoothstep(-0.1, 3.6, shp.y.negate()).mul(0.034))
-            .mul(below(float(0.035)))
-            .mul(S.day)
       const field = irradiance(maps.field, shp, normalShip)
-      const lampVisibility = field.z.mul(5).min(1).mul(0.76).add(0.24)
+
       const diffuse = field.x.mul(3.05).add(field.w.mul(1.52)).min(0.65)
-      const response = below(float(0.035))
-        .mul(S.day)
-        .mul(mix(SHUT, 1, U.ports.max(windows)))
+
       const open = field.y.mul(0.61).add(0.39)
-      const well = smoothstep(0.1, 0.8, rel).mul(smoothstep(7.21, 6.5, rel))
-      // Fade the broad return across the centreline. Only the sunward
-      // battery receives the warm part of the return from the sill.
-      const sunward = W.shipInv.mul(vec4(S.light, 0)).z.mul(shp.z.mul(0.38).clamp(-1, 1)).max(0)
-      const portPath = ports.mul(smoothstep(0.22, 0.92, normalShip.y))
-      const light = out_
-        ? w0.mul(lamp).mul(0.8)
-        : w0
-            .mul(li.x)
-            .mul(lampVisibility)
-            .add(w0.mul(field.z.mul(0.32)))
-            .add(
-              vec3(0.8, 0.91, 1).mul(
-                li.y
-                  .mul(S.day)
-                  .add(cool.mul(1.04))
-                  .add(diffuse.mul(response).mul(well.mul(-0.32).add(0.94)))
-              )
-            )
-            .add(vec3(1, 0.68, 0.41).mul(field.w).mul(response).mul(0.64))
-            .mul(open)
-      m.emissiveNode = em ? em.add(alb.mul(light)) : alb.mul(light)
-      let bounce = null
-      if (!out_ && !em) {
-        const shade = well.mul(open.oneMinus()).mul(-0.55).add(1)
-        bounce = light.mul(shade).add(
-          vec3(0.17, 0.2, 0.245)
-            .add(vec3(0.29, 0.21, 0.12).mul(sunward))
-            .mul(portPath)
-            .mul(well)
-            .mul(S.day)
-        )
-        // Metals keep their local reflection approximation.
-        if (cls === 'metal' || cls === 'gold') {
-          m.emissiveNode = col.mul(bounce)
-          bounce = null
-        } else m.emissiveNode = vec3(0)
-      }
-      if (['wood', 'deck', 'paint'].includes(cls)) {
-        // Warm secondary return from oak and ochre to the underside of the
-        // beams. The baked visibility field attenuates the return in corners.
-        const facingDown = smoothstep(0.08, 0.84, normalShip.y.negate())
-        const lower = min(abs(rel.sub(2.86)), abs(rel.sub(5.06)))
-        const returnLight = smoothstep(0.69, 0.24, lower)
-          .mul(smoothstep(-18, -15, shp.x))
-          .mul(smoothstep(24, 21, shp.x))
-          .mul(smoothstep(7.2, 5.7, abs(shp.z)))
-          .mul(open)
-          .mul(diffuse.mul(0.76).add(0.24))
-          .mul(S.day)
-          .mul(U.ports)
-          .mul(facingDown.mul(0.83).add(0.17))
-        bounce = bounce.add(vec3(0.32, 0.212, 0.127).mul(returnLight).mul(sunward.add(0.44)))
-        // Low ports admit a strip of skylight reflected from the water.
-        // Let that indirect light spread inboard, retaining the visibility
-        // field at the bulkheads. The direct beam stays in the shadow map.
-        const reach = smoothstep(0.7, 5.92, abs(shp.z))
-        const wash = smoothstep(0.45, 0.62, storey)
-          .mul(smoothstep(2.95, 2.85, room))
-          .mul(smoothstep(-20, -15, shp.x))
-          .mul(smoothstep(23, 18, shp.x))
-          .mul(open)
-          .mul(U.ports)
-          .mul(S.day)
-          .mul(reach.mul(0.76).add(0.24))
-          .mul(smoothstep(1.72, 0.13, dx).mul(reach).mul(0.54).add(0.46))
-        bounce = bounce.add(
-          vec3(0.27, 0.336, 0.41)
-            .add(vec3(0.44, 0.34, 0.24).mul(sunward))
-            .mul(wash)
-            .mul(facingDown.mul(0.42).add(0.76))
-        )
-      }
+      // Only the exterior and lamps/glass retain their original survey light.
+      // Covered surfaces receive the measured directional field at the BRDF.
+      const light = w0.mul(lamp).mul(out_ ? 0.8 : 0.69)
+      m.emissiveNode = em ? em.add(C.mul(light)) : out_ ? col.mul(light) : vec3(0)
+      if (cls === 'metal' || cls === 'gold')
+        m.emissiveNode = col.mul(light.add(w0.mul(field.z.mul(0.32)))).mul(open)
       if (cls === 'hull' || cls === 'carved') {
         // Sky reflected off the water lifts downward facing edges.
         const lift = normalShip.y
@@ -1444,6 +1500,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
               col
                 .mul(vec3(0.235, 0.146, 0.073))
                 .mul(S.day)
+                .mul(smoothstep(-0.054, 0.035, S.sun.y))
                 .mul(smoothstep(1, 5, shp.y))
             )
         )
@@ -1457,6 +1514,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
             .mul(ends)
             .mul(bounce)
             .mul(S.day)
+            .mul(smoothstep(-0.054, 0.035, S.sun.y))
         )
       }
       if (['wood', 'paint', 'metal', 'deck', 'cloth'].includes(cls)) {
@@ -1481,29 +1539,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
           .mul(mix(1, facingSky.add(0.15), shelter))
         const delta = vec3(shp.x.add(16.39), shp.y.sub(9.43), abs(shp.z).sub(1.952))
         const local = dot(delta, delta)
-        const task = vec3(shp.x.add(2.193), shp.y.sub(6.714), shp.z.sub(3.58))
-        const proximity = dot(task, task)
-        // Centre the lantern spill inside the barred partitions, over the operating table.
-        const cockpit = vec3(shp.x.add(14.8), shp.y.add(0.48), shp.z.mul(1.3))
-        const pool = smoothstep(6.9, 0.48, dot(cockpit, cockpit))
-          .mul(normalShip.y.mul(0.47).add(0.56))
-          .mul(smoothstep(-1.62, -0.89, shp.y).mul(0.66).add(0.34))
-          .mul(U.lamps)
-          .mul(0.41)
-        const bowFill = smoothstep(20.8, 24.6, shp.x)
-          .mul(smoothstep(6.5, 5.86, shp.y))
-          .mul(vec3(0.35, 0.253, 0.161))
-          .mul(U.lamps.mul(0.67).add(S.day.mul(0.52)).add(0.12))
-        const low = bowFill.add(
-          smoothstep(-2.6, -5.7, shp.y)
-            .mul(vec3(0.044, 0.028, 0.016))
-            .mul(U.lamps)
-        )
-        const taskFill = smoothstep(2.32, 0.16, proximity)
-          .mul(dot(normalShip, normalize(task)).mul(-0.55).add(0.45).max(0))
-          .div(proximity.mul(3.7).add(0.46))
-          .mul(U.lamps)
-          .mul(U.flick)
+
         const glow = U.lamps
           .mul(U.flick)
           .mul(float(1).sub(smoothstep(0.08, 3.8, local)))
@@ -1512,42 +1548,11 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
           col.mul(
             vec3(0.83, 0.91, 1)
               .mul(skyFill)
-              .add(low)
-              .add(vec3(1, 0.48, 0.16).mul(glow.add(taskFill).add(pool)))
+              .add(vec3(1, 0.48, 0.16).mul(glow))
           )
         )
       }
-      // Sky through the three curved rows of windows. Light falls away toward
-      // the partitions and switches off on the reverse face of the stern.
-      if (!inst && ['paint', 'deck', 'wood', 'cloth'].includes(cls)) {
-        const offsetZ = min(abs(shp.z), 5.15)
-        const range = shp.x.add(31.92).sub(offsetZ.pow(2).mul(0.017))
-        const near = smoothstep(0.12, 1.2, range).mul(smoothstep(9.75, 1.8, range))
-        const room = smoothstep(2.86, 3.29, rel)
-          .mul(smoothstep(9.45, 9.02, rel))
-          .mul(smoothstep(6.4, 4.78, abs(shp.z)))
-        const apertureZ = abs(fract(shp.z.div(1.193).add(0.5)).sub(0.5))
-        const pattern = mix(1, smoothstep(0.54, 0.21, apertureZ), smoothstep(6, 1, range).mul(0.76))
-        const incidence = normalShip.x.mul(-0.53).add(0.52).add(abs(normalShip.y).mul(0.28))
-        // Ship-local window irradiance. Directional sky and warmer bounce replace
-        // part of the flat fill. Sample at the surface to respect the partitions.
-        const skyDir = normalize(vec3(-1, 0.32, shp.z.mul(-0.065)))
-        const facing = dot(normalShip, skyDir).mul(0.5).add(0.5)
-        const bounce = field.x.mul(2.6).add(field.w).clamp(0, 1)
-        const transmission = open.mul(0.71).add(bounce.mul(0.29))
-        const skyEnergy = near
-          .mul(facing.mul(0.64).add(0.31))
-          .mul(pattern)
-          .mul(room)
-          .mul(S.day)
-          .mul(mix(incidence, facing, 0.58))
-          .mul(facing.mul(0.58).add(0.36))
-          .mul(transmission)
-        const ground = vec3(0.97, 0.774, 0.557).mul(smoothstep(-0.19, -0.95, normalShip.y).mul(0.26))
-        m.emissiveNode = m.emissiveNode.add(
-          col.mul(vec3(0.39, 0.466, 0.538).add(ground.mul(bounce.mul(0.51).add(0.69)))).mul(skyEnergy)
-        )
-      }
+
       if (cls === 'cloth') {
         // Soft edge scatter along folds and the shoulders of dark wool.
         const grazing = pow(
@@ -1561,6 +1566,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
             .max(vec3(0.027, 0.029, 0.043))
             .sqrt()
             .mul(grazing)
+            .mul(mix(1, 0.28, step(C.g, 0.07)))
             .mul(laid.oneMinus())
             .mul(S.day.mul(0.075).add(U.lamps.mul(0.018)))
         )
@@ -1615,7 +1621,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
           .mul(smoothstep(0.8, 0.15, abs(view.y)))
         const shine = glint
           .mul(aft)
-          .mul(cls === 'wood' ? 0.58 : 0.56)
+          .mul(cls === 'wood' ? 0.58 : 0.39)
           .add(glimmer)
           .mul(polish)
           .mul(S.day)
@@ -1624,25 +1630,28 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
       if (cls === 'deck') {
         // Broaden the port reflections on scuffed and less polished boards.
         const ray = floorRay
-        const glint = pow(abs(ray.z), 2).mul(smoothstep(0.88, 0.25, abs(ray.y)))
-        const polish = smoothstep(0.69, 0.21, rough)
-        const wick = li.z
-          .mul(lampVisibility)
-          .mul(polish)
-          .mul(step(0.55, normalShip.y))
-          .mul(abs(ray.y).oneMinus().max(0).pow(3).mul(3.4).add(0.15))
-        m.emissiveNode = m.emissiveNode.add(w0.mul(wick))
-        const distance = float(7.2).sub(abs(shp.z)).max(0).div(abs(ray.z).max(0.12))
+        // The film is thinnest across raised grain. At oblique angles
+        // even a dry board picks up the bright strip beyond a gun port.
+        const fresnel = ray.y.abs().oneMinus().clamp(0, 1).pow(4)
+        const glint = abs(ray.z).mul(0.72).add(0.28).mul(fresnel.mul(1.85).add(0.36))
+
+        const narrowing = abs(shp.x).sub(7).max(0).pow(2).mul(0.007)
+        const distance = float(7.18).sub(narrowing).sub(abs(shp.z)).max(0).div(abs(ray.z).max(0.12))
         // Use the actual board slopes. A polished patch cannot reflect an
         // entire port through the solid mass of a gun.
         const tilt = slopes.z.mul(0.84).add(t2.x.sub(0.5).mul(0.29))
         const projected = shp.x.sub(ray.x.mul(distance)).add(tilt.mul(1.5)).add(slopes.x.mul(distance))
-        const error = abs(fract(projected.add(24.2).sub(offset).div(3.4).add(0.5)).sub(0.5))
+        const error = abs(fract(projected.add(24.2).sub(stagger).div(3.4).add(0.5)).sub(0.5))
         // Project the reflection onto the aperture in metres. Break up its
         // rim with the scanned deck normal and vary width with roughness.
         const height = distance.mul(ray.y.add(tilt.mul(0.67)))
         const blur = rough.mul(0.65)
-        const cone = smoothstep(0.27, 0.026, error)
+        const barrel = smoothstep(0.096, 0.024, error).mul(smoothstep(0.39, 0.11, abs(height.sub(1.08))))
+        const cone = smoothstep(0.31, 0.065, error)
+          .mul(barrel.mul(-0.67).add(1))
+          .mul(smoothstep(0.105, 0.28, abs(ray.z)))
+          .mul(smoothstep(11, 6, distance))
+          .mul(smoothstep(25, 20, abs(projected)))
           .mul(smoothstep(0.62, 0.12, abs(height.sub(1.05)).sub(blur)))
           .mul(smoothstep(0.28, 0.9, abs(shp.z)))
           .mul(step(ray.z.mul(shp.z), 0))
@@ -1652,7 +1661,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
           .mul(step(shp.x, 23))
           .mul(step(-25, shp.x))
         const spill = glint
-          .mul(polish)
+          .mul(smoothstep(0.735, 0.295, rough))
           .mul(cone)
           .mul(S.day)
           .mul(open)
@@ -1661,7 +1670,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         // Sky reflected along the aisle grazes the long grain even
         // when the eye direction misses the centre of the port.
         const grazing = smoothstep(0.46, 0.085, abs(ray.y.add(slopes.z.mul(0.4))))
-          .mul(smoothstep(0.48, 0.24, rough))
+          .mul(smoothstep(0.71, 0.29, rough))
           .mul(S.day)
           .mul(U.ports)
           .mul(open)
@@ -1670,7 +1679,16 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
           .mul(step(rel, 7.19))
           .mul(smoothstep(1.5, 3.5, abs(shp.z)))
           .mul(smoothstep(-18, -14, shp.x))
-        m.emissiveNode = m.emissiveNode.add(vec3(0.245, 0.283, 0.325).mul(spill.add(grazing.mul(0.068))))
+        const cadence = smoothstep(1.67, 0.28, dx).mul(0.37).add(0.63)
+        // Suppress the secondary lobe inboard of the screens. Keep enough
+        // variation in the timber that the aisle does not read as wet.
+        const exposed = smoothstep(-20, -15, shp.x).mul(smoothstep(23, 17, shp.x))
+        const scatter = t2.x.mul(0.61).add(0.56).mul(exposed)
+        m.emissiveNode = m.emissiveNode.add(
+          vec3(0.35, 0.467, 0.57)
+            .mul(spill.mul(0.83).add(grazing.mul(cadence).mul(0.165)))
+            .mul(scatter)
+        )
       }
       if (cls === 'glass' && !inst) {
         // Angle-dependent sky and sea reflections in the slightly rippled stern lights.
@@ -1706,7 +1724,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         const fill = vec3(0.53, 0.72, 0.96)
           .mul(S.day.mul(0.067).add(0.006))
           .mul(smoothstep(-1.4, 0.5, shp.y).mul(0.84).add(0.16))
-          .add(LAMPC.mul(lampK).mul(0.024))
+          .add(LAMPC.mul(lampK).mul(field.z).mul(0.024))
         m.emissiveNode = m.emissiveNode.mul(inst ? 0.39 : 0.47).add(
           fill
             .mul(inst ? 0.61 : 1)
@@ -1731,7 +1749,13 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
             .mul(step(rel, 5))
             .mul(smoothstep(-18, -16, shp.x))
             .mul(smoothstep(22.8, 21.7, shp.x))
+          // Oblique reflected sky from the opposite row breaks the dark
+          // breech silhouette. Use a broad lobe for rubbed blacking.
+          const opposite = smoothstep(0.38, 0.86, ray.z.mul(shp.z.sign()).negate()).mul(
+            smoothstep(0.31, 0.04, abs(ray.y.sub(0.11)))
+          )
           const shine = aperture
+            .add(opposite.mul(inst ? 0.53 : 0.12))
             .mul(band)
             .mul(inst ? 1.08 : 1.55)
             .mul(open)
@@ -1751,14 +1775,17 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         const stripe = smoothstep(0.23, 0.04, abs(reflected.y.sub(0.22)))
         m.emissiveNode = m.emissiveNode.add(
           C.mul(stripe.mul(0.16).add(streak.mul(0.6)).add(sheen.mul(0.46))).mul(
-            LAMPC.mul(lampK).add(vec3(0.56, 0.68, 0.77).mul(S.day.mul(0.32)))
+            LAMPC.mul(lampK)
+              .mul(field.z)
+              .mul(below(float(0)))
+              .add(vec3(0.56, 0.68, 0.77).mul(S.day.mul(0.32)))
           )
         )
       }
       if (!inst && !out_ && cls === 'metal') {
         // The fire door covers the negative-Z end of the grate. Only
         // the inward-facing returns and grate edges catch the embers.
-        const bed = vec3(shp.x.sub(17.89), shp.y.sub(3.84), shp.z.sub(0.17).mul(0.51))
+        const bed = vec3(shp.x.sub(turnRange - 17.89), shp.y.sub(3.84 + riseRange), shp.z.add(0.17).mul(0.51))
         const spill = smoothstep(0.083, 0.005, dot(bed, bed)).mul(dot(normalShip, bed).mul(-7).clamp(0, 1))
         m.emissiveNode = m.emissiveNode.add(vec3(0.18, 0.026, 0.003).mul(spill).mul(U.lamps).mul(U.flick))
       }
@@ -1778,57 +1805,20 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         m.emissiveNode = m.emissiveNode.mul(visibility)
       }
       if (!em && !out_) {
-        // Limit diffuse fill to battery interiors and preserve true light sources.
-        const battery = well.mul(below(float(0.035))).mul(smoothstep(-21, -17, shp.x))
-        const direction = portResponse(normalShip)
-        const response = mix(1, direction, smoothstep(0.8, 4.2, abs(shp.z)).mul(S.day).mul(U.ports))
-        // Attenuate broad fill on sheltered faces. The port and sky fields
-        // already account for visibility, so do not double the aperture light.
-        // The boat deck shields the central aisle. Local port bounce has its
-        // own aperture mask and remains visible on outboard surfaces.
-        const apertureFill = smoothstep(1.35, 6.2, abs(shp.z)).mul(U.ports).mul(0.44).add(0.56)
-        // Keep daylight concentrated around the individual lower ports.
-        // Retain a softer return on the central gangway and on the unlit side.
-        const lowerPort = smoothstep(0.35, 0.71, room)
-          .mul(smoothstep(2.94, 2.56, room))
-          .mul(smoothstep(2.3, 5.4, abs(shp.z)))
-          .mul(U.ports)
-          .mul(S.day)
-        const station = smoothstep(1.61, 0.22, dx).mul(0.415).add(0.71)
         const sternShade = smoothstep(-22, -29, shp.x)
           .mul(smoothstep(9.48, 9.12, rel))
           .mul(smoothstep(5, 5.5, rel))
           .mul(smoothstep(6.4, 4.84, abs(shp.z)))
           .mul(S.day)
           .mul(smoothstep(0.6, -0.6, normalShip.y))
-        const gain = mix(
-          1,
-          response
-            .mul(open.mul(0.69).add(0.2))
-            .mul(mix(1, apertureFill, S.day))
-            .mul(mix(1, station, lowerPort)),
-          battery
-        ).mul(sternShade.mul(-0.39).add(1))
-        if (bounce) {
-          const local = transfer(maps.field, shp, normalShip)
-          const inside = below(float(0.035))
-          const sideLight = mix(1, sunward.mul(0.65).add(0.52), battery.mul(U.ports))
-          const skyGain = S.day
-            .mul(mix(SHUT, 1, U.ports.max(windows)))
-            .mul(smoothstep(-2, 0.45, rel))
-            .mul(sideLight)
-          const radiance = local.rgb
-            .mul(skyGain)
-            .mul(vec3(1.32, 1.52, 1.69))
-            .add(w0.mul(local.a).mul(0.64))
-            .mul(open)
-            .mul(inside)
-          // The heuristic return lit the deckhead about three times as strongly
-          // and the deck nearly three times as strongly as the baked transport.
-          // Shield horizontal faces inside the batteries.
-          const shield = mix(1, 0.45, battery.mul(smoothstep(0.08, 0.84, normalShip.y.abs())))
-          indirectReturn(m, bounce.mul(inside.mul(-0.34).add(1)).mul(shield).add(radiance).mul(gain))
-        }
+        // The broad cabin return otherwise lights the outside of the sash
+        // and the quarter gallery after sunset. Confine this correction to
+        // the exterior stern shell and leave the lamps and glazing intact.
+        const counter = shp.x.sub(shp.z.mul(shp.z).mul(0.017))
+        const gallery = smoothstep(-29.5, -30.1, counter).mul(smoothstep(4.36, 5.2, abs(shp.z)))
+        const outerStern = smoothstep(-30.93, -31.68, counter).max(gallery)
+        const afterglow = outerStern.mul(smoothstep(0.029, -0.031, S.sun.y))
+        const gain = sternShade.mul(-0.39).add(1).mul(afterglow.mul(-0.948).add(1))
         m.emissiveNode = m.emissiveNode.mul(gain)
       }
       if (['metal', 'gold', 'wood', 'deck', 'paint', 'glass', 'pane'].includes(cls)) {
@@ -1860,21 +1850,16 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         m.roughnessNode = rough.clamp(0.28, 1)
       }
       if (bump) {
-        m.normalNode = bumpMap(bump)
+        m.normalNode =
+          cls === 'deck'
+            ? reliefNormal(bump.mul(0.71))
+            : cls === 'wood' || cls === 'paint' || cls === 'metal'
+              ? reliefNormal(bump.mul(cls === 'metal' ? 0.126 : 0.23))
+              : bumpMap(bump)
         if (slopes)
           m.normalNode = normalize(m.normalNode.add(transformNormalToViewW(W.ship.mul(vec4(slopes, 0)).xyz)))
       }
       m.maskNode = cutMask()
-      if (cls === 'deck' && !inst) {
-        const level = shp.y.sub(sheerN(shp.x))
-        for (const [x, deck, w, d] of hatches) {
-          const hole = abs(shp.x.sub(x))
-            .lessThan(w / 2 + 0.006)
-            .and(abs(shp.z).lessThan(d / 2 + 0.006))
-            .and(abs(level.sub(deck + 0.13)).lessThan(0.14))
-          m.maskNode = m.maskNode.and(hole.not())
-        }
-      }
       if (inst && ['paint', 'wood', 'metal'].includes(cls)) {
         m.side = THREE.FrontSide
         m.shadowSide = THREE.DoubleSide
@@ -1900,6 +1885,48 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
         m.emissiveNode = m.emissiveNode.add(vec3(0.143, 0.163, 0.192).mul(glint).mul(sq(L0.x)))
       }
       if (fitted) m.emissiveNode = m.emissiveNode.mul(fitted.r.mul(0.92).add(0.08))
+      if (!out_ && !em) {
+        const weight = below(cls === 'deck' ? select(normalShip.y.lessThan(0), 0.104, -0.045) : float(0.023))
+        const metallic = cls === 'metal' || cls === 'gold'
+        const contact = fitted ? fitted.r.mul(0.86).add(0.14) : 1
+        const view = normalize(W.shipInv.mul(vec4(cameraPosition, 1)).xyz.sub(shp))
+        const offset = cls === 'deck' && !inst ? normalize(n).mul(faceDirection) : normalShip
+        const surface = cls === 'gold' ? S.day : float(1)
+        const sheen = metallic ? 0.32 : cls === 'deck' ? 0.22 : 0.014
+        m.emissiveNode = m.emissiveNode.mul(mix(surface, sheen, weight))
+        if (!inst && ['deck', 'paint', 'wood', 'metal'].includes(cls)) {
+          const lampVector = select(
+            shp.x.lessThan(6.5),
+            vec3(...watchLights[1].slice(0, 3)),
+            vec3(...watchLights[0].slice(0, 3))
+          ).sub(shp)
+          const radius = dot(lampVector, lampVector).add(0.062)
+          const spill = dot(lampVector, normalShip)
+            .max(0)
+            .div(radius.pow(1.5))
+            .mul(smoothstep(10.5, 0.18, radius))
+            .mul(smoothstep(7.44, 7.69, shp.y))
+            .mul(U.lamps)
+            .mul(U.flick)
+            .mul(S.night)
+          m.emissiveNode = m.emissiveNode.add(col.mul(vec3(1.35, 0.437, 0.062)).mul(spill))
+        }
+        interiorLight(m, {
+          field: maps.field,
+          apertures: maps.apertures,
+          p: shp,
+          n: normalShip,
+          offset,
+          view,
+          level: room,
+          weight,
+          ports: U.ports,
+          lamps: U.lamps.mul(U.flick),
+          contact,
+          metal: metallic,
+          tube: inst && cls === 'metal' ? step(abs(rm.x.sub(tubeFinish)), 0.0002).mul(sq(L0.x)) : null,
+        })
+      }
       out[cls + (fitted ? 'F' : inst ? 'I' : '')] = m
     }
   return out
@@ -2097,6 +2124,7 @@ export async function loadShip(noise, onProgress, renderer) {
     load(castURL),
   ]).finally(pool.close)
   maps.cast = cast
+  maps.apertures = gunPorts(J.lids)
   let fitting = null
   if (new URLSearchParams(location.search).has('foundry')) {
     const [atlas, corners] = await Promise.all([
@@ -2112,6 +2140,19 @@ export async function loadShip(noise, onProgress, renderer) {
     rig = new THREE.Group(),
     body = new THREE.Group(),
     node = {}
+  // Omit discard entirely on an intact ship to permit early depth rejection.
+  const cuts = Object.values(M)
+    .filter((m) => m.maskNode)
+    .map((m) => [m, m.maskNode])
+  function cutMaterials(enabled) {
+    for (const [m, mask] of cuts) {
+      const next = enabled ? mask : null
+      if (m.maskNode !== next) {
+        m.maskNode = next
+        m.needsUpdate = true
+      }
+    }
+  }
   folds = foldMap
   const loom = canvasTexture()
   root.add(body, rig)
@@ -2159,24 +2200,31 @@ export async function loadShip(noise, onProgress, renderer) {
     capFore: pivot('Capstan_fore', new THREE.Vector3(J.capstans.fore, 0, 0)),
     rudder: pivot('Rudder', V3(J.rudder[0])),
   }
-  // Keep the working circle clear of the middle-deck stair landing.
-  for (const mesh of node.Capstan_main.children) {
-    const p = mesh.geometry.attributes.position
-    for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i) - J.capstans.main,
-        z = p.getZ(i),
-        r = Math.hypot(x, z)
-      if (r > capstanReach && Math.abs(p.getY(i) - 4.52) < 0.06) {
-        p.setX(i, J.capstans.main + (x * capstanReach) / r)
-        p.setZ(i, (z * capstanReach) / r)
+  // Keep both working circles clear of the stair landings and pillars.
+  for (const key of ['main', 'fore'])
+    for (const mesh of node['Capstan_' + key].children) {
+      const centre = J.capstans[key],
+        reach = key === 'main' ? capstanReach : 2.46
+      const p = mesh.geometry.attributes.position
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i) - centre,
+          z = p.getZ(i),
+          r = Math.hypot(x, z)
+        if (r > reach) {
+          p.setX(i, centre + (x * reach) / r)
+          p.setZ(i, (z * reach) / r)
+        }
       }
+      p.needsUpdate = true
+      mesh.geometry.computeBoundingBox()
+      mesh.geometry.computeBoundingSphere()
     }
-    p.needsUpdate = true
-    mesh.geometry.computeBoundingBox()
-    mesh.geometry.computeBoundingSphere()
-  }
   parts.rudderAxis = V3(J.rudder[1]).sub(V3(J.rudder[0])).normalize()
-  J.lamps.forEach((l, i) => LP[i]?.set(...l, 1))
+  const stowed = new URLSearchParams(location.search).has('dayWatch')
+  for (const key of ['main', 'fore']) fitCapstan(node['Capstan_' + key], M, J.capstans[key], stowed)
+  J.lamps = J.lamps.map(fittedLamp).map(sources)
+  J.lamps.push(...landingLights)
+
   // --- bones
   const B = {}
   J.bones.forEach((n, i) => (B[n] = i))
@@ -2468,18 +2516,25 @@ export async function loadShip(noise, onProgress, renderer) {
       p.needsUpdate = true
     }
 
+  const watch = new URLSearchParams(location.search).has('dayWatch')
+    ? dayWatch(node.Static_inside, M, F)
+    : null
+  clearCarronadeCoil(F, deckY)
+  const suspended = lanternLeads(F)
   for (let i = 0; i < cnt; i++) {
-    if (rungs.has(i)) continue
+    // Zero radius marks a strip that solid ironwork has replaced.
+    if (rungs.has(i) || !F[i * 12 + 3]) continue
     if (gripes.has(i)) {
       i += 15
       continue
     }
     if (originalCotLine(F, i * 12) || anchorSegment(F, i * 12) || cable(F, i * 12)) continue
+    if (shelfCord(F, i * 12)) continue
     // Discard the original short table suspension lines where the new four-corner slings run.
     const o1 = i * 12
     if (
       Math.abs(F[o1 + 3] - 0.009) < 0.0001 &&
-      Math.abs(F[o1 + 2]) > 2.9 &&
+      Math.abs(F[o1 + 2]) > 2.5 &&
       Math.abs(F[o1 + 2] - F[o1 + 6]) < 0.002 &&
       Math.abs(Math.abs(F[o1] - F[o1 + 4]) - 0.13) < 0.002 &&
       F[o1 + 5] - F[o1 + 1] > 1.1 &&
@@ -2512,6 +2567,7 @@ export async function loadShip(noise, onProgress, renderer) {
     }
   }
   const refit = {
+    watch,
     braces: clearance(node.Static_inside, M, J, deckY),
     casks: stores(node.Static_inside, M, body),
   }
@@ -2642,7 +2698,7 @@ export async function loadShip(noise, onProgress, renderer) {
     .mul(mix(vec3(1), vec3(0.95, 0.93, 0.92), breeching))
     .mul(U.wet.mul(-0.23).add(1))
     .mul(yarn.mul(0.124).add(1))
-    .mul(valley.mul(-0.78).add(1))
+    .mul(valley.mul(-0.52).add(1))
     .mul(cord.mul(0.26).add(1))
     .mul(
       texture(finish, vec2(vU.mul(1.6), vS.mul(0.24)))
@@ -2652,7 +2708,7 @@ export async function loadShip(noise, onProgress, renderer) {
     .mul(
       sin(twist)
         .mul(smoothstep(0.84, 0.18, fwidth(vU).div(max(vR, 0.009))))
-        .mul(tackleMask.mul(-0.18).add(0.31))
+        .mul(tackleMask.mul(-0.12).add(0.2))
         .add(0.94)
     )
     .mul(
@@ -2665,33 +2721,20 @@ export async function loadShip(noise, onProgress, renderer) {
   const ropeField = irradiance(maps.field, shp, strand)
   const visibility = ropeField.y.mul(0.68).add(0.32)
   rm.aoNode = mix(float(0.85), visibility.mul(0.077), ub)
-  // Single diffuse return. The far side of a bight faces away from the port.
-  const aperture = portResponse(strand)
-  const ropeDay = ropeField.x
-    .mul(2.7)
-    .add(ropeField.w)
-    .min(0.54)
-    .mul(0.47)
-    .add(0.108)
-    .mul(aperture)
-    .mul(S.day)
-    .mul(mix(SHUT, 1, U.ports))
-    .mul(smoothstep(-0.75, 1, shp.y))
-  const lampReturn = Fn(() => {
-    const q = float(0).toVar()
-    If(ub.greaterThan(0.5), () => {
-      q.assign(lantern(strand).add(0.052).mul(ropeField.z.mul(5).clamp(0.4, 1)))
-    })
-    return q
-  })()
   rm.emissiveNode = vec3(0)
-  indirectReturn(
-    rm,
-    ub
-      .mul(visibility)
-      .mul(vec3(0.81, 0.91, 1).mul(ropeDay).add(LAMPC.mul(lampK).mul(lampReturn)))
-      .mul(valley.mul(-0.26).add(1))
-  )
+  interiorLight(rm, {
+    field: maps.field,
+    apertures: maps.apertures,
+    p: shp,
+    n: strand,
+    offset: strand,
+    view: normalize(W.shipInv.mul(vec4(cameraPosition, 1)).xyz.sub(shp)),
+    level: shp.y.sub(sheerN(shp.x)),
+    weight: ub,
+    ports: U.ports,
+    lamps: U.lamps.mul(U.flick),
+    contact: valley.mul(-0.26).add(1),
+  })
   rm.maskNode = Fn(() =>
     abs(vS)
       .greaterThan(float(1).sub(valley.mul(0.118)))
@@ -2964,7 +3007,7 @@ export async function loadShip(noise, onProgress, renderer) {
   }
   // --- flags
   const flag = (name, img, L, H, at) => {
-    const g = new THREE.PlaneGeometry(1, 1, 48, 18),
+    const g = new THREE.PlaneGeometry(1, 1, 72, 28),
       m = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, roughness: 0.9 }),
       u = attribute('uv', 'vec2'),
       t = u.x,
@@ -2974,6 +3017,22 @@ export async function loadShip(noise, onProgress, renderer) {
           w = sin(t.mul(9.5).sub(T.mul(6.2)).sub(s.mul(1.2)))
             .mul(0.62)
             .add(sin(t.mul(19).sub(T.mul(9.7)).add(s.mul(3))).mul(0.2))
+            .add(
+              sin(t.mul(33).sub(T.mul(14.9)).add(s.mul(7.9)))
+                .mul(t.pow(3))
+                .mul(0.144)
+            )
+            .add(
+              cos(t.mul(12).sub(T.mul(7.3)).sub(s.mul(17)))
+                .mul(t)
+                .mul(0.067)
+            )
+            .add(
+              sin(t.mul(14.2).sub(T.mul(7.3)).sub(s.mul(4.3)))
+                .mul(t)
+                .mul(t)
+                .mul(0.34)
+            )
             .mul(e)
             .mul(H * 0.123)
             .mul(
@@ -2989,6 +3048,11 @@ export async function loadShip(noise, onProgress, renderer) {
             .mul(-H)
             .sub(t.mul(t).mul(L).mul(dr.mul(0.8).add(0.05)))
             .add(
+              sin(T.mul(5.6).sub(t.mul(11)).add(s.mul(2.2)))
+                .mul(t.pow(3))
+                .mul(H * 0.066)
+            )
+            .add(
               cos(t.mul(9).sub(T.mul(6)))
                 .mul(t)
                 .mul(H * 0.03)
@@ -3002,12 +3066,18 @@ export async function loadShip(noise, onProgress, renderer) {
     const vn = varying(n, 'vF' + name)
     m.normalNode = transformNormalToView(normalize(vn)).mul(faceDirection)
     const c = texture(img, u)
-    m.colorNode = c.rgb.mul(
-      texture(noise, u.mul(vec2(2, 1)))
-        .x.mul(0.25)
-        .add(0.84)
-    )
-    m.emissiveNode = c.rgb.mul(rigSun).mul(0.07)
+    const panels = abs(fract(s.mul(name === 'ensign' ? 10 : 6).add(0.5)).sub(0.5))
+    const fold = smoothstep(0.026, 0.002, panels)
+    const hem = smoothstep(0.992, 0.999, t).add(smoothstep(0.012, 0.001, t))
+    m.colorNode = c.rgb
+      .mul(fold.mul(-0.14).add(1))
+      .mul(hem.mul(-0.21).add(1))
+      .mul(
+        texture(noise, u.mul(vec2(2, 1)))
+          .x.mul(0.25)
+          .add(0.84)
+      )
+    m.emissiveNode = c.rgb.mul(rigSun).mul(fold.mul(-0.56).add(1)).mul(0.033)
     const o = new THREE.Mesh(g, m)
     o.castShadow = true
     o.frustumCulled = false
@@ -3099,16 +3169,39 @@ export async function loadShip(noise, onProgress, renderer) {
   }
   const cabinFit = refurnish(node, M)
   const lightwork = optics({ body, node, M, cutMask, U, time: T })
-  const desk = charts(body, cutMask, U, node, M, lightwork, deckY)
+  // The books, papers and smaller fittings do not use the shared hull
+  // materials. Give them the same light, including when they are carried.
+  const litProps = new Set(Object.values(M))
+  const illuminate = (material) => {
+    if (litProps.has(material)) return
+    litProps.add(material)
+    const n = normalize(W.shipInv.mul(vec4(normalWorld, 0)).xyz)
+    const view = normalize(W.shipInv.mul(vec4(cameraPosition, 1)).xyz.sub(shp))
+    interiorLight(material, {
+      field: maps.field,
+      apertures: maps.apertures,
+      p: shp,
+      n,
+      offset: n,
+      view,
+      level: shp.y.sub(sheerN(shp.x)),
+      weight: below(float(0.02)),
+      ports: U.ports,
+      lamps: U.lamps.mul(U.flick),
+      metal: material.metalness > 0.3,
+    })
+  }
+  const desk = charts(body, cutMask, node, M, lightwork, deckY, illuminate)
   const card = details({ node, body, M, deckY, cutMask, U, time: T, lightwork })
   const measured = survey({ body, node, M, J, deckY, cutMask, U })
+  measured.pendants = suspended
   measured.cabinFit = cabinFit
   measured.fleet = fittings(body, M, node, deckY)
   measured.exterior = exteriorStats
   measured.contacts = contacts(node, M, body, deckY)
   const shading = {}
   cabinetShadows(node, M, deckY, maps.contacts, shading, J.wheel, F, mop)
-  const yard = finishYard(node, M, body, cutMask, maps, ropes, deckY, desk)
+  const yard = finishYard(node, M, body, cutMask, maps, ropes, deckY, desk, innerSkin, U.lamps.mul(U.flick))
   keel(node)
   Object.assign(yard.stats, shading)
   yard.stats.watch = inspectFit(body, node, M, cutMask, deckY)
@@ -3120,7 +3213,23 @@ export async function loadShip(noise, onProgress, renderer) {
       if (o.isMesh && !o.isInstancedMesh && o.frustumCulled) o.geometry.computeBoundingSphere()
   yard.stats.joinery = seatTimbers(node, M, body, deckY, J)
   yard.stats.batteryJoinery = dressBattery(node.Static_inside, M, body, deckY)
-  const spatial = await sectors(body, M, node)
+  yard.stats.repairs = repairs({
+    body,
+    node,
+    M,
+    J,
+    F,
+    deckY,
+    guns,
+    liningAt: innerSkin,
+    pillars: measured.posts,
+  })
+  yard.stats.rangeLayout = rangeLayout({ node, M, body, lightwork })
+  yard.stats.beakhead = beakhead(node.Static_outside, M, body)
+  yard.stats.galley = galley({ node, M, body, cutMask, U })
+  yard.stats.gratingBeds = gratingBeds({ node, M, body })
+  yard.stats.openHatches = openHatches({ node, M, body }, hatches)
+  const spatial = await sectors(body, M, node, measured.messLeads)
   const ropesNear = closeBreeching(body, M.cloth, guns, rg.attributes)
   const stepYard = yard.step
   yard.step = (camera) => {
@@ -3128,7 +3237,10 @@ export async function loadShip(noise, onProgress, renderer) {
     ropesNear(camera)
   }
   yard.stats.sectors = spatial.report
-  passage.visibility = spatial.step
+  passage.visibility = (camera, p, cut, blocked) => {
+    spatial.step(camera, p, cut, blocked)
+    desk.updateCups(camera)
+  }
   const detail = canvasDetail(sails, bones)
   // Compile extra outputs only for an explicit inspection run.
   const inspection = new URLSearchParams(location.search).has('inspectLight') ? uniform(0) : null
@@ -3170,6 +3282,8 @@ export async function loadShip(noise, onProgress, renderer) {
   }
   return {
     inspection,
+    cutMaterials,
+    updateCasters: spatial.updateCasters,
     materials: M,
     gangwayTimber: maps.wood,
     J,

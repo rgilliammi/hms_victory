@@ -1,4 +1,4 @@
-"""Regenerate README WebP frames from external JPEG masters with libwebp."""
+"""Regenerate README WebP frames from external JPEG masters with ImageMagick."""
 import argparse
 import hashlib
 import re
@@ -7,15 +7,17 @@ import tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-# Approved, already watermarked JPEG masters for the wake gallery.
+# Approved, already watermarked JPEG masters for the refit gallery.
 # Review the visible mark before adding a replacement master and its hash.
 approved = {
-    "battery": "f514521face1b5aab670d2cb55ae7de218f82b42cbe928515eb5e0fd49d9a602",
-    "cabin": "0c45ae05eccbc6f7f3f878a5b319d060d3d8d7829be2b3ca3c86204287b68258",
-    "galleries": "f16937ea3d7a9d83b2599bbe7b62e8372e24366eabfd188e096dcc660bb9fbd2",
-    "helm": "7aaace8097e04355f5ba4aea86b3a2dbc14ac72cd3d206472dd666e1d22b9052",
-    "orlop": "ae8c3c9c71c1c0357eb749b6810c8d32ddbae80ffae5f788da799405841efba9",
-    "poop": "947a93463c8294a6d28d7fc0a806b629870788743de03c68ae8db4336c1c39ba",
+    "battery": "dcb237b06e09ff643a0044b88282876db017b24a25747d43968e8aed67df0eca",
+    "cabin": "eba9035cd416b5a8b7cd8b6e35b59a5edf5bce77cd58fc6e06777ef540bac30e",
+    "dining": "9d04477ec2ffefaadbe4322742ad4936875da49d7220c89c565a24e1b5855654",
+    "dresser": "c285fb51a93152561379888f45bea462c7414955b9f7a350fa4572db1e9285e3",
+    "galleries": "da75d14a5373a7ceaeaffee4c9c181a4a074af823bb3dd7f6966c73052d2eccd",
+    "helm": "756ea0b1ea83ead9aa824090f0e656f31729ef0a4e17717d60e6521f65749d99",
+    "orlop": "ff1103bb8b4c4c08a857f73755a624a24ed8dff452f1bf3a38c64321ea111f77",
+    "poop": "5e9e4e897ec9da509fd7c8dba0aea26e2cf2ac3de92c88d54bf3b58f3daf6877",
 }
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("archive", type=Path, help="external folder containing docs/images/*.jpg")
@@ -32,7 +34,7 @@ for frame in frames:
         parser.error(f"Missing original: {master.name}")
     digest = hashlib.sha256(master.read_bytes()).hexdigest()
     if digest != approved.get(master.stem):
-        parser.error(f"{master.name}: expected the watermarked master for the wake gallery")
+        parser.error(f"{master.name}: expected the watermarked master for the refit gallery")
     print(digest, master.name)
 
 if args.apply:
@@ -40,7 +42,10 @@ if args.apply:
         for frame in frames:
             master = (archive / frame).with_suffix(".jpg")
             temp = Path(scratch) / Path(frame).name
-            subprocess.run(["cwebp", "-quiet", "-mt", "-m", "6", "-sharp_yuv", "-q", "82", master, "-o", temp], check=True)
-            subprocess.run(["dwebp", temp, "-quiet", "-ppm", "-o", temp.with_suffix(".ppm")], check=True)
+            subprocess.run(["magick", master, "-strip", "-quality", "82",
+                            "-define", "webp:method=6", "-define", "webp:use-sharp-yuv=true", temp], check=True)
+            size = subprocess.check_output(["magick", temp, "-format", "%wx%h", "info:"], text=True)
+            if size != "2560x1440":
+                raise ValueError(f"Unexpected gallery size {size} for {frame}")
         for frame in frames:
             (Path(scratch) / Path(frame).name).replace(root / frame)

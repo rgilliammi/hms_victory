@@ -265,26 +265,41 @@ const cover = Fn(([q]) => {
     S.cover.mul(0.45).sub(0.075).add(w.sub(0.5).mul(1.25)).add(w2.sub(0.5).mul(0.95)).add(S.over.mul(0.42)),
     0,
     1
-  )
+  ).mul(smoothstep(0, 0.65, S.cover))
 })
 const density = Fn(([p, h, cv, fineK]) => {
-  const b = N3(vec3(p.x.div(2700), p.y.div(3280), p.z.div(2700))),
+  // Shear the cloud tops relative to their bases. Sparse banks have a
+  // shallower vertical profile than the growing cells under heavy cover.
+  const b = N3(vec3(p.x.add(p.y.mul(0.8)).div(4120), p.y.div(2550), p.z.div(2810))),
     foot = smoothstep(0, 0.07, h),
-    crown = smoothstep(1.02, mix(-0.25, 0.35, cv), h),
+    crown = smoothstep(mix(0.54, 1.03, cv), mix(-0.18, 0.32, cv), h),
     m = cv.mul(foot).mul(crown).mul(0.92),
     k = clamp(b.r.sub(m.oneMinus()).div(mix(0.46, m.max(0.2), 0.35)), 0, 1).toVar()
   If(k.greaterThan(0.001).and(fineK.greaterThan(0.01)), () => {
-    const f = N3(p.div(530))
-        .g.mul(0.55)
-        .add(N3(p.zxy.div(167)).g.mul(0.3))
-        .add(N3(p.yzx.div(61)).g.mul(0.15)),
+    // Distort the smaller cells with the broader layer. Breaking up the
+    // smooth windward edge should leave the distant bank and cover intact.
+    const roll = N3(p.div(654)),
+      curl = roll.bga.sub(0.5).mul(47),
+      ridge = N3(p.add(curl).zxy.div(212)),
+      shred = N3(p.sub(curl.mul(0.36)).yzx.div(73)),
+      // At shallow angles adjacent ray samples can be farther apart
+      // than a whole cell. Fade the fine erosion toward its local mean
+      // before it breaks distant cloud banks into rows of white dots.
+      detail = smoothstep(0.46, 0.94, fineK),
+      f = roll.g
+        .mul(0.44)
+        .add(ridge.g.mul(0.35))
+        .add(mix(0.5, shred.g, detail).mul(0.21)),
       e = mix(f, f.oneMinus(), clamp(h.mul(6), 0, 1))
         .mul(0.95)
         .mul(fineK)
         .mul(h.mul(0.3).add(0.8))
-    k.assign(clamp(k.sub(e).div(e.oneMinus().max(0.1)), 0, 1))
+    const billow = ridge.r.sub(0.5).mul(0.29).add(shred.a.sub(0.5).mul(detail).mul(0.106)).mul(fineK)
+    k.assign(clamp(k.add(billow).sub(e).div(e.oneMinus().max(0.1)), 0, 1))
   })
-  return pow(k, 0.62).mul(smoothstep(0, 0.4, h).mul(0.65).add(0.35))
+  return pow(k, 0.62)
+    .mul(smoothstep(0.004, 0.085, k))
+    .mul(smoothstep(0, 0.4, h).mul(0.65).add(0.35))
 })
 // The sun, moon, stars and clear atmosphere remain analytic at display
 // resolution. Only the slowly changing cloud radiance and opacity are cached.
@@ -378,7 +393,7 @@ const march = (dst, rows) =>
           cv = cover(q).toVar()
         If(cv.greaterThan(0.08), () => {
           const pp = vec3(q.x, alt, q.y).toVar(),
-            k = density(pp, h, cv, smoothstep(60000, 14000, t).mul(0.8).add(0.2)).toVar()
+            k = density(pp, h, cv, smoothstep(37000, 4900, t).mul(0.68).add(0.32)).toVar()
           If(k.greaterThan(0.004), () => {
             const od = float(0).toVar()
             let s = 0,

@@ -1,0 +1,19 @@
+[
+  {"groups":[[["Forecastle","strike","The ship’s bell beneath its hood"]]]},
+  {
+    "title":"The belfry",
+    "medium":"I  /  Cast bronze",
+    "note":"The photograph used for the finish shows a later replacement from HMS Africa. Here the casting carries no borrowed date or name.",
+    "groups":[[["Forecastle","shoulder","Turned beads at the shoulder"],["Forecastle","relief","The lip and clapper"]]]
+  },
+  {
+    "title":"The short gun",
+    "medium":"II  /  Port forecastle",
+    "note":"The upper carriage runs on the bed. The slot, the threaded screw at the breech and the small wheel beneath the inboard end are easiest to follow from different heights.",
+    "groups":[
+      [["Forecastle","carriage","The carronade and its slide"]],
+      [["Forecastle","camber","The traversing wheel"],["Forecastle","track","Looking down the slot"]],
+      [["Forecastle","elevate","The screw and breeching"]]
+    ]
+  }
+]

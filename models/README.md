@@ -1,20 +1,20 @@
 # HMS Victory model library
 
-[All downloads](https://github.com/rgilliammi/hms_victory/releases/tag/models-v0.1.0-alpha.1) · [Checksums](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/SHA256SUMS.txt) · [MIT license](../LICENSE) · [Back to the viewer](../README.md)
+[All downloads](https://github.com/rgilliammi/hms_victory/releases/tag/v0.1.0) · [Checksums](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/SHA256SUMS.txt) · [MIT license](../LICENSE) · [Back to the viewer](../README.md)
 
 Choose the fitted ship for interiors or the lightweight exterior for a background ship. These static models interpret Victory around 1805. The previews show the downloadable geometry without the viewer’s lighting or animation.
 
 | Preview | Download | Contents |
 | --- | --- | --- |
-| ![Fitted ship](thumb-victory-fitted.webp) | [Fitted ship](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Fitted.glb)<br>GLB · 100 MB | Interiors, rigging, 189 shared meshes and four embedded images |
-| ![Blender scene](thumb-blender.webp) | [Blender scene](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Blender.zip)<br>ZIP · 73 MB | Editable import with 388 objects and packed images, saved in Blender 5.3.1 |
-| ![Exterior](thumb-victory-exterior.webp) | [Exterior](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Exterior.glb)<br>GLB · 18 MB | Lightweight single mesh with vertex colour |
-| ![Apple Quick Look](thumb-victory.webp) | [Apple Quick Look](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory.usdz)<br>USDZ · 31 MB | Exterior for augmented reality |
-| ![Hull study](thumb-hull-study.webp) | [Hull study](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Hull-study.stl)<br>STL · 2.5 MB | Simplified solid hull, 160 mm long. Closed mesh, no physical print test |
+| ![Fitted ship](thumb-victory-fitted.webp) | [Fitted ship](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Fitted.glb)<br>GLB · 110.7 MB | Interiors, rigging, 190 shared meshes and four embedded images |
+| ![Blender scene](thumb-blender.webp) | [Blender scene](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Blender.zip)<br>ZIP · 94.7 MB | Editable import with 389 objects and packed images, saved in Blender 5.3.1 |
+| ![Exterior](thumb-victory-exterior.webp) | [Exterior](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Exterior.glb)<br>GLB · 17.6 MB | Lightweight single mesh with vertex colour |
+| ![Apple Quick Look](thumb-victory.webp) | [Apple Quick Look](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory.usdz)<br>USDZ · 30.7 MB | Exterior for augmented reality |
+| ![Hull study](thumb-hull-study.webp) | [Hull study](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Hull-study.stl)<br>STL · 3.3 MB | Simplified solid hull, 160 mm long. Closed mesh, no physical print test |
 
 ## Ship sections
 
-[Download all ten GLBs](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Sections.zip) · ZIP · 55 MB
+[Download all ten GLBs](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Sections.zip) · ZIP · 57.3 MB
 
 Import at the shared origin in metres, with +Y up and the bow along +X. The poop section contains upper fittings only.
 
@@ -28,7 +28,7 @@ Import at the shared origin in metres, with +Y up and the bow along +X. The poop
 
 ## Individual props
 
-[Download six props in both formats](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Props.zip) · ZIP · 9.3 MB
+[Download six props in both formats](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Props.zip) · ZIP · 9.2 MB
 
 | Fitting | GLB · materials | OBJ · geometry |
 | --- | --- | --- |
@@ -38,6 +38,8 @@ Import at the shared origin in metres, with +Y up and the bow along +X. The poop
 | Wheel | ![Wheel](thumb-wheel.webp) | ![Wheel without materials](thumb-wheel-obj.webp) |
 | Capstan | ![Capstan](thumb-capstan.webp) | ![Capstan without materials](thumb-capstan-obj.webp) |
 | Rudder | ![Rudder](thumb-rudder.webp) | ![Rudder without materials](thumb-rudder-obj.webp) |
+
+[Full-size fitted ship](fitted.webp) · [Long gun](gun.webp) · [Wheel](wheel.webp)
 
 ## Working with the files
 
@@ -49,8 +51,19 @@ Import at the shared origin in metres, with +Y up and the bow along +X. The poop
 
 ## Reuse and export
 
-Include the [MIT notice](../LICENSE) with copies or substantial portions. The embedded [rough wood](https://polyhaven.com/a/rough_wood) is CC0. See the [credits](../THIRD_PARTY.md). The thumbnails were rendered from the release files. The Blender preview uses a temporary glTF export of the packed scene.
+Include the [MIT notice](../LICENSE) with copies or substantial portions. The embedded [rough wood](https://polyhaven.com/a/rough_wood) is CC0. See the [credits](../THIRD_PARTY.md). The thumbnails were rendered from the release files. The Blender preview comes from reopening the packed scene.
 
-With Python 3.10+ and NumPy installed, run `python models/export.py NEW_DIRECTORY` from the repository root. Use an unused path outside the checkout. This regenerates the fitted GLB, ten sections and six GLB props from the checked-in walking mesh. It does not change viewer assets. The Blender, OBJ, STL and miniature downloads are separate conversions.
+### Rebuild the models
+
+Use Python 3.10 or newer with NumPy, the [viewer dependencies](../web/README.md) and Blender 5.3. Run from the repository root. Set `OUT` to an existing folder outside the checkout. Use new sibling folders for each run.
+
+```sh
+python models/export.py "$OUT/Fitted"
+node scripts/optical/bake-mobile.mjs "$OUT/mobile"
+python models/prepare.py "$OUT/mobile" "$OUT/Fitted"
+blender -b --factory-startup --python-exit-code 1 -P models/studio.py -- "$OUT/Fitted" "$OUT/Studio"
+```
+
+The first step reads the checked-in walking mesh. The mobile bake writes the miniature and USDZ. The preparation step adds the lightweight GLB and STL. The studio imports the exports, writes the six OBJ files, packs and reopens the editable scene and renders all 27 previews. The studio expects the mobile directory to be named `mobile`. The commands leave the installed viewer assets untouched.
 
 Before publishing new exports, check them in the [Khronos validator](https://github.com/KhronosGroup/glTF-Validator), inspect hull paint and sail attachments in a separate renderer, and reopen the Blender file with no external textures. Check file paths, credits and archive contents before upload.

@@ -1,0 +1,43 @@
+{
+  "type": "graph",
+  "name": "Victory_Distemper",
+  "label": "Victory_Distemper",
+  "node_position": {"x":0,"y":0},
+  "parameters": {},
+  "nodes": [
+    {"name":"Rush","type":"perlin","node_position":{"x":-1180,"y":25},"parameters":{"scale_x":4,"scale_y":97,"iterations":4,"persistence":0.62},"seed_int":41679},
+    {"name":"Curl","type":"perlin","node_position":{"x":-1180,"y":331},"parameters":{"scale_x":5,"scale_y":8,"iterations":3,"persistence":0.53},"seed_int":41726},
+    {"name":"Strokes","type":"warp","node_position":{"x":-911,"y":64},"parameters":{"amount":0.016,"eps":0.011},"seed_int":41773},
+    {"name":"Teeth","type":"perlin","node_position":{"x":-910,"y":-312},"parameters":{"scale_x":136,"scale_y":194,"iterations":3,"persistence":0.65},"seed_int":41820},
+    {"name":"DryBrush","type":"blend","node_position":{"x":-641,"y":14},"parameters":{"amount":0.32,"blend_type":0},"seed_int":41867},
+    {"name":"Chalk","type":"perlin","node_position":{"x":-625,"y":425},"parameters":{"scale_x":7,"scale_y":12,"iterations":5,"persistence":0.67},"seed_int":41914},
+    {"name":"Tracks","type":"scratches","node_position":{"x":-570,"y":-346},"parameters":{"layers":6,"angle":15,"randomness":0.43,"length":0.58,"width":0.24,"waviness":0.19},"seed_int":41961},
+    {"name":"Wear","type":"blend","node_position":{"x":-366,"y":206},"parameters":{"amount":0.46,"blend_type":4},"seed_int":42008},
+    {"name":"Trace","type":"blend","node_position":{"x":-321,"y":-133},"parameters":{"amount":0.39,"blend_type":11},"seed_int":42055},
+    {"name":"Ridges","type":"colorize","node_position":{"x":-32,"y":-143},"parameters":{"gradient":{"interpolation":1,"points":[{"pos":0,"r":0.107,"g":0.107,"b":0.107,"a":1},{"pos":0.292,"r":0.241,"g":0.241,"b":0.241,"a":1},{"pos":0.341,"r":0.325,"g":0.325,"b":0.325,"a":1},{"pos":0.519,"r":0.572,"g":0.572,"b":0.572,"a":1},{"pos":0.719,"r":0.746,"g":0.746,"b":0.746,"a":1},{"pos":1,"r":0.876,"g":0.876,"b":0.876,"a":1}],"type":"Gradient"}},"seed_int":42102},
+    {"name":"Dryness","type":"colorize","node_position":{"x":38,"y":178},"parameters":{"gradient":{"interpolation":1,"points":[{"pos":0,"r":0.728,"g":0.728,"b":0.728,"a":1},{"pos":0.306,"r":0.678,"g":0.678,"b":0.678,"a":1},{"pos":0.409,"r":0.552,"g":0.552,"b":0.552,"a":1},{"pos":0.564,"r":0.432,"g":0.432,"b":0.432,"a":1},{"pos":0.68,"r":0.516,"g":0.516,"b":0.516,"a":1},{"pos":0.819,"r":0.59,"g":0.59,"b":0.59,"a":1},{"pos":1,"r":0.721,"g":0.721,"b":0.721,"a":1}],"type":"Gradient"}},"seed_int":42149},
+    {"name":"Stain","type":"colorize","node_position":{"x":53,"y":486},"parameters":{"gradient":{"interpolation":1,"points":[{"pos":0,"r":0.113,"g":0.113,"b":0.113,"a":1},{"pos":0.258,"r":0.199,"g":0.199,"b":0.199,"a":1},{"pos":0.388,"r":0.467,"g":0.467,"b":0.467,"a":1},{"pos":0.548,"r":0.543,"g":0.543,"b":0.543,"a":1},{"pos":0.735,"r":0.65,"g":0.65,"b":0.65,"a":1},{"pos":1,"r":0.75,"g":0.75,"b":0.75,"a":1}],"type":"Gradient"}},"seed_int":42196},
+    {"name":"Relief","type":"normal_map","node_position":{"x":607,"y":42},"parameters":{"param0":10,"param1":0.082,"param2":1,"param4":1},"seed_int":42243},
+    {"name":"Ochre","type":"colorize","node_position":{"x":492,"y":448},"parameters":{"gradient":{"interpolation":1,"points":[{"pos":0,"r":0.174,"g":0.082,"b":0.036,"a":1},{"pos":0.312,"r":0.352,"g":0.143,"b":0.037,"a":1},{"pos":0.536,"r":0.483,"g":0.236,"b":0.066,"a":1},{"pos":0.85,"r":0.556,"g":0.315,"b":0.123,"a":1},{"pos":1,"r":0.645,"g":0.45,"b":0.19,"a":1}],"type":"Gradient"}},"seed_int":42290},
+    {"name":"Material","type":"material","node_position":{"x":1080,"y":0},"parameters":{"size":10,"albedo_color":{"type":"Color","r":1,"g":1,"b":1,"a":1},"metallic":0,"roughness":1,"ao_light_affect":1,"depth_scale":0.1,"normal_scale":1},"seed_int":42337}
+  ],
+  "connections": [
+    {"from":"Rush","from_port":0,"to":"Strokes","to_port":0},
+    {"from":"Curl","from_port":0,"to":"Strokes","to_port":1},
+    {"from":"Teeth","from_port":0,"to":"DryBrush","to_port":0},
+    {"from":"Strokes","from_port":0,"to":"DryBrush","to_port":1},
+    {"from":"DryBrush","from_port":0,"to":"Wear","to_port":0},
+    {"from":"Chalk","from_port":0,"to":"Wear","to_port":1},
+    {"from":"Tracks","from_port":0,"to":"Trace","to_port":0},
+    {"from":"DryBrush","from_port":0,"to":"Trace","to_port":1},
+    {"from":"Trace","from_port":0,"to":"Ridges","to_port":0},
+    {"from":"Wear","from_port":0,"to":"Dryness","to_port":0},
+    {"from":"Wear","from_port":0,"to":"Stain","to_port":0},
+    {"from":"Stain","from_port":0,"to":"Ochre","to_port":0},
+    {"from":"Ridges","from_port":0,"to":"Relief","to_port":0},
+    {"from":"Ochre","from_port":0,"to":"Material","to_port":0},
+    {"from":"Dryness","from_port":0,"to":"Material","to_port":2},
+    {"from":"Ridges","from_port":0,"to":"Material","to_port":6},
+    {"from":"Relief","from_port":0,"to":"Material","to_port":4}
+  ]
+}

@@ -1,8 +1,14 @@
 import { finishes } from './finishes.js'
+import { chairDrape } from './cabinDetails.js'
+import { openCockpit } from './orlopJoinery.js'
+import { cotRecess, slungCots } from './slungCots.js'
 import { cotShell, leafCenter, diningLinen, diningSurface } from './cabinFit.js'
 import { hatches, buildGrate } from './hatches.js'
 import { curtains } from './applied.js'
 import yardData from './materials/yard.json'
+import messEyes from './materials/messEyes.json'
+import hangers from './materials/hangers.json'
+import { battensAt, boredBoard, bush, slingSpacing } from './messBoards.js'
 import linen from './materials/cloth.json'
 import { wool, patterns } from './woolD.js'
 import { fittings } from './walk.js'
@@ -24,9 +30,30 @@ const bone = [0.62, 0.575, 0.45],
   chalk = [0.456, 0.549, 0.546],
   blue = [0.022, 0.035, 0.054],
   white = [0.72, 0.685, 0.582]
+// The small lanterns were exported with only the first length of cord.
+// Complete the existing strip, without giving a separate line a second end.
+export function lanternLeads(f) {
+  const seats = []
+  for (let i = 0; i < f.length; i += 12) {
+    if (
+      Math.abs(f[i + 3] - 0.006) > 0.0001 ||
+      Math.abs(f[i] - f[i + 4]) > 0.003 ||
+      Math.abs(f[i + 2] - f[i + 6]) > 0.002
+    )
+      continue
+    const span = f[i + 5] - f[i + 1]
+    if (Math.min(Math.abs(span - 0.15), Math.abs(span - 0.18)) > 0.002 || f[i + 5] > 8.5) continue
+    const eye = hangers.find(([x, , z]) => Math.abs(x - f[i]) < 0.001 && Math.abs(z - f[i + 2]) < 0.001)
+    if (!eye || eye[1] - f[i + 1] < 0.13 || eye[1] - f[i + 1] > 0.88) throw Error('Unseated lantern')
+    f[i + 5] = eye[1] - 0.065
+    seats.push({ eye, foot: [f[i], f[i + 1] + 0.019, f[i + 2]], end: f[i + 5] })
+  }
+  if (seats.length !== hangers.length) throw Error('Missing suspended lanterns')
+  return seats
+}
 export function survey({ body, node, M, J, deckY, cutMask, U }) {
   const { part, finish } = workshop(),
-    stats = { pillars: 0, messes: 0, buckets: 0, chairs: 0 },
+    stats = { posts: [], pillars: 0, messes: 0, buckets: 0, chairs: 0 },
     labels = []
   let sky = 0.055
   const add = (g, c, type = 'wood') =>
@@ -131,30 +158,80 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
     box(x, ceiling - 0.148, 0, 0.193, 0.308, 0.193, c)
     box(x, ceiling - 0.064, 0, 0.39, 0.134, 0.245, c)
     box(x, ceiling - 0.13, 0, 0.3, 0.031, 0.22, pitch)
+    stats.posts.push({ x, lo: base })
     stats.pillars++
+
     return true
   })
-  // Match existing tables, including the slight deck camber at the gun ports.
+  // scripts/yard/slings.py traces the clear leads and the underside of
+  // the actual knee or overhead timber at each eye. Preserve the table
+  // bored through the batten, with a stopper at its lower end.
+  stats.messLeads = []
+  const eyes = workshop()
+  const eyeBolt = (a, b, c, rot) => {
+    const mount = (g) => eyes.part('metal', g, iron, 0.47, 0.57, 0.08)
+    mount(new T.CylinderGeometry(0.025, 0.021, 0.024, 10).translate(a, b - 0.004, c))
+    mount(new T.TorusGeometry(0.021, 0.006, 6, 14).rotateY(rot).translate(a, b - 0.034, c))
+    add(
+      new T.TorusGeometry(0.014, 0.006, 6, 12).rotateY(rot + Math.PI / 2).translate(a, b - 0.06, c),
+      rope,
+      'cloth'
+    )
+  }
+  for (const [x, y, z] of hangers) {
+    eyeBolt(x, y, z, 0)
+    rod([x, y - 0.087, z], [x, y - 0.064, z], 0.0085, rope, 'cloth', 9)
+  }
   for (const o of inside)
     if (o.material === M.deck) {
       for (const b of components(o.geometry)) {
         const [w, h, d] = b.size,
           [x, y, z] = b.mid
         if (!near(w, 0.62) || !near(d, 2) || !near(h, 0.04) || Math.abs(z) < 2.5) continue
-        const top = y < 3 ? 2.9 : 5.1
+        const station = Math.round(x * 10)
+        const key = station + '/' + Math.sign(z)
+        const hooks = messEyes[key]
+        if (!hooks) throw Error('Unfitted mess station ' + key)
         for (const s of [-1, 1]) {
-          const q = z + s * 0.89
+          const q = battensAt(x, z)[(s + 1) / 2]
           for (const side of [-1, 1]) {
-            const end = deckY(x, top, q) - 0.04
-            rod([x + side * 0.258, y - 0.034, q], [x + side * 0.09, end, q], 0.011, rope, 'cloth')
-            box(x + side * 0.256, y - 0.015, q, 0.043, 0.032, 0.052, iron, 'metal')
+            const corner = s + 1 + (side + 1) / 2
+            const [a, b, c] = hooks[corner]
+            const end = b - 0.065,
+              foot = x + side * slingSpacing
+            const anchor = [a, end, c]
+            stats.messLeads.push({ key, corner, eye: hooks[corner], foot: [foot, y + 0.031, q] })
+            eyeBolt(a, b, c, Math.atan2(q - c, a - foot))
+            const lashing = [foot, y + 0.031, q]
+            rod(lashing, anchor, 0.011, rope, 'cloth', 10)
+            const hitch = (t) => anchor.map((v, i) => v + ((lashing[i] - v) * t) / (end - y - 0.031))
+            for (const t of [0.012, 0.018, 0.024]) rod(hitch(t), hitch(t + 0.005), 0.0138, rope, 'cloth', 9)
+            rod([foot, y - 0.034, q], lashing, 0.011, rope, 'cloth', 10)
+            add(bush(foot, y, q), iron, 'metal')
+            // The line runs through the board and batten before the stopper.
+            const stop = foot
+            rod([foot, y - 0.029, q], [foot, y - 0.113, q], 0.011, rope, 'cloth', 10)
+            for (const shift of [-1, 1])
+              add(
+                new T.TorusGeometry(0.014, 0.008, 6, 12)
+                  .rotateX(Math.PI * 0.5 + shift * 0.45)
+                  .translate(stop, y - 0.087 + shift * 0.005, q),
+                rope,
+                'cloth'
+              )
           }
-          box(x, y - 0.044, q, 0.62, 0.049, 0.077, oak)
+          add(boredBoard(x, y - 0.044, q, 0.62, 0.049, 0.077, [q], 0.003), oak)
         }
         // The eased tabletop now includes the edge strip in its outer width.
         stats.messes++
       }
     }
+  for (const [type, geometry] of eyes.finish()) {
+    const mesh = new T.Mesh(geometry, M[type])
+    mesh.name = 'Mess suspension eyes'
+    mesh.castShadow = mesh.receiveShadow = true
+    body.add(mesh)
+  }
   // Rows of black leather buckets on iron hooks with a painted crown and royal cypher.
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 256
@@ -232,7 +309,18 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
     const turn = across ? Math.PI / 2 : Math.sign(z) * (0.095 + 0.2 * Math.sin(7 * x))
     for (const s of [-1, 1]) {
       const at = (r, h) => [x + s * r * Math.cos(turn), y + h, z - s * r * Math.sin(turn)]
-      rod([x, y + 0.413, z], at(0.129, 0.243), 0.011, iron)
+      // Fold a broad leather bail onto the pair of suspension rings.
+      const strap = (bottom, top) => {
+        const delta = V(...top).sub(V(...bottom))
+        const centre = V(...top).lerp(V(...bottom), 0.5)
+        const strip = new T.BoxGeometry(0.006, delta.length(), 0.027)
+          .rotateZ(-Math.atan2(delta.x * Math.cos(turn) - delta.z * Math.sin(turn), delta.y))
+          .rotateY(turn)
+          .translate(...centre.toArray())
+        add(strip, [0.032, 0.023, 0.021], 'paint')
+      }
+      strap(at(0.124, 0.261), at(-0.003, 0.42))
+      strap(at(0.134, 0.222), at(0.134, 0.253))
       rod(at(0.115, 0.243), at(0.143, 0.243), 0.009, bronze, 'metal')
       ring(...at(0.132, 0.245), 0.019, 0.004, bronze, Math.PI / 2 + turn)
       const g = new T.CylinderGeometry(
@@ -271,6 +359,17 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
           'metal'
         )
       }
+    // Overlap down one side of the taper, between the two bands.
+    for (let j = 0; j < 9; j++) {
+      const h = 0.04 + j * 0.024
+      const r = 0.098 + (0.033 * (h - 0.026)) / 0.223
+      const a = turn + 0.24
+      add(
+        new T.IcosahedronGeometry(0.0038, 0).translate(x + r * Math.cos(a), y + h, z - r * Math.sin(a)),
+        iron,
+        'metal'
+      )
+    }
     stats.buckets++
   }
   function rack(x0, x1, y, z, spacing) {
@@ -294,6 +393,8 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
   }
   sky = 0.055
   const mark = new T.MeshBasicNodeMaterial({ side: T.DoubleSide })
+  mark.name = 'Royal cypher'
+  mark.userData.stamp = canvas
   const ink = texture(map, uv())
   mark.maskNode = cutMask().and(ink.a.greaterThan(0.45))
   mark.colorNode = ink.rgb.mul(S.day.mul(0.27).add(U.lamps.mul(0.135)).add(0.003))
@@ -616,6 +717,7 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
     const ticking = [0.574, 0.471, 0.329]
     const admiral = Math.abs(x + 16.9) < 0.01 && Math.abs(z - 3.4) < 0.01
     const shell = cotShell(yardData.linen, x, y, z)
+    const sink = cotRecess(b.mid)
     const { cols, rows } = shell
     const across = admiral ? 48 : 24
     const along = admiral ? 144 : 48
@@ -633,7 +735,7 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
     const top = (u, v) => [
       x + u * 1.888 - 0.944,
       y +
-        0.211 +
+        (0.211 - sink) +
         loft(u, v) +
         lift(2 * u - 1) -
         0.031 * (2 * v - 1) ** 4 +
@@ -642,6 +744,7 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
         0.006 * Math.sin(23 * v + u) * Math.sin(11 * u),
       z + 0.688 * (v - 0.5),
     ]
+    if (sink) b.cotSurface = top
     add(patch(along, across, top), quilt, 'cloth')
     for (const s of [-1, 1]) {
       const panel = (i) => shell.side(s, i % (cols + 1), Math.floor(i / (cols + 1)))
@@ -741,13 +844,14 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
       p.setXYZ(
         i,
         x + 0.71 + 0.19 * a,
-        y + 0.248 + 0.068 * puff(p.getY(i)) + 0.023 * a + 0.005 * Math.sin(d * 18 + a * 4),
+        y + 0.248 - sink + 0.068 * puff(p.getY(i)) + 0.023 * a + 0.005 * Math.sin(d * 18 + a * 4),
         z + 0.281 * d
       )
     }
     pad.computeVertexNormals()
     add(pad, white, 'cloth')
   }
+  stats.slungCots = slungCots({ berths, linen: yardData.linen, add, deckY })
   // Dress a single deforming garment rather than placing fixed trim in world space.
   const hardware = inside.find((o) => o.material === M.gold).geometry
   const goldParts = components(hardware),
@@ -793,8 +897,14 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
     // Use the imported collar centre to register each cut of cloth.
     const top = collar ? anchor[1] - (chair ? 0.097 : 0.005) : high - (chair ? 0.092 : 0)
     const palette = { cloth: dye, facing, stud: bronze, lace: [0.58, 0.339, 0.083] }
+    const atDesk = chair && Math.abs(center + 26.9) < 0.02 && Math.abs(back + 0.58) < 0.02
+    const cut = (x, y, z, piece = 0) => {
+      const [a, b, d] = atDesk ? chairDrape(x, y, z, piece) : [x, y, z]
+      return world(a, top + b, d)
+    }
+    const fabric = (g, c) => part('cloth', g, c, atDesk ? finishes.wool[0] : 0.47, 0, sky)
     let dress
-    for (const [kind, xyz, index] of patterns[Number(chair)]) {
+    for (const [piece, [kind, xyz, index]] of patterns[Number(chair)].entries()) {
       const g = new T.BufferGeometry()
       const points = new Float32Array(xyz.length)
       for (let i = 0; i < xyz.length; i += 3) {
@@ -804,7 +914,7 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
           chair && depth < 0
             ? Math.min(1, -depth / 0.019) * Math.min(0.031, Math.max(0, -xyz[i + 1]) * 0.145)
             : 0
-        points.set(world(xyz[i], top + xyz[i + 1], depth - tuck), i)
+        points.set(cut(xyz[i], xyz[i + 1], depth - tuck, piece), i)
       }
       g.setAttribute('position', new T.BufferAttribute(points, 3))
       g.setIndex(index)
@@ -820,14 +930,14 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
       }
       g.computeVertexNormals()
       if (!dress) dress = g
-      add(g, palette[kind], kind === 'stud' ? 'metal' : 'cloth')
+      if (kind === 'stud') add(g, palette[kind], 'metal')
+      else fabric(g, palette[kind])
     }
     // Probe the finished front from outside. Every button and braid shares that surface.
     const probe = new T.Mesh(dress, new T.MeshBasicMaterial({ side: T.DoubleSide }))
     const ray = new T.Raycaster()
     const surface = (x, drop, lift) => {
-      const y = top - drop
-      ray.set(V(...world(x, y, 0.5)), V().setComponent(across, -dir))
+      ray.set(V(...cut(x, -drop, 0.5)), V().setComponent(across, -dir))
       const hit = ray.intersectObject(probe, false)[0]
       if (!hit) return null
       return hit.point.setComponent(across, hit.point.getComponent(across) + dir * lift).toArray()
@@ -848,10 +958,9 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
         const x = 0.006 + 0.018 * (1 - v) + 0.012 * Math.sin(Math.PI * v) + (0.082 - 0.033 * v) * u
         return surface(side * x, 0.096 + 0.298 * v + 0.025 * u * (1 - v), lift)
       }
-      add(
+      fabric(
         patch(8, 36, (u, v) => lapel(u, v, 0.003)),
-        facing,
-        'cloth'
+        facing
       )
       bind(
         Array.from({ length: 37 }, (_, i) => lapel(1, i / 36, 0.004)),
@@ -1208,72 +1317,7 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
   curtains({ add, rod, ring, lathe, deckY, stats })
   // Orlop cockpit. Finish the bulkheads around the existing cubicles.
   sky = 0.021
-  // Each barred light opens into a real cubicle. Fit a frame through the
-  // painted panel rather than putting a dark rectangle behind the bars.
-  const screenPanels = components(painted, (r, g) => near(r, 0.7874) && near(g, 0.755))
-  stats.openGrilles = 0
-  replaceParts(painted, screenPanels, (b) => {
-    const [x, y, z] = b.mid,
-      [w, h, d] = b.size
-    const bay = Math.round((x + 19.875) / 2.1)
-    if (
-      !near(Math.abs(z), 2.6) ||
-      bay < 0 ||
-      bay > 3 ||
-      !near(x, -19.875 + bay * 2.1) ||
-      Math.abs(y) > 0.55 ||
-      !near(w, 1.05) ||
-      !near(d, 0.06) ||
-      h < 2.1
-    )
-      return false
-    const centre = deckY(x, -1.75, z) + 1.39
-    const top = centre + 0.209,
-      sill = centre - 0.209
-    for (const [low, high] of [
-      [b.lo[1], sill],
-      [top, b.hi[1]],
-    ]) {
-      box(x, (low + high) / 2, z, w, high - low, d, [0.31, 0.386, 0.421], 'paint')
-    }
-    const flank = w / 2 - 0.247
-    for (const side of [-1, 1])
-      box(x + side * (0.247 + flank / 2), centre, z, flank, top - sill, d, [0.31, 0.386, 0.421], 'paint')
-    stats.openGrilles++
-    return true
-  })
-  if (stats.openGrilles !== 8) throw Error('Check cubicle grilles against the orlop layout')
-  for (const s of [-1, 1]) {
-    const z = s * 2.54
-    for (let i = 0; i < 8; i++) {
-      const x = -19.875 + i * 1.05,
-        y = deckY(x, -1.75, z)
-      for (const h of [0.13, 1.12, 1.83])
-        box(x, y + h, z, 1.045, 0.054, 0.059, [0.341, 0.416, 0.446], 'paint')
-      if (i % 2 === 0) {
-        // Cockpit lights. House the bars in rebated rails with brass fastenings.
-        for (const sign of [-1, 1]) {
-          box(x + sign * 0.265, y + 1.39, z + s * 0.032, 0.036, 0.416, 0.129, [0.31, 0.386, 0.421], 'paint')
-          box(x, y + 1.39 + 0.224 * sign, z + s * 0.011, 0.567, 0.032, 0.172, [0.341, 0.416, 0.446], 'paint')
-          for (const q of [-1, 1])
-            rod(
-              [x + q * 0.251, y + 1.39 + 0.224 * sign, z - s * 0.07],
-              [x + q * 0.251, y + 1.39 + 0.224 * sign, z - s * 0.08],
-              0.009,
-              bronze,
-              'metal'
-            )
-        }
-        // Carved dividers are seated into the rail rebates in carving.js.
-      }
-    }
-    for (let i = 0; i <= 4; i++) {
-      const x = -20.4 + i * 2.1,
-        y = deckY(x, -1.75, z)
-      box(x, y + 1.04, z, 0.125, 2.09, 0.125, [0.311, 0.374, 0.396], 'paint')
-      for (const h of [0.14, 1.87]) box(x, y + h, z, 0.163, 0.088, 0.163, [0.352, 0.419, 0.451], 'paint')
-    }
-  }
+  stats.openGrilles = openCockpit(painted)
   // Shingle ballast follows the triangulated bed. Fixed seed for stable close views.
   const stones = new T.DodecahedronGeometry(1, 0),
     rock = workshop()
@@ -1549,7 +1593,8 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
     }
     for (const q of [-1, 1]) box(X + 0.29 * q, H + 0.593, s * 0.843, 0.057, 1.181, 0.051, bronze, 'metal')
   }
-  // Complete the gate posts and fit an ogee handrail to the existing hatch edges.
+  // Complete the gate posts and fit a slim black handrail to the existing hatch edges.
+  sky = 0.06
   for (const level of [5.1, 2.9, 0.62, -1.75]) {
     for (const [a, b] of level === 5.1
       ? [[-9.37, -7.13]]
@@ -1561,7 +1606,7 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
         const z = s * 0.97
         for (const x of [a, b]) {
           const y = deckY(x, level, z)
-          box(x, y + 0.124, z, 0.097, 0.248, 0.097, dark)
+          box(x, y + 0.124, z, 0.082, 0.248, 0.082, pitch, 'paint')
           lathe(
             x,
             y,
@@ -1575,38 +1620,14 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
               [0.056, 0.713],
               [0.051, 0.742],
               [0.041, 0.758],
-            ],
-            dark
+            ].map(([r, h]) => [r * 0.74, h]),
+            pitch,
+            'paint'
           )
-          add(new T.SphereGeometry(0.059, 16, 10).translate(x, y + 0.956, z), dark)
+          add(new T.SphereGeometry(0.034, 14, 9).translate(x, y + 0.93, z), pitch, 'paint')
         }
-        rod([a, deckY(a, level, z) + 0.918, z], [b, deckY(b, level, z) + 0.918, z], 0.036, dark, 'wood', 12)
+        rod([a, deckY(a, level, z) + 0.918, z], [b, deckY(b, level, z) + 0.918, z], 0.02, pitch, 'paint', 12)
       }
-    }
-  }
-  // A shaft and a woollen sponge stowed on two cleats over each upper deck station.
-  sky = 0.06
-  for (const p of J.lids) {
-    const [x, , z] = p.h,
-      s = Math.sign(z)
-    if (p.t !== 'UGD' || x < -13 || x > -0.8) continue
-    const Z = z - s * 0.92
-    const h = (t) => deckY(t, 7.25, Z) - 0.423
-    for (const d of [-0.88, 0.88]) {
-      const y = h(x + d)
-      box(x + d, y + 0.164, Z, 0.036, 0.437, 0.029, iron, 'metal')
-      box(x + d, y - 0.047, Z, 0.036, 0.022, 0.32, iron, 'metal')
-    }
-    for (const q of [-0.083, 0.083]) {
-      rod([x - 1.37, h(x - 1.37), Z + q], [x + 1.38, h(x + 1.38), Z + q], 0.029, oak)
-      rod(
-        [x + 1.13, h(x + 1.13), Z + q],
-        [x + 1.41, h(x + 1.41), Z + q],
-        0.073,
-        q > 0 ? bone : dark,
-        q > 0 ? 'cloth' : 'wood',
-        16
-      )
     }
   }
   // The single gathered valance and its drops are fitted in yard.js.

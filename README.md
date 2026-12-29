@@ -7,12 +7,12 @@ Sail Nelson’s flagship, walk its decks and explore life aboard a Royal Navy sh
   <a href="https://rgilliammi.github.io/hms_victory/"><img src="docs/explore-victory.svg" width="480" alt="Explore HMS Victory in your browser"></a>
 </p>
 
-[![Viewer checks](https://github.com/rgilliammi/hms_victory/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/rgilliammi/hms_victory/actions/workflows/checks.yml) · [Download the alpha](https://github.com/rgilliammi/hms_victory/releases/tag/v0.1.0-alpha.1) · [3D models](models/README.md) · [Controls](#walk-the-ship) · [Gallery](#gallery) · [Contribute](CONTRIBUTING.md) · [Report a bug](https://github.com/rgilliammi/hms_victory/issues/new/choose)
+[![Viewer checks](https://github.com/rgilliammi/hms_victory/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/rgilliammi/hms_victory/actions/workflows/checks.yml) · [Download v0.1.0](https://github.com/rgilliammi/hms_victory/releases/tag/v0.1.0) · [3D models](models/README.md) · [Controls](#walk-the-ship) · [Gallery](#gallery) · [Contribute](CONTRIBUTING.md) · [Report a bug](https://github.com/rgilliammi/hms_victory/issues/new/choose)
 
 [![HMS Victory sailing at sunrise in a 22-knot wind, captured in the WebGPU viewer](docs/images/underway.gif)](https://rgilliammi.github.io/hms_victory/)
 
 > [!WARNING]
-> **Early alpha · In development and mostly untested.** Expect visual glitches and incomplete features. Hardware, browser and headset coverage is limited. This reconstruction is interpretive.
+> **Early release · In development and mostly untested.** Expect visual glitches and incomplete features. Hardware, browser and headset coverage is limited. This reconstruction is interpretive.
 
 ## Download 3D models
 
@@ -20,17 +20,17 @@ Use the ship in your own project without installing the viewer. [Browse all 27 p
 
 | Fitted GLB | Blender ZIP | Sections ZIP | Props ZIP |
 | --- | --- | --- | --- |
-| [![Fitted ship](models/thumb-victory-fitted.webp)](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Fitted.glb)<br>[Fitted ship](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Fitted.glb) | [![Blender scene](models/thumb-blender.webp)](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Blender.zip)<br>[Blender scene](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Blender.zip) | [![10 sections](models/thumb-middle.webp)](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Sections.zip)<br>[10 sections](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Sections.zip) | [![6 props](models/thumb-gun.webp)](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Props.zip)<br>[6 props](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Props.zip) |
+| [![Fitted ship](models/thumb-victory-fitted.webp)](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Fitted.glb)<br>[Fitted ship](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Fitted.glb) | [![Blender scene](models/thumb-blender.webp)](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Blender.zip)<br>[Blender scene](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Blender.zip) | [![10 sections](models/thumb-middle.webp)](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Sections.zip)<br>[10 sections](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Sections.zip) | [![6 props](models/thumb-gun.webp)](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Props.zip)<br>[6 props](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Props.zip) |
 
 | Lightweight GLB | Apple USDZ | STL |
 | --- | --- | --- |
-| [![Exterior](models/thumb-victory-exterior.webp)](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Exterior.glb)<br>[Exterior](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory-Exterior.glb) | [![Apple Quick Look](models/thumb-victory.webp)](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory.usdz)<br>[Apple Quick Look](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Victory.usdz) | [![Hull study](models/thumb-hull-study.webp)](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Hull-study.stl)<br>[Hull study](https://github.com/rgilliammi/hms_victory/releases/download/models-v0.1.0-alpha.1/Hull-study.stl) |
+| [![Exterior](models/thumb-victory-exterior.webp)](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Exterior.glb)<br>[Exterior](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Exterior.glb) | [![Apple Quick Look](models/thumb-victory.webp)](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory.usdz)<br>[Apple Quick Look](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory.usdz) | [![Hull study](models/thumb-hull-study.webp)](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Hull-study.stl)<br>[Hull study](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Hull-study.stl) |
 
 ## Quick start
 
 [Launch the viewer](https://rgilliammi.github.io/hms_victory/) without installing anything. The ship is a large download on first load. If your device struggles, [try the lightweight model](https://rgilliammi.github.io/hms_victory/?render=model).
 
-For offline use, download the [desktop archive](https://github.com/rgilliammi/hms_victory/releases/tag/v0.1.0-alpha.1), extract it and install Python 3.10 or newer. The viewer is already built.
+For offline use, download the [desktop ZIP](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/HMS-Victory-0.1.0-desktop.zip) or [tar.gz](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/HMS-Victory-0.1.0-desktop.tar.gz), extract it and install Python 3.10 or newer. The viewer is already built. For a web server, use the [static site ZIP](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/HMS-Victory-0.1.0-web.zip). [Check the SHA-256 digests](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/SHA256SUMS.txt).
 
 | Platform | Start the viewer |
 | --- | --- |
@@ -63,6 +63,8 @@ Follow the wake from above, then see the bow wave at water level. In the [live v
 | [![Carved galleries and the three stern lanterns](docs/images/galleries.webp)](docs/images/galleries.webp) | [![Looking forward beneath the yards](docs/images/poop.webp)](docs/images/poop.webp) |
 | **At the wheel** | **Middle gun deck** |
 | [![Raking light across the double wheel](docs/images/helm.webp)](docs/images/helm.webp) | [![Tackle and carriages beside the open ports](docs/images/battery.webp)](docs/images/battery.webp) |
+| **Galley dresser** | **Dining cabin** |
+| [![Provisions and hanging produce in the galley](docs/images/dresser.webp)](docs/images/dresser.webp) | [![Candlelit table and sideboard in the dining cabin](docs/images/dining.webp)](docs/images/dining.webp) |
 | **Great Cabin** | **Orlop** |
 | [![The table and stern lights in the Great Cabin](docs/images/cabin.webp)](docs/images/cabin.webp) | [![The surgeon’s table by lantern light](docs/images/orlop.webp)](docs/images/orlop.webp) |
 
@@ -136,7 +138,7 @@ After the production build, run `npm run check`, `npm test` and `npm run smoke` 
 
 The model represents Victory around 1805. Dimensions and the 104-gun battery anchor the reconstruction. Paint, wear, individual furnishings and the choice of books involve interpretation. The sailing response is tuned for exploration.
 
-- [Viewer architecture and tests](web/README.md)
+- [Viewer architecture and tests](web/README.md) and [frame pacing results and follow-up work](web/qa/frame-pacing.md)
 - [Blender construction notes](docs/BLENDER.md) and [editable fittings](scripts/yard/README.md)
 - [Period chart and dictionary](web/public/history/SOURCES.md) and [Cook’s voyage](web/public/history/Cook.md)
 - [Contribution guide](CONTRIBUTING.md) and [third-party credits](THIRD_PARTY.md)
@@ -152,7 +154,7 @@ The model represents Victory around 1805. Dimensions and the 104-gun battery anc
 To rebuild the WebP gallery frames, keep the full-resolution JPEGs outside the checkout
 under `docs/images/` in a separate master folder. Run `python3 tools/compress-images.py /path/to/masters`
 to check the files and print their SHA-256 digests. Add `--apply` to encode at quality 82 with
-cwebp and verify with dwebp. The tool leaves the animated hero and JPEG gallery frames unchanged.
+ImageMagick and verify the decoded dimensions. The tool leaves the animated hero and JPEG gallery frames unchanged.
 
 ## License
 

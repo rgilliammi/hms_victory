@@ -1,0 +1,22 @@
+[
+  {"groups": [[["GunStudy","coil","The port battery at deck level"]]]},
+  {
+    "title":"The carriage",
+    "medium":"I  /  Middle gun deck",
+    "note":"The low view puts the truck, its axle and the iron pin in the same light as the coils of rope on the deck. Follow the stepped cheek up to the barrel.",
+    "groups":[
+      [["GunStudy","linchpin","Axle and linchpin"]],
+      [["GunStudy","cheek","The side tackle"],["GunStudy","gunner","Looking up at the breech"]]
+    ]
+  },
+  {
+    "title":"The working lines",
+    "medium":"II  /  Port station 09",
+    "note":"The thick breeching passes through the loop at the rear of the gun. The smaller lines below it run through blocks. Light from the port picks out the changes in the lay of the hemp.",
+    "groups":[
+      [["GunStudy","loop","Breeching through the iron loop"]],
+      [["GunStudy","falls","Two sizes of line"],["GunStudy","purchase","Block at the ship’s side"]],
+      [["GunStudy","deck","Back along the battery"]]
+    ]
+  }
+]

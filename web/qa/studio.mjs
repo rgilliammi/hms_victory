@@ -15,7 +15,7 @@ try {
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text().slice(0, 250))
   })
-  await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/?render=standard')
+  await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/?render=standard&artStudy')
   await page.locator('#go').click()
   await page.locator('#load').waitFor({ state: 'hidden' })
   const rake = process.argv.includes('--rake')
@@ -120,6 +120,50 @@ try {
       }
     })
     record('gun', barrel, 'battery.js')
+    const collected = (key, accept) =>
+      ship.body.artStudy[key].filter((o) => accept(o.geometry.boundingBox.getCenter(V(0, 0, 0))))
+    record(
+      'bitts',
+      collected('bitts', (p) => p.x > 18.28),
+      'ridingBitts.js'
+    )
+    const fits = collected('sickBay', (p) => Math.abs(p.x - 18.45) < 0.235 && Math.abs(p.z - 2.75) < 0.24)
+    record('stool', fits, 'sickBay.js')
+    record(
+      'linen',
+      collected('sickBay', (p) => Math.abs(p.x - 15.75) < 0.23 && Math.abs(p.z - 3) < 0.18),
+      'sickBay.js'
+    )
+    const pillar = ship.body.artStudy.pillar[0].geometry.boundingBox.getCenter(V(0, 0, 0))
+    record(
+      'pillar',
+      collected(
+        'pillar',
+        (p) => Math.abs(p.x - pillar.x) < 0.01 && Math.abs(p.z - pillar.z) < 0.01 && p.y > 5.1
+      ),
+      'framing.js'
+    )
+    const slide = ship.guns.find((g) => g.k === 'carronade' && g.m.elements[14] < 0)
+    const mounted = collected('bed', (p) => p.z < 0)
+    const bedCount = mounted.length
+    // The stationary bed is in ship coordinates. Recover the moving
+    // carriage from the matching recoil transform, even if off camera.
+    ship.body.traverse((o) => {
+      if (o.name !== 'Ordnance shadows' || !o.userData.sectionGeometry) return
+      const matrix = o.matrix.clone()
+      for (let j = 0; j < o.count; j++) {
+        o.getMatrixAt(j, matrix)
+        if (matrix.elements.some((v, i) => Math.abs(slide.live.elements[i] - v) > 0.0001)) continue
+        const geo = o.userData.sectionGeometry.clone()
+        const light = geo.attributes.iLight
+        light.setXY(0, slide.l[0], slide.l[1])
+        const mesh = new o.constructor(geo, o.material, 1)
+        mesh.setMatrixAt(0, matrix)
+        mounted.push(mesh)
+      }
+    })
+    if (!bedCount || mounted.length === bedCount) throw Error('Incomplete slide mounting')
+    record('carronade', mounted, 'carronadeSlide.js')
     const r = ship.ropes,
       a = r.geometry.attributes
     const laid = ship.body.getObjectByName('Laid breeching')

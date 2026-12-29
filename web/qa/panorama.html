@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>@title · HMS Victory</title>
+<style>
+body{margin:0;background:#10191d;color:#fff8e7;font:15px system-ui}
+canvas{display:block;touch-action:none;cursor:grab;width:100vw;height:100dvh}
+canvas:active{cursor:grabbing}
+header,footer{position:fixed;left:0;right:0;display:flex;align-items:center;gap:.6em;
+ padding:1.5em 3vw;pointer-events:none;flex-wrap:wrap}
+header{top:0;background:linear-gradient(#000b,transparent);padding-bottom:4em}
+footer{bottom:0;background:linear-gradient(transparent,#000c);padding-top:4em}
+a,button{pointer-events:auto;background:#10191dd9;border:1px solid #fff5;
+ color:inherit;text-decoration:none;font:inherit;cursor:pointer;padding:.7em .9em}
+a:hover,button:hover{background:#495050}
+h1{margin:0 auto 0 0;font:normal clamp(1.3rem,3.7vw,3rem) Georgia}
+small{letter-spacing:.14em;text-transform:uppercase;color:#ffe3ae}
+span{margin-right:auto;text-shadow:0 1px 4px black}
+@media(max-width:720px){header,footer{font-size:13px;gap:.3em}span{width:100%}
+h1{width:100%;order:3}header a{margin-left:auto}}
+</style>
+<canvas tabindex="0" aria-label="@title. Use arrow keys to turn and plus or minus to zoom."></canvas>
+<header><small>Victory · 1805 &nbsp; / &nbsp; @position</small><h1>@title</h1>
+<a href="@source">Flat image</a></header>
+<footer><span role="status">Opening panorama…</span>
+<button aria-label="Zoom out">−</button><button aria-label="Zoom in">+</button><button>Reset</button>
+<a href="@previous.html">Previous</a><a href="@next.html">Next</a></footer>
+<script>
+const canvas=document.querySelector('canvas'), statusLine=document.querySelector('span')
+const gl=canvas.getContext('webgl2',{antialias:false,alpha:false})
+const img=new Image()
+img.src='data:image/png;base64,@png'
+async function start(){
+  await img.decode()
+  const program=gl.createProgram()
+  function attach(type,source){
+    const shader=gl.createShader(type)
+    gl.shaderSource(shader,'#version 300 es\n'+source)
+    gl.compileShader(shader)
+    if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader))
+    gl.attachShader(program,shader)
+  }
+  attach(gl.VERTEX_SHADER,`
+    out vec2 screen;
+    void main(){
+      screen=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);
+      gl_Position=vec4(screen,0.,1.);
+    }`)
+  attach(gl.FRAGMENT_SHADER,`
+    precision highp float;
+    in vec2 screen;
+    uniform sampler2D panorama;
+    uniform vec4 view;
+    out vec4 color;
+    void main(){
+      vec2 p=screen*view.xy;
+      float s=sin(view.w), c=cos(view.w);
+      vec3 ray=normalize(vec3(p.x,c*p.y+s,c-s*p.y));
+      vec2 uv=vec2(.5+(atan(ray.x,ray.z)+view.z)/6.28318531,.5-asin(clamp(ray.y,-1.,1.))/3.14159265);
+      vec2 dx=dFdx(uv),dy=dFdy(uv);
+      dx.x-=round(dx.x);dy.x-=round(dy.x);
+      color=textureGrad(panorama,uv,dx,dy);
+    }`)
+  gl.linkProgram(program)
+  if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
+  gl.useProgram(program)
+  const loc=gl.getUniformLocation(program,'view'),t=gl.TEXTURE_2D
+  gl.bindTexture(t,gl.createTexture())
+  let texture=img
+  const limit=gl.getParameter(gl.MAX_TEXTURE_SIZE)
+  if(img.width>limit)texture=await createImageBitmap(img,{resizeWidth:limit,resizeHeight:limit/2})
+  gl.texImage2D(t,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,texture)
+  gl.texParameteri(t,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)
+  gl.texParameteri(t,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR)
+  gl.generateMipmap(t)
+  if(gl.getError())throw Error('Texture upload failed')
+  let yaw=0,pitch=@pitch,zoom=1,drag=null
+  function render(){
+    pitch=Math.min(1.57,Math.max(-1.57,pitch))
+    zoom=Math.min(3.2,Math.max(.68,zoom))
+    const scale=.97/(Math.max(canvas.width,canvas.height)*zoom)
+    gl.uniform4f(loc,canvas.width*scale,canvas.height*scale,yaw,pitch)
+    gl.drawArrays(gl.TRIANGLES,0,3)
+  }
+  function resize(){
+    const d=Math.min(devicePixelRatio,2)
+    canvas.width=Math.round(canvas.clientWidth*d)
+    canvas.height=Math.round(canvas.clientHeight*d)
+    gl.viewport(0,0,canvas.width,canvas.height)
+    render()
+  }
+  function reset(){yaw=0;pitch=@pitch;zoom=1;render()}
+  const buttons=document.querySelectorAll('button')
+  buttons[0].onclick=()=>{zoom/=1.23;render()}
+  buttons[1].onclick=()=>{zoom*=1.23;render()}
+  buttons[2].onclick=reset
+  canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=e}
+  canvas.onlostpointercapture=()=>{drag=null}
+  canvas.onpointermove=e=>{
+    if(drag?.pointerId!==e.pointerId)return
+    const factor=1.94/(Math.max(canvas.clientWidth,canvas.clientHeight)*zoom)
+    yaw-=(e.clientX-drag.clientX)*factor
+    pitch+=(e.clientY-drag.clientY)*factor
+    drag=e
+    render()
+  }
+  canvas.onwheel=e=>{e.preventDefault();zoom*=Math.exp(-e.deltaY*.001);render()}
+  window.onkeydown=e=>{
+    const step=.12/zoom
+    switch(e.key){
+      case 'ArrowLeft':yaw-=step;break
+      case 'ArrowRight':yaw+=step;break
+      case 'ArrowUp':pitch+=step;break
+      case 'ArrowDown':pitch-=step;break
+      case '+':case '=':zoom*=1.15;break
+      case '-':zoom/=1.15;break
+      case 'Home':return reset()
+      default:return
+    }
+    e.preventDefault();render()
+  }
+  window.onresize=resize
+  resize()
+  statusLine.textContent='Drag or use the arrow keys to look around'
+}
+start().catch(e=>{console.error(e);statusLine.textContent='WebGL unavailable. Open the flat image above.'})
+</script></html>

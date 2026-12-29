@@ -142,7 +142,9 @@ export class Fx {
     this.bB = new THREE.InstancedBufferAttribute(new Float32Array(this.nb * 4), 4)
     bg.setAttribute('gA', this.bA)
     bg.setAttribute('gB', this.bB)
-    bg.instanceCount = this.nb
+    // A paused first frame can put world zero inside the ship. Don't draw
+    // the flock until the first update has placed each bird over the sea.
+    bg.instanceCount = 0
     const bm = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: false }),
       ga = attribute('gA', 'vec4'),
       gb = attribute('gB', 'vec4'),
@@ -157,6 +159,7 @@ export class Fx {
     const tip = smoothstep(0.55, 0.72, varying(az, 'vGz'))
     bm.colorNode = mix(vec3(0.78, 0.79, 0.8), vec3(0.05), tip).mul(S.hor.mul(0.6).add(S.sunCol.mul(0.16)))
     this.gulls = new THREE.Mesh(bg, bm)
+    this.gulls.name = 'Gulls'
     this.gulls.frustumCulled = false
     scene.add(this.gulls)
     this.G = Array.from({ length: this.nb }, (_, i) => ({
@@ -345,6 +348,6 @@ export class Fx {
       this.bB.setXYZW(i, 0.12 + f * 0.75, i * 1.7, b.s, 0)
     })
     this.bA.needsUpdate = this.bB.needsUpdate = true
-    this.gulls.visible = S.day.value > 0.35
+    this.gulls.geometry.instanceCount = this.nb
   }
 }

@@ -1,0 +1,23 @@
+[
+  {"groups":[[["Aftercast","sternway","The stern in low sunlight"]]]},
+  {
+    "title":"Across the counter",
+    "medium":"I  /  The ship’s name",
+    "note":"The painted capitals follow the curve of the counter below the three rows of windows. Their spacing, slope and colour are a reconstruction.",
+    "groups":[
+      [["Aftercast","carved","Three tiers of stern lights"]],
+      [["Aftercast","taffrail","Port quarter"],["Aftercast","gilt","Starboard quarter"]],
+      [["Aftercast","counter","The painted name"]]
+    ]
+  },
+  {
+    "title":"In the wake",
+    "medium":"II  /  Distance and light",
+    "note":"The same stern seen from above the water, in light through the sails and beneath the lanterns at dusk.",
+    "groups":[
+      [["Aftercast","ensign","Above the carved trophy"],["Aftercast","stream","Looking down into the wake"]],
+      [["Aftercast","firstlight","Daybreak"]],
+      [["Aftercast","watchfire","Sun on the gallery"],["Aftercast","glass","Stern lights at dusk"]]
+    ]
+  }
+]

@@ -1,6 +1,8 @@
 import * as T from 'three/webgpu'
 import { drawTackle, looseFall } from './gunLines.js'
 import { workshop } from './battery.js'
+import { purchase, tackleBlock } from './tackle.js'
+import { fixedCordage } from './breeching.js'
 const V = (...a) => new T.Vector3(...a)
 // Exported tackles are static pairs of 24 breeching segments and three falls.
 export function oldTackle(F, i) {
@@ -51,6 +53,7 @@ export function reeve(guns, P, Q, X, Y, liningAt) {
         Y.push(0, 0, 0, 0)
       }
     }
+    if (g.k === 'gun' && !g.trial) g.purchase = [purchase(g, -1, g.ends[1]), purchase(g, 1, g.ends[3])]
   }
   looseFall(guns, (a, b, run) => {
     P.push(a.x, a.y, a.z, 0.012)
@@ -75,6 +78,7 @@ export function fitOut(body, M, J, deckY, guns, liningAt) {
     dark = [0.09, 0.047, 0.025],
     ivory = [0.6, 0.49, 0.327]
   const hardware = (geo, c = brass) => part('metal', geo, c, 0.26, 0.78, 0.095)
+  const turns = []
   for (const g of guns)
     for (const [i, p] of g.ends.entries()) {
       const foot = g.studs[i],
@@ -85,12 +89,66 @@ export function fitOut(body, M, J, deckY, guns, liningAt) {
         geo.applyQuaternion(q).translate(...at.toArray())
         part(wood ? 'wood' : 'metal', geo, c, wood ? 0.47 : 0.32, wood ? 0 : 0.63, 0.08)
       }
-      const at = (t) => p.clone().addScaledVector(dir, t)
       const plumb = (r, length) => new T.CylinderGeometry(r, r, length, 16).rotateZ(Math.PI / 2)
+      if (g.purchase && !(i % 2)) {
+        // Secure the breeching round the eye, clear of its shank. The
+        // return and its seizing stay on the ship when the gun runs in.
+        const s = i === 0 ? -1 : 1
+        const at = (x, y, z) =>
+          V(x, y, z * s)
+            .applyQuaternion(q)
+            .add(p)
+        fit(plumb(0.059, 0.028), at(0.093, -0.068, 0))
+        fit(plumb(0.021, 0.103), at(0.045, -0.068, 0))
+        fit(new T.TorusGeometry(0.06, 0.012, 7, 20).rotateY(Math.PI / 2), at(0, -0.007, 0))
+        const loop = [
+          p,
+          at(0.03, 0.01, 0.007),
+          at(0.049, 0.052, 0.009),
+          at(0.034, 0.092, 0.006),
+          at(-0.01, 0.102, -0.002),
+          at(-0.105, 0.058, -0.027),
+          at(-0.16, 0.051, -0.04),
+        ]
+        turns.push({ curve: new T.CatmullRomCurve3(loop), samples: 19, gauge: 0.032 })
+        for (let j = 0; j < 4; j++) {
+          const x = -0.1 - j * 0.012
+          const bind = new T.TorusGeometry(0.035, 0.0065, 5, 14)
+            .scale(1, 1.93, 1)
+            .rotateY(Math.PI / 2 - s * 0.247)
+            .applyQuaternion(q)
+            .translate(...at(x, 0.024 - 0.0014 * j, x * 0.253).toArray())
+          part('cloth', bind, [0.196, 0.134, 0.075], 0.79, 0, 0.08)
+        }
+        continue
+      }
       fit(plumb(0.077, 0.028), seat)
-      fit(plumb(0.027, 0.102), seat.clone().addScaledVector(dir, -0.046))
+      if (g.purchase) {
+        // The fixed strop sits outboard of the eye plane. Pass the hook
+        // through the opening and let the crook bear on its lower rim.
+        const s = i === 1 ? -1 : 1
+        const frame = g.purchase[i >> 1].fixed
+        const tip = V(0.105, 0, 0).applyMatrix4(frame).sub(p).applyQuaternion(q.clone().invert())
+        const hook = new T.CatmullRomCurve3([
+          tip,
+          V(0.106, -0.022, s * 0.05),
+          V(0.117, -0.018, s * 0.021),
+          V(0.117, -0.012, -s * 0.014),
+          V(0.109, -0.032, -s * 0.031),
+          V(0.1, -0.059, -s * 0.03),
+          V(0.108, -0.075, -s * 0.015),
+          V(0.116, -0.077, s * 0.006),
+          V(0.125, -0.071, s * 0.025),
+        ])
+        fit(new T.TubeGeometry(hook, 14, 0.01, 7), p)
+        fit(plumb(0.021, 0.092).translate(0, 0.05, 0), seat.clone().addScaledVector(dir, -0.041))
+      } else fit(plumb(0.027, 0.102), seat.clone().addScaledVector(dir, -0.046))
       fit(new T.TorusGeometry(0.051, 0.012, 8, 20), seat.clone().addScaledVector(dir, -0.077))
       if (i % 2) {
+        if (g.purchase) {
+          tackleBlock(part, i === 1 ? -1 : 1, g.purchase[i >> 1].fixed)
+          continue
+        }
         fit(new T.SphereGeometry(1, 16, 10).scale(0.109, 0.081, 0.059), p, [0.274, 0.12, 0.035], true)
         for (const side of [-1, 1]) {
           fit(new T.TorusGeometry(0.065, 0.009, 7, 22).scale(1.54, 1.16, 1).translate(0, 0, side * 0.017), p)
@@ -104,6 +162,12 @@ export function fitOut(body, M, J, deckY, guns, liningAt) {
         }
       }
     }
+  if (turns.length) {
+    const returns = new T.Mesh(fixedCordage(turns), M.cloth)
+    returns.name = 'Breeching returns'
+    returns.receiveShadow = true
+    body.add(returns)
+  }
   const black = [0.032, 0.025, 0.019],
     hemp = [0.398, 0.292, 0.164]
   function beam(pts, r, c, t = 'cloth', n = 10) {

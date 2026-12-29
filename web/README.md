@@ -2,7 +2,11 @@
 
 For asset changes use the [studio and independent review guide](qa/art-review.md) and [installed material comparisons](qa/material-lab.md).
 
+The [1805 reference and photography workflow](qa/photography.md) covers private comparison sheets, the historical review and the two render paths.
+
 See the [main README](../README.md) for startup, controls and renderer options. Vite serves the application from this directory. The Python launcher serves the latest production build.
+
+In the desktop Detail menu, **High · native** keeps High geometry, ambient occlusion, shadow resolution and the selected renderer’s antialiasing. It uses the display pixel ratio up to the same 1.6 ceiling as High, without High’s minimum 1.18× supersampling. On a 1× display this saves about 28% of the internal pixels. At pixel ratios of 1.18 or higher the settings coincide. Auto remains the default. Pass `--native` to `qa/lighting-run.mjs` for the native comparison or `--draws` for an additional untimed frame grouped by draw type.
 
 ## Architecture
 
@@ -154,6 +158,10 @@ For interactive WebGPU inspection, add `&inspectLight` to `?render=standard`, th
 These are display previews with exposure and postprocessing. The shared ship materials and line shader participate. Independent effects, sky, sea and custom artwork keep their normal colours. Use this to find lighting imbalances. Do not add pixel values together to reconstruct radiance.
 
 Cycles uses the live projection and ship-local camera, vertex stock colours and approximate finish groups. It substitutes round curves for the lines and a fixed oblique sun and open sky for the simulation. The cropped shell can admit light from beyond the cut. This tests occlusion and daylight falloff without the viewer's baked illumination, lamps or weathering. The export is disposable and stays outside Git.
+
+### Interior detail and gun gear
+
+The [interior detail notes](../docs/interior-detail.md) list the changed surfaces, the repairs, the gear beside the guns and the known limits. `node qa/tour.mjs ../../tour` photographs the saved viewpoints and `node qa/tour.mjs ../../walk walk` the plain views along each deck.
 
 ## Middle battery review
 

@@ -10,7 +10,7 @@ import draco from 'draco3dgltf'
 import { components } from '../src/components.js'
 import { cotShell, originalCotLine, diningLinen, diningSurface, leafEnd } from '../src/cabinFit.js'
 import { clearBatteryScreens } from '../src/apertures.js'
-import { dressBattery } from '../src/batteryJoinery.js'
+import { dressBattery, messTrestle } from '../src/batteryJoinery.js'
 import { fittings } from '../src/fleet.js'
 import { fixedCordage, closeBreeching } from '../src/breeching.js'
 import { battery, mount, carriageOchre } from '../src/battery.js'
@@ -19,6 +19,38 @@ import { counterFascia } from '../src/transom.js'
 import { channels } from '../src/channels.js'
 import { ratlines, bindNets, lashBoats, fairCanvas, seatSwab } from '../src/exterior.js'
 import { deckY } from '../src/deckLevel.js'
+
+test('mess trestles follow the sheer and have outward brace faces on both ends', () => {
+  for (const level of [0.62, 2.9])
+    for (const side of [-1, 1])
+      for (const x of [-14, 6, 20]) {
+        const z = side * 5.65,
+          top = deckY(x, level, z) + 0.4
+        const parts = []
+        messTrestle(
+          { part: (_, g) => parts.push(g) },
+          { mid: [x, top + 0.02, z], lo: [0, top, 0], hi: [0, top + 0.04, 0] },
+          side,
+          deckY
+        )
+        const [plank, brace] = parts
+        const p = plank.attributes.position
+        for (let i = 0; i < p.count; i++) {
+          const y = p.getY(i)
+          if (y < top - 0.1) assert(Math.abs(y - deckY(p.getX(i), level, p.getZ(i))) < 0.005)
+          else assert(Math.abs(y - top) < 0.002)
+        }
+        const b = brace.attributes.position,
+          centre = new T.Vector3()
+        const v = (i) => new T.Vector3().fromBufferAttribute(b, i)
+        for (let i = 0; i < b.count; i++) centre.addScaledVector(v(i), 1 / b.count)
+        for (let i = 0; i < brace.index.count; i += 3) {
+          const [a, c, d] = [0, 1, 2].map((j) => v(brace.index.getX(i + j)))
+          const n = new T.Triangle(a, c, d).getNormal(new T.Vector3())
+          assert(n.dot(a.sub(centre)) > 0.01)
+        }
+      }
+})
 import { trucks, boreHeight, gunFittings, fallContact } from '../src/gunBay.js'
 import { looseFall, bindTackle, drawTackle } from '../src/gunLines.js'
 
@@ -858,8 +890,22 @@ test('battery profiles preserve the deck bearing, winding and closed cross secti
     }
   })
   assert.deepEqual(fit, { screens: 96, boards: 31, charts: 9 })
+  // Exercise the installed geometry too. The contact pass trims the
+  // bottom corners of each support to the sloping deck before joinery.
+  for (const { geometry: g, material } of group.children)
+    if (material === M.deck) {
+      const p = g.attributes.position
+      for (const b of components(g)) {
+        if (!b.size.every((v, i) => Math.abs(v - [0.2, 0.4, 0.04][i]) < 0.002)) continue
+        for (const t of b.faces)
+          for (let j = 0; j < 3; j++) {
+            const id = g.index.getX(t + j)
+            if (p.getY(id) < b.mid[1]) p.setY(id, b.lo[1] + 0.018)
+          }
+      }
+    }
   const stats = dressBattery(group, M, body, deckY)
-  assert.deepEqual(stats, { beams: 71, tables: 40, benches: 80 })
+  assert.deepEqual(stats, { beams: 71, tables: 40, benches: 80, trestles: 160 })
   const {
     position: p,
     normal: n,

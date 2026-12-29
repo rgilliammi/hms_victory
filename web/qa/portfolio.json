@@ -1,0 +1,146 @@
+[
+  {
+    "groups": [
+      [["Scud","firstlight","First light off the port quarter"]]
+    ]
+  },
+  {
+    "title": "A fresh breeze",
+    "medium": "I  /  WebGPU",
+    "note": "The same wind fills the sails and pulls the ensigns out. From near the waterline the heel of the ship is clear, with light passing through the canvas and a broken trail of foam astern.",
+    "groups": [
+      [["Scud","soundings","From the port bow"],["Scud","swell","Across the swell"]],
+      [["Scud","running","Before the wind"]],
+      [["Scud","west","The stern galleries"]],
+      [["Scud","stem","Under the bowsprit"],["Scud","aloft","Above the wake"]]
+    ]
+  },
+  {
+    "title": "The bow",
+    "medium": "II  /  WebGPU",
+    "note": "With the guns out for inspection, follow the anchor cable from the hawse hole to the ring. The short lengths of rope below the painted cathead carry a wooden block and an iron hook.",
+    "groups": [
+      [["Inspection","headwork","The head rails and anchor cable"]],
+      [["Inspection","hawse","The four hawse holes"],["Inspection","lion","The figurehead"]],
+      [["Inspection","eagle","The panelled cathead"]],
+      [["Inspection","bend","The anchor bend"]],
+      [["Inspection","larboard","The hook through the anchor ring"],["Inspection","channels","Deadeyes and lanyards"]],
+      [["Inspection","chains","The fore channel and chainplates"]]
+    ]
+  },
+  {
+    "title": "The forecastle",
+    "medium": "III  /  WebGPU",
+    "note": "Aboard the stationary ship the carronade sits on a sliding carriage. The screw under the breech sets the elevation. The small wheels at the rear let the crew swing the gun across the deck.",
+    "groups": [
+      [["CleanWard","traverse","The carronade and its tackle"]],
+      [["CleanWard","bed","Along the slot in the bed"],["CleanWard","screw","The elevating screw"]]
+    ]
+  },
+  {
+    "title": "The upper gun deck",
+    "medium": "IV  /  Cycles",
+    "note": "Daylight through the hatch picks out the square feet and turned shafts of the posts. Look higher to see where each supports a deck beam.",
+    "groups": [
+      [["Hatchway","posts","Along the hatchway"]],
+      [["Hatchway","companion","At the head of the ladder"],["Hatchway","aisle","Between the guns and the hatch"]],
+      [["Hatchway","chocks","Casks secured beside the hatch"]]
+    ]
+  },
+  {
+    "title": "The sick berth",
+    "medium": "V  /  Cycles",
+    "note": "Cot sides hang from cords threaded around wooden battens. The wash of daylight from the gunports reaches the linen beside the screen. The bedding colours and loose belongings are illustrative.",
+    "groups": [
+      [["Infirmary","linen","Under the beams"]],
+      [["Infirmary","issue","A spoon and bowl"],["Infirmary","surge","By the open port"]],
+      [["Infirmary","ward","Folded linen by the screen"]]
+    ]
+  },
+  {
+    "title": "The middle gun deck",
+    "medium": "VI  /  Cycles",
+    "note": "Light falls across the loose end of the tackle. Follow the smaller lines through the blocks and the heavier breeching through the ring on the gun.",
+    "groups": [
+      [["Battery","coil","The port battery, from deck level"]],
+      [["Battery","loop","The breeching ring"],["Battery","purchase","The fixed block"]],
+      [["Battery","falls","The running parts of the tackle"]],
+      [["Battery","bay","Looking forward along the guns"]],
+      [["Battery","mess","The mess table between the guns"],["Battery","trestle","Splayed supports beneath the bench"]],
+      [["Battery","rail","Carriage and tackle"],["Battery","ironwork","Light on blackened iron"]]
+    ]
+  },
+  {
+    "title": "The galley and capstan",
+    "medium": "VII  /  Cycles",
+    "note": "Daylight catches the copper at the edge of the hearth. Farther aft, lashings pass over the casks and down to the timber supports.",
+    "groups": [
+      [["Copper","coppers","Under the hood"]],
+      [["Copper","range","The galley"],["Copper","forecap","The forward capstan"]],
+      [["Copper","lashings","A turn around the casks"]]
+    ]
+  },
+  {
+    "title": "The lower gun deck",
+    "medium": "VIII  /  Cycles",
+    "note": "Canvas protects the cable where it bears on the forward crosspiece. The curved timbers ahead of the posts brace them against the pull of the anchor. Farther aft the cable bends over the hatch coaming and drops into the tier below.",
+    "groups": [
+      [["Riding","cable","The run of the cable"]],
+      [["Riding","bitts","Canvas over the forward bitts"],["Riding","standards","The forward braces"]],
+      [["Riding","riding","The cable leads under the after crosspiece"]],
+      [["Riding","tier","The ladder and guard net"],["LowerRun","thirtytwo","A lower deck gun"]],
+      [["LowerRun","grape","Shot garlands beside the opening"]]
+    ]
+  },
+  {
+    "title": "Aft in the gunroom",
+    "medium": "IX  /  Cycles",
+    "note": "The narrow end of a hanging cot exposes the stitching and the way the cords take the load. These details follow the museum photographs, with the dimensions fitted to the available space.",
+    "groups": [
+      [["Gunroom","sling","The hanging cot"],["Gunroom","clew","Lashing at the corner"]]
+    ]
+  },
+  {
+    "title": "Below the waterline",
+    "medium": "X  /  Cycles",
+    "note": "On the orlop the light comes from candles, lanterns and distant hatches. A line of augers and ladles hangs in the forward workshop. The exact arrangement of the tools and stores is conjectural.",
+    "groups": [
+      [["Below","baylight","Looking into the cockpit"]],
+      [["Below","lantern","The workshop door"],["Below","tools","Tools between the posts"]],
+      [["Orlop","cockpit","Along the barred partitions"]],
+      [["Below","bench","At the workbench"],["Below","berth","Beyond the writing table"]],
+      [["Below","lights","The writing table"]]
+    ]
+  },
+  {
+    "title": "Down in the hold",
+    "medium": "XI  /  Cycles",
+    "note": "The casks rest in tiers on timber bearers. Farther forward, smaller kegs sit in racks in the copper-lined magazine. The light screen above the passage is an interpretation of a separate light room.",
+    "groups": [
+      [["Shingle","dunnage","Stowage beside the ladder"]],
+      [["Shingle","cooper","Staves, hoops and bungs"],["Shingle","kegs","Chocked kegs in the magazine"]],
+      [["Shingle","grille","Light through the grille"]]
+    ]
+  },
+  {
+    "title": "The great cabin",
+    "medium": "XII  /  Cycles",
+    "note": "The curve of the stern carries through the window seats and lockers. The changing angle of sunlight across the chart comes from the individual window openings.",
+    "groups": [
+      [["QuarterGallery","afternoon","The stern lights"]],
+      [["QuarterGallery","wake","The lockers beneath the windows"]],
+      [["QuarterGallery","orders","Dividers and parallel rule"]],
+      [["QuarterGallery","light","Across the floorcloth"],["QuarterGallery","log","Chart and decanter"]]
+    ]
+  },
+  {
+    "title": "Back on deck",
+    "medium": "XIII  /  WebGPU",
+    "note": "The steering rope leads down through the quarterdeck. Above it, the rigging casts moving shadows across the sails.",
+    "groups": [
+      [["Scud","lee","To leeward"]],
+      [["Scud","helm","The helm"],["Scud","poop","From the poop deck"]],
+      [["Scud","evening","Into the evening light"]]
+    ]
+  }
+]
