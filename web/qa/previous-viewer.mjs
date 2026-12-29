@@ -2,6 +2,7 @@
 // to dist. Build into memory and mount those assets on a loopback preview.
 import { execFileSync } from 'node:child_process'
 import { relative, sep } from 'node:path'
+import { createGzip } from 'node:zlib'
 import { build } from 'vite'
 
 function git(...args) {
@@ -76,6 +77,7 @@ export async function previousViewer(revision) {
   if (!files.has('/index.html') || !loaded.has('src/main.js')) throw Error('Baseline entry point missing')
   const mime = {
     html: 'text/html',
+    wasm: 'application/wasm',
     css: 'text/css',
     js: 'text/javascript',
     json: 'application/json',
@@ -98,9 +100,23 @@ export async function previousViewer(revision) {
           res.writeHead(404)
           return res.end()
         }
-        res.setHeader('Content-Type', mime[key.split('.').at(-1)] || 'application/octet-stream')
-        res.setHeader('Cache-Control', 'no-store')
-        res.end(file)
+        // Vite compresses ordinary preview responses *after* plugin hooks.
+        // Match its threshold, MIME set and stream level for cold-load A/B.
+        // Otherwise the in-memory revision alone pays for uncompressed JS.
+        const type = mime[key.split('.').at(-1)] || 'application/octet-stream'
+        res.setHeader('Content-Type', type)
+        res.setHeader('Cache-Control', 'no-cache')
+        if (
+          req.method !== 'HEAD' &&
+          file.length >= 1024 &&
+          /text|javascript|\/json|xml|application\/wasm/i.test(type) &&
+          /\bgzip\b/.test(req.headers['accept-encoding'] || '')
+        ) {
+          res.setHeader('Content-Encoding', 'gzip')
+          const gzip = createGzip()
+          gzip.pipe(res)
+          gzip.end(file)
+        } else res.end(file)
       })
     },
   }

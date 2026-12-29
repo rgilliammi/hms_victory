@@ -2,6 +2,7 @@
 // with a fresh profile, normal vsync and no GPU flags or quality overrides.
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
+import { previousViewer } from './previous-viewer.mjs'
 import { once } from 'node:events'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -20,7 +21,10 @@ if (
   !out ||
   !['firefox', 'chrome'].includes(engine) ||
   !['standard', 'aboard', 'cinema', 'reflection', 'squall'].includes(mode) ||
-  ![width, height, count].every((n) => Number.isInteger(n) && n > 0 && n <= 8192) ||
+  !Number.isInteger(count) ||
+  count < 0 ||
+  count > 8192 ||
+  ![width, height].every((n) => Number.isInteger(n) && n > 0 && n <= 8192) ||
   !Number.isFinite(mbps) ||
   mbps < 0 ||
   (mbps && engine !== 'chrome')
@@ -229,6 +233,7 @@ async function sail(count) {
       r.responseEnd,
       r.encodedBodySize,
       r.transferSize,
+      r.decodedBodySize,
     ])
   const stages = performance.getEntriesByType('mark').map((r) => [r.name, r.startTime])
   const startup = window.flushGPU?.()
@@ -286,7 +291,8 @@ async function sail(count) {
       backend.draw = original
     }
   }
-  for (const view of a ? ['beam', 'mgd', 'cabin', 'qd', 'beam'] : ['aboard']) {
+  // Zero samples is a cold-start-only trial, still requiring two live frames.
+  for (const view of !count ? [] : a ? ['beam', 'mgd', 'cabin', 'qd', 'beam'] : ['aboard']) {
     const times = [],
       cpu = [],
       gpu = [],
@@ -516,7 +522,13 @@ async function chrome(url, errors) {
   }
 }
 
-const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+const baseline = process.env.VICTORY_FIRST_COMMIT
+  ? await previousViewer(process.env.VICTORY_FIRST_COMMIT)
+  : null
+const server = await preview({
+  plugins: baseline ? [baseline.plugin] : [],
+  preview: { host: '127.0.0.1', port: 0, open: false },
+})
 const errors = []
 const cpu = () =>
   os.cpus().reduce(
@@ -533,6 +545,7 @@ try {
   const result = JSON.parse(await (engine === 'firefox' ? firefox : chrome)(url, errors))
   const after = cpu()
   result.hostBusy = 1 - (after.idle - before.idle) / (after.total - before.total)
+  result.baseline = baseline?.info ?? null
   result.instrumented = diagnostic || !!result.profile
   console.log('Host utilisation', result.hostBusy, 'instrumented', result.instrumented)
   const { agent, adapter, viewport, buffer, marks, ready, first, runs, resources } = result
@@ -565,7 +578,11 @@ try {
       draws: r.draws?.mean,
     }))
   )
-  if (mode === 'standard' && diagnostic) {
+  // A different server path must not penalise just the reference bundle.
+  const js = resources.filter(([name, , , , , size]) => name.endsWith('.js') && size > 100000)
+  if (!js.length || js.some(([, , , encoded, , size]) => !(encoded > 0 && encoded < size)))
+    errors.push('Preview JavaScript compression missing from cold trial')
+  if (mode === 'standard' && diagnostic && !baseline) {
     const pipelines = ['createRenderPipeline', 'createRenderPipelineAsync'].flatMap(
       (k) => result.startup?.[k]?.pipelines ?? []
     )
@@ -605,6 +622,7 @@ try {
     result.mode !== '?render=' + mode ||
     viewport[0] !== width ||
     viewport[1] !== height ||
+    (!count ? !(first >= ready) : !runs.length) ||
     runs.some((r) => !r.triangles.mean) ||
     errors.length
   )
