@@ -39,6 +39,7 @@ import { S, rigSun, setSun, makeSky, Clouds, light } from './sky.js'
 import raftsURL from './materials/rafts.webp'
 import foamURL from './materials/foam.webp'
 import { stations, sprayBand, hullWidth, impactRate, sprayLaunch, waterMark } from './wake.js'
+import kelvinURL from '/ship/kelvin.bin?url'
 import { condition, hullElevation, readKelvin } from './kelvin.js'
 import {
   W,
@@ -357,7 +358,7 @@ async function boot() {
     loadSolid('ship/passages.vox'),
     new THREE.TextureLoader().loadAsync(foamURL),
     new THREE.TextureLoader().loadAsync(raftsURL),
-    readKelvin(),
+    readKelvin(kelvinURL),
   ]).then(([noise, hull, solid, passages, foam, rafts, field]) => {
     const hb = new Float32Array(hull)
     noise.wrapS = noise.wrapT = THREE.RepeatWrapping

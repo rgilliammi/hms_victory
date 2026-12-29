@@ -1,6 +1,7 @@
 import { transport } from './transport.js'
 import { fittedLamp } from './cockpitDesk.js'
 import { finishes, stock } from './finishes.js'
+import kelvinURL from '/ship/kelvin.bin?url'
 import { condition, readKelvin } from './kelvin.js'
 import { SternTrack } from './wake.js'
 import { riseRange, turnRange } from './pantry.js'
@@ -423,7 +424,7 @@ export function loadLighting(pool) {
     packed(shadeURL),
     packed(fieldURL),
     transport(T),
-    readKelvin(),
+    readKelvin(kelvinURL),
   ])
 }
 export function surfaces(scene, J, bones, sd, [map, occ, bytes, lighting, tow], breadth) {

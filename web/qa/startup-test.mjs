@@ -252,23 +252,27 @@ test('Enclosed workshops stay cold on approach and visible through any possible 
 test('Published fields preserve every light sample and carving byte', () => {
   const dir = new URL('../dist/assets/', import.meta.url)
   const files = readdirSync(dir)
-  for (const name of ['probes', 'interior', 'chisel', 'ropes']) {
+  for (const name of ['probes', 'interior', 'chisel', 'ropes', 'kelvin']) {
     const plain = name === 'chisel' || name === 'ropes'
     const file = files.filter(
-      (n) => n.startsWith((plain ? 'packed-' : 'planes-') + name + '-') && n.endsWith('.bin')
+      (n) =>
+        n.startsWith((plain ? 'packed-' : name === 'kelvin' ? 'planes-' : 'grid320-') + name + '-') &&
+        n.endsWith('.bin')
     )
     assert.equal(file.length, 1, name)
     const bytes = readFileSync(new URL(file[0], dir))
-    const path = name === 'ropes' ? '../public/ship/' : '../src/materials/'
+    const path = name === 'ropes' || name === 'kelvin' ? '../public/ship/' : '../src/materials/'
     const input = readFileSync(new URL(path + name + '.bin', import.meta.url))
-    const expected = name === 'interior' ? gunzipSync(input) : input
+    const expected = name === 'interior' || name === 'kelvin' ? gunzipSync(input) : input
     const raw = gunzipSync(bytes)
-    const restored = plain ? raw : Buffer.from(restoreField(raw))
+    const restored = plain ? raw : Buffer.from(restoreField(raw, name === 'kelvin' ? 0 : 320))
     assert(restored.equals(expected), name + ' lost fidelity')
     assert(bytes.length < input.length * 0.8, name + ' transfer increased')
   }
   const wrap = Buffer.from([255, 0, 1, 2, 0, 255, 255, 0, 0, 1, 0, 255])
   assert(Buffer.from(restoreField(gunzipSync(packField(wrap)))).equals(wrap))
+  for (const width of [1, 2, 3, 5])
+    assert(Buffer.from(restoreField(gunzipSync(packField(wrap, width)), width)).equals(wrap))
   assert.throws(() => restoreField(wrap.subarray(1)), /Truncated/)
 })
 
