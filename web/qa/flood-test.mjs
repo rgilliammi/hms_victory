@@ -2,12 +2,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Group } from 'three'
+import { bowApertures } from '../src/bowPorts.js'
 import { lidTravel, BatteryWater, discharge } from '../src/batteryWater.js'
 const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url)))
 const J = read('../public/ship/ship.json')
 function setup() {
   const sim = { ports: 1, t: 0, loading: read('../src/materials/load.json'), ship: { root: new Group() } }
-  const water = new BatteryWater(J, (_, y) => y)
+  const water = new BatteryWater({ ...J, lids: J.lids.concat(bowApertures()) }, (_, y) => y)
   function run(seconds, sea, dt = 1 / 24) {
     sim.ship.root.updateMatrixWorld()
     for (let i = 0; i < Math.round(seconds / dt); i++) {
@@ -22,7 +23,7 @@ function setup() {
 }
 test('Dry sills, closed lids and pause never admit water', () => {
   const { sim, water, run } = setup()
-  assert.equal(water.ports.length, 88)
+  assert.equal(water.ports.length, 90)
   run(1, () => 0)
   sim.ports = 0
   run(1, () => 9)
@@ -68,4 +69,17 @@ test('Heel exposes only the lowered side and high heads bound the motion respons
   run(6, () => 9)
   assert(water.ports.every((p) => p.wet > 0))
   assert(water.sink <= 0.45 && Math.abs(water.list) <= 0.09)
+})
+test('A breaker at the unarmed bow port wets one bay per pair of shutters', () => {
+  const { sim, water, run } = setup()
+  const wave = (x, z) => (x > 24 && z > 0 ? 4.82 : 0)
+  sim.ports = 0
+  run(1, wave)
+  assert.equal(water.entered, 0)
+  sim.ports = 1
+  run(1 / 24, wave)
+  const wet = water.ports.filter((p) => p.flow)
+  assert.equal(wet.length, 1)
+  assert.equal(wet[0].tier, 1)
+  assert(Math.abs(water.entered * 24 - discharge(0.818, 0.706, 4.82 - (4.848 - 0.353), 1)) < 1e-6)
 })

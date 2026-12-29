@@ -1,3 +1,4 @@
+import { leadFromHawse } from './hawse.js'
 import { wheelRadius } from './helmLayout.js'
 import { leafCenter, leafWidth } from './cabinFit.js'
 import * as T from 'three/webgpu'
@@ -245,6 +246,7 @@ export function layCable(F, body, M) {
     const lead = runs.find((r) => Math.abs(r.at(-1).x - 9) < 0.01 && Math.sign(r.at(-1).z) === side)
     const coil = runs.find((r) => r[0].x > 11 && r[0].x < 12 && Math.sign(r[0].z) === side)
     if (!lead || !coil) throw Error('Missing forward cable tier')
+    leadFromHawse(lead, side)
     // The original spline crossed the forward bitt instead of bearing on
     // its crown. Carry the full 196 mm cable over that rail and lead it
     // below the after rail, just outside the two upright timbers.

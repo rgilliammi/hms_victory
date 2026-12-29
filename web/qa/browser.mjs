@@ -1,6 +1,7 @@
 // Local production smoke test. The browser only visits the ephemeral loopback server.
 import { strict as assert } from 'node:assert'
 import { crossings } from './crossings.mjs'
+import { checkBow } from './bow-fit.mjs'
 import { checkHeads, checkHelm } from './fit-clearance.mjs'
 import { inspectBilge } from './inner-envelope.mjs'
 import { checkFrame } from './frame.mjs'
@@ -373,6 +374,7 @@ try {
         }
         const routes = await page.evaluate(crossings, portable)
         if (!portable) {
+          await checkBow(page)
           await checkHeads(page, routes.roundhouses)
           await checkHelm(page)
           await page.evaluate(inspectBilge)

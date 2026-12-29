@@ -1,5 +1,6 @@
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import * as T from 'three/webgpu'
+import { leadIntoHawse } from './hawse.js'
 import { components, replaceParts } from './components.js'
 const V = (...v) => new T.Vector3(...v)
 const ink = [0.011, 0.011, 0.013],
@@ -527,19 +528,18 @@ export function broadside(J, node, M, kit, stats, F, deckY) {
   const blue = [0.025, 0.069, 0.182]
   const p = paint.attributes.position
   const parts = components(paint)
-  // Dull the exposed lead liners at the two pairs of hawse holes.
-  for (const b of parts) {
-    if (
-      b.mid[0] < 27.9 ||
-      b.mid[0] > 28.5 ||
-      Math.abs(b.mid[1] - 3.9) > 0.05 ||
-      Math.abs(b.r - 0.4) > 0.001 ||
-      Math.abs(b.size[1] - 0.74) > 0.01
-    )
-      continue
-    for (const j of b.faces)
-      for (let k = 0; k < 3; k++) paint.attributes.color.setXYZ(paint.index.getX(j + k), 0.179, 0.187, 0.195)
-  }
+  // Retire the blind rings and painted plugs before boring the bow.
+  const blind = parts.filter(
+    (b) =>
+      b.mid[0] > 27.9 &&
+      b.mid[0] < 28.5 &&
+      Math.abs(b.mid[1] - 3.9) < 0.06 &&
+      Math.abs(b.mid[2]) < 2 &&
+      [52, 196].includes(b.faces.length) &&
+      b.size[1] > 0.35 &&
+      b.size[1] < 0.754
+  )
+  if (blind.length !== 8) throw Error('Check original hawse liners')
   const rails = parts.filter(
     (b) => b.mid[0] > 27 && b.mid[1] < 10 && b.size[0] > 5 && b.size[0] < 8 && Math.abs(b.mid[2]) > 1.5
   )
@@ -706,7 +706,7 @@ export function broadside(J, node, M, kit, stats, F, deckY) {
       )
     : []
   if (sailing && surround.length !== 3) throw Error('Check starboard entry frame')
-  replaceParts(paint, [...headers, ...breaks, ...surround], () => true)
+  replaceParts(paint, [...headers, ...breaks, ...surround, ...blind], () => true)
   const balls = components(metal).filter(
     (b) => Math.abs(b.r - 0.1732) < 0.001 && b.faces.length === 96 && Math.abs(b.size[0] - 0.14) < 0.002
   )
@@ -786,6 +786,7 @@ export function anchorCables(F) {
       [27.17, 8.56, 6.71],
     ]
     pts.splice(0, 6, ...eye.map(([x, y, z]) => V(x, y, s * z)))
+    leadIntoHawse(pts, s)
     const curve = new T.CatmullRomCurve3(pts)
     cables.push({ curve, samples: Math.ceil(curve.getLength() * 21), gauge: 0.105 })
   }

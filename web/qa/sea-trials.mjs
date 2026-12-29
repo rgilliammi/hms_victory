@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { eyeHeight } from '../src/walk.js'
 import { Group } from 'three'
+import { bowApertures } from '../src/bowPorts.js'
 import { deckY } from '../src/deckLevel.js'
 import { lidTravel, BatteryWater } from '../src/batteryWater.js'
 import { ride } from '../src/hydro.js'
@@ -22,7 +23,7 @@ export function trial(wind, swell, dir, heading, speed, seconds = 60) {
     h.ship = { root: new Group() }
     h.loading = load
     h.ports = h.portsWant = 1
-    h.flood = new BatteryWater({ lids, decks }, deckY)
+    h.flood = new BatteryWater({ lids: lids.concat(bowApertures()), decks }, deckY)
   }
   const dt = 1 / 20
   const m = {

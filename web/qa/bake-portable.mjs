@@ -1,6 +1,7 @@
 // node qa/bake-portable.mjs NEW_OUTSIDE_DIRECTORY
 // node qa/bake-portable.mjs EXISTING_DIRECTORY --review NEW_PROOF_NAME
 // Keep the export isolated from the running viewer and the installed bake.
+import { checkBow } from './bow-fit.mjs'
 import { crossings } from './crossings.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -225,6 +226,8 @@ async function review() {
       return { start, end: { ...w.p }, climbing, deck: nav.deck() }
     })
     report.crossings = await page.evaluate(crossings, true)
+    report.bow = await checkBow(page)
+    report.bowDistant = await checkBow(page, true)
     report.helm = await page.evaluate(() => {
       const { ship, sim } = window.aboard.game
       const wheel = ship.parts.wheel

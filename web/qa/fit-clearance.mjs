@@ -4,17 +4,31 @@ import { Ray, Vector3 } from 'three'
 // section index even when a visibility optimization has hidden a room.
 // Plain, untransformed structure and workshop meshes use ship coordinates.
 export function fittedPatch(bounds) {
-  const { body, node, materials } = window.victory.ship
+  const mobile = window.aboard?.game
+  const { body, node, materials = {} } = (mobile || window.victory).ship
   const names = new Map(Object.entries(materials).map(([k, v]) => [v, k]))
-  const objects = [...node.Static_inside.children, ...node.Static_outside.children, ...body.children]
+  // Include the portable hull batch and its separate deck faces. Use
+  // either complete or distant indices independently of current culling.
+  const distant = bounds[6]
+  const cells =
+    mobile &&
+    new Map(
+      mobile.cells
+        .filter((c) => ['cell', 'plank', 'shell'].includes(c.type))
+        .map((c) => [c.mesh, distant ? c.low : c.full])
+    )
+  const objects = mobile
+    ? cells.keys()
+    : [...node.Static_inside.children, ...node.Static_outside.children, ...body.children]
   const seen = new Set(),
     chunks = []
-  const [x0, y0, z0, x1, y1, z1] = bounds
+  const scale = mobile ? 450 : 1
+  const [x0, y0, z0, x1, y1, z1] = bounds.slice(0, 6).map((v) => v * scale)
   for (const o of objects) {
     if (
       !o.isMesh ||
       o.isInstancedMesh ||
-      !o.matrix.equals(body.matrix.clone().identity()) ||
+      (!mobile && !o.matrix.equals(body.matrix.clone().identity())) ||
       o.userData.drawOnly ||
       o.name === 'Visibility bounds' ||
       o.name === 'Sun proxy'
@@ -24,7 +38,7 @@ export function fittedPatch(bounds) {
     if (!g.attributes.position || seen.has(g)) continue
     seen.add(g)
     const p = g.attributes.position,
-      ix = g.index?.array
+      ix = (cells?.get(o) ?? g.index)?.array
     const points = []
     for (let j = 0; j < (ix?.length ?? p.count); j += 3) {
       const a = ix ? ix[j] : j,
@@ -42,7 +56,17 @@ export function fittedPatch(bounds) {
         w = p.getZ(b),
         t = p.getZ(c)
       if (Math.max(z, w, t) < z0 || Math.min(z, w, t) > z1) continue
-      points.push(x, y, z, u, v, w, r, s, t)
+      points.push(
+        x / scale,
+        y / scale,
+        z / scale,
+        u / scale,
+        v / scale,
+        w / scale,
+        r / scale,
+        s / scale,
+        t / scale
+      )
     }
     if (points.length)
       chunks.push({

@@ -29,6 +29,7 @@ import { seatTimbers } from './seating.js'
 import { sectors } from './sectors.js'
 import { chisel, finishCarvings } from './carving.js'
 import { hatches } from './hatches.js'
+import { bowApertures, fitBowPorts } from './bowPorts.js'
 import { openHatches } from './openTimber.js'
 import { refurnish, inspectFit } from './watch.js'
 import { fittedLamp } from './cockpitDesk.js'
@@ -156,10 +157,11 @@ const below = Fn(([bias]) => {
     top = select(waist, 5.08, select(shp.x.lessThan(-16.9), 9.45, 7.25))
   return step(zz, top)
     .mul(
-      step(abs(shp.z), max(halfB(shp.x, shp.y).sub(0.12), step(shp.x, -22.5).mul(step(2.4, shp.y)).mul(5.7)))
+      // Follow the measured inner bow right up to the hawse. Include
+      // the margin on the test side so an empty beam at z=0 is outside.
+      step(abs(shp.z).add(0.12), max(halfB(shp.x, shp.y), step(shp.x, -22.5).mul(step(2.4, shp.y)).mul(5.82)))
     )
     .mul(step(-32.4, shp.x))
-    .mul(step(shp.x, 26.5))
 })
 
 const LAMPC = vec3(1, 0.552, 0.245),
@@ -2140,7 +2142,8 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   performance.mark('victory:resources')
   await loading?.(35, 'Setting the spars')
   maps.cast = cast
-  maps.apertures = gunPorts(J.lids)
+  const openings = J.lids.concat(bowApertures())
+  maps.apertures = gunPorts(openings)
   // Image uploads can synchronise with queued pipeline creation on
   // Firefox. Issue known texture transfers while the yard is still
   // building geometry, before submitting either scene or shadow pass.
@@ -3315,6 +3318,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   yard.stats.galley = galley({ node, M, body, cutMask, U })
   yard.stats.gratingBeds = gratingBeds({ node, M, body })
   yard.stats.openHatches = openHatches({ node, M, body }, hatches)
+  yard.stats.bowPorts = fitBowPorts({ body, node, M, lids })
   const spatial = await sectors(body, M, node, measured.messLeads, loading, hold)
   performance.mark('victory:sectors')
   const ropesNear = closeBreeching(body, M.cloth, guns, rg.attributes)
@@ -3373,6 +3377,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
     updateCasters: spatial.updateCasters,
     materials: M,
     gangwayTimber: maps.wood,
+    openings,
     J,
     passage,
     surfaceStats: pool.stats,

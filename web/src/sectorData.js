@@ -12,6 +12,9 @@ export function boreMask(leads) {
     }
   }
   return (x, y, z) => {
+    // A 24 mm cloth simplification can cut an anchor cable almost
+    // in half. Keep the fluted profile and its sleeve together.
+    if (x > 26.78 && x < 28.64 && y > 3.3 && y < 4.39 && Math.abs(z) > 0.57 && Math.abs(z) < 2.26) return true
     if (Math.abs(z) < 2.33 || y < 0.89 || y > 5.3) return false
     const rows = byX.get(Math.round(x * 10))
     if (rows)

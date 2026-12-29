@@ -55,6 +55,13 @@ export function openTimber(geo, bounds) {
       }
       // Additional inward-facing planes allow a splayed jamb or
       // polygonal bore. The box above is then only a broad-phase bound.
+      if (planes) {
+        for (const [x, y, z, d] of planes) {
+          if (coord(i, 0) * x + coord(i, 1) * y + coord(i, 2) * z > d) continue
+          if (coord(j, 0) * x + coord(j, 1) * y + coord(j, 2) * z > d) continue
+          if (coord(l, 0) * x + coord(l, 1) * y + coord(l, 2) * z <= d) continue face
+        }
+      }
       let inside = [i, j, l]
       const retained = []
       for (let n = 0; n < (planes?.length ?? 6) && inside.length >= 3; n++) {

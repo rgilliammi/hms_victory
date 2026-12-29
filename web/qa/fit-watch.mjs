@@ -5,6 +5,7 @@ import { chromium } from 'playwright-core'
 import { captureWriter } from '../../scripts/capture-budget.mjs'
 import { inspectBilge } from './inner-envelope.mjs'
 import { crossings } from './crossings.mjs'
+import { checkBow } from './bow-fit.mjs'
 import { checkHeads, checkHelm } from './fit-clearance.mjs'
 
 const [out, ...selected] = process.argv.slice(2)
@@ -48,6 +49,12 @@ const poses = {
   hawse: { deck: 'QD', p: [29.83, 3.73, -9.24], q: [24.2, 3.71, -4.61] },
   chase: { deck: 'MGD', p: [21.5, 5.23, 1.7], q: [24.22, 4.87, 4.77] },
   riding: { deck: 'LGD', p: [21, 3.17, -1.19], q: [25.11, 2.95, -3.2] },
+  hawseOut: { deck: 'QD', p: [30.78, 4.04, 3.221], q: [28.17, 3.86, 1.405] },
+  hawseIn: { deck: 'LGD', p: [25.828, 3.21, -0.177], q: [27.52, 3.72, -1.346] },
+  splitDoor: { deck: 'QD', p: [25.776, 5.177, 7.34], q: [24.39, 4.825, 4.89] },
+  splitInside: { deck: 'MGD', p: [22.845, 5.267, 2.632], q: [24.39, 4.825, 4.89] },
+  lowerShut: { deck: 'QD', p: [27.245, 2.751, 6.637], q: [25.62, 2.53, 4.27] },
+  pairClosed: { deck: 'QD', p: [25.776, 5.177, 7.34], q: [24.39, 4.825, 4.89], shut: true },
   battery: {},
   cabin: {},
   waist: {},
@@ -60,6 +67,11 @@ function snapshot({ name, pose }) {
   const a = window.victory
   a.go(pose.view || (pose.p ? 'marine' : name))
   if (pose.cut || a.cutOn) a.cut(...(pose.cut || [0, 0, 7]))
+  const ports = pose.shut ? 0 : 1
+  if (a.sim.ports !== ports) {
+    a.sim.portsWant = a.sim.ports = ports
+    a.sim.pose(0)
+  }
   if (pose.p) {
     const [x, y, z] = pose.p,
       [X, Y, Z] = pose.q
@@ -171,7 +183,12 @@ try {
   console.log('Roundhouse clearances', heads)
   const helm = await checkHelm(page)
   console.log('Wheel clearances', helm)
-  save('fit.json', JSON.stringify({ device, viewport, shots, errors, bilge, routes, heads, helm }, null, 2))
+  const bow = await checkBow(page)
+  console.log('Bow clearances', bow)
+  save(
+    'fit.json',
+    JSON.stringify({ device, viewport, shots, errors, bilge, routes, heads, helm, bow }, null, 2)
+  )
   if (errors.length) throw Error(errors.join('\n'))
 } finally {
   await browser?.close()
