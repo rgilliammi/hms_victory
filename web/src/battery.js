@@ -61,7 +61,7 @@ export function workshop() {
     return g
   }
   function box(x, y, z, w, h, d, c, r = 0.009, type = 'wood', sky = 1) {
-    part(type, new RoundedBoxGeometry(w, h, d, 1, r).translate(x, y, z), c, 0.42, 0, sky)
+    return part(type, new RoundedBoxGeometry(w, h, d, 1, r).translate(x, y, z), c, 0.42, 0, sky)
   }
   function finish() {
     return Object.entries(bins).map(([type, p]) => [type, mergeGeometries(p)])

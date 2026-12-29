@@ -1,6 +1,6 @@
-import loading from './materials/load.json'
-import offsets from './materials/lining.json'
-import linen from './materials/cloth.json'
+import loading from './materials/load.json' with { type: 'json' }
+import offsets from './materials/lining.json' with { type: 'json' }
+import linen from './materials/cloth.json' with { type: 'json' }
 import * as T from 'three/webgpu'
 export function fairRun(x, y, z) {
   return (
@@ -43,6 +43,20 @@ export function clearanceAt(x, y) {
   const row = (k) => T.MathUtils.lerp(offsets[k][i], offsets[k][i + 1], u - i)
   return T.MathUtils.lerp(row(j), row(j + 1), v - j)
 }
+// Ease the outboard ends of transverse bearers into the lining. Preserve
+// the original corner bevel through the transition, including the foot of
+// a brace where the hold narrows very quickly with depth.
+export function fitBearer(g) {
+  const p = g.attributes.position
+  for (let i = 0; i < p.count; i++) {
+    const z = p.getZ(i)
+    const limit = clearanceAt(p.getX(i), p.getY(i)) - 0.094
+    if (Math.abs(z) < limit - 0.08 || limit <= 0.15) continue
+    p.setZ(i, Math.sign(z) * (limit - 0.08 * Math.exp((limit - 0.08 - Math.abs(z)) / 0.08)))
+  }
+  p.needsUpdate = true
+}
+
 // Scribe the feet of the orlop frames and shelves to the inside face of the planking.
 // Run the magazine linings inboard toward the head, with a straight clear aisle.
 export function lineHold(group, M) {
@@ -55,7 +69,39 @@ export function lineHold(group, M) {
       const x = p.getX(i),
         y = p.getY(i),
         z = p.getZ(i)
-      if (y >= 0 || y < -7.3 || Math.abs(z) < 0.75) continue
+      if (y >= 0 || y < -7.3) continue
+      // Seat the mainmast step on the adjusted keel, including its two
+      // after corners. The old 7.1 m datum was below the copper skin.
+      if (
+        o.material === M.wood &&
+        x > -3.92 &&
+        x < -2.28 &&
+        Math.abs(y + 7.1) < 0.01 &&
+        Math.abs(Math.abs(z) - 0.65) < 0.012
+      ) {
+        p.setY(i, -6.902)
+        p.setZ(i, Math.sign(z) * 0.34)
+        scribed++
+        continue
+      }
+      // The original two steps share a flat datum. The forefoot rises
+      // sharply beneath the foremast. House the heel in a tapered step
+      // bearing on the rising keelson, keeping the mast partners fixed.
+      if (x > 20.48 && x < 22.12 && Math.abs(z) < 0.68 && y < -6.37) {
+        if (o.material === M.wood && Math.abs(Math.abs(z) - 0.65) < 0.01) {
+          if (y < -6.75) {
+            p.setY(i, -6.575 + (x - 20.5) * 0.157)
+            p.setZ(i, Math.sign(z) * 0.14)
+          } else p.setY(i, -5.85)
+          scribed++
+        } else if (o.material === M.paint && Math.abs(y + 6.6) < 0.005) {
+          p.setY(i, -5.94)
+          scribed++
+        }
+        continue
+      }
+      // The last rider is narrower than the usual centreline exclusion.
+      if (Math.abs(z) < 0.75 && !(x > 19.2 && x < 19.6 && y < -6.39 && Math.abs(z) > 0.44)) continue
       const aft = x >= 15.42 && x <= 19.38 && y < -4.29 && Math.abs(z) >= 1.3 && Math.abs(z) < 2.09
       const width = clearanceAt(x, y)
       if (width < 0.18) continue

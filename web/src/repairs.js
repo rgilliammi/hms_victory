@@ -176,7 +176,7 @@ function sack(w, h, d, seed) {
   return [g, ...ears]
 }
 
-function sacks(node, M, add, stats, pillars) {
+function sacks(node, M, add, stats, pillars, cast) {
   for (const o of node.Static_inside.children) {
     if (o.material !== M.cloth || !o.geometry.index) continue
     let n = 0
@@ -196,8 +196,21 @@ function sacks(node, M, add, stats, pillars) {
         if (post && Math.abs(z) < d / 2 + 0.11) z = (n % 2 ? 1 : -1) * (d / 2 + 0.135)
         const yaw = (turned ? Math.PI / 2 : 0) + wobble(n) * 0.19 + (n % 2 ? Math.PI : 0)
         const tint = sacking.map((v) => v * (1 + 0.14 * wobble(n + 40)))
-        for (const g of sack(Math.min(w, d) * 0.98, tall, Math.max(w, d) * 0.98, n))
-          add('cloth', g.rotateY(yaw).translate(x, b.lo[1], z), tint)
+        for (const g of sack(Math.min(w, d) * 0.98, tall, Math.max(w, d) * 0.98, n)) {
+          g.rotateY(yaw).translate(x, b.lo[1], z)
+          if (x < -23.3 && Math.abs(z) > 1) {
+            // The bottom tier bears against the return of the counter.
+            const p = g.attributes.position
+            const side = Math.sign(z)
+            for (let i = 0; i < p.count; i++) {
+              const a = cast([p.getX(i), p.getY(i), 0], [0, 0, side]) - 0.073
+              const d = side * p.getZ(i)
+              if (d > a - 0.14 && a > 0.3) p.setZ(i, side * (a - 0.14 * Math.exp((a - 0.14 - d) / 0.14)))
+            }
+            g.computeVertexNormals()
+          }
+          add('cloth', g, tint)
+        }
         return true
       }
     )
@@ -311,8 +324,9 @@ export function repairs({ body, node, M, J, F, deckY, guns, liningAt, pillars = 
       return g
     }
   }
-  stern(shell(node, M), deckY, add, stats)
-  sacks(node, M, add, stats, pillars)
+  const cast = shell(node, M)
+  stern(cast, deckY, add, stats)
+  sacks(node, M, add, stats, pillars, cast)
   hammocks(node, M, add, stats)
   stats.gear = gunGear({ node, M, J, deckY, guns, liningAt, add })
   stats.carronadeBeds = carronadeBeds({ guns, add: collect('bed') })

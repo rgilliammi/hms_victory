@@ -3,6 +3,7 @@
 import { preview } from 'vite'
 import { chromium } from 'playwright-core'
 import { captureWriter } from '../../scripts/capture-budget.mjs'
+import { inspectBilge } from './inner-envelope.mjs'
 
 const [out, ...selected] = process.argv.slice(2)
 const save = captureWriter(out)
@@ -119,6 +120,8 @@ try {
       quality: a.q,
     }
   })
+  const bilge = await page.evaluate(inspectBilge)
+  console.log('Hull clearance', bilge)
   const shots = []
   for (const name of selected.length ? selected : Object.keys(poses)) {
     const { image, ...shot } = await page.evaluate(snapshot, { name, pose: poses[name] })
@@ -147,7 +150,7 @@ try {
       shot.stones
     )
   }
-  save('fit.json', JSON.stringify({ device, viewport, shots, errors }, null, 2))
+  save('fit.json', JSON.stringify({ device, viewport, shots, errors, bilge }, null, 2))
   if (errors.length) throw Error(errors.join('\n'))
 } finally {
   await browser?.close()

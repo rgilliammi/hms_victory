@@ -1,5 +1,6 @@
 import { fitLeaf, frameZ, diningSurface } from './cabinFit.js'
 import { deskShift, onCockpitDesk, looseStock } from './cockpitDesk.js'
+import { clearanceAt } from './trim.js'
 import { facsimile } from './bellin.js'
 import * as T from 'three/webgpu'
 import { workshop } from './battery.js'
@@ -431,7 +432,11 @@ export function inspectFit(body, node, M, mask, deckY, moving = []) {
     const n = Math.ceil((top - base) / 0.216),
       h = (top - base) / n
     const width = (y) =>
-      x < 23 ? 4.03 + 0.43 * (y + 2) : x < 25.5 ? Math.min(4.27, 3.74 + 0.35 * (y - 1)) : 3.69
+      x < 23
+        ? Math.min(4.03 + 0.43 * (y + 2), clearanceAt(x + 0.061, y - h / 2) - 0.11)
+        : x < 25.5
+          ? Math.min(4.27, 3.74 + 0.35 * (y - 1))
+          : 3.69
     for (let i = 0; i < n; i++) {
       const y = base + (i + 0.5) * h,
         r = width(y)

@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { clearanceAt } from './trim.js'
+import { clearanceAt, fitBearer } from './trim.js'
 import { components } from './components.js'
 import { workshop } from './battery.js'
 
@@ -347,7 +347,7 @@ export function stores(group, M, body, hold) {
       for (const sign of [-1, 1]) {
         const X = x + sign * a
         const height = [0.172, 0.112, 0.096][k]
-        supports.box(
+        const bearer = supports.box(
           X,
           y - height / 2,
           (side * (hi + lo)) / 2,
@@ -359,6 +359,7 @@ export function stores(group, M, body, hold) {
           'wood',
           0.016
         )
+        if (!k) fitBearer(bearer)
         for (const z of zs)
           for (const s of [-1, 1]) {
             supports.box(
@@ -404,6 +405,7 @@ export function stores(group, M, body, hold) {
   }
   for (const [type, geo] of supports.finish()) {
     const mesh = new T.Mesh(geo, M[type])
+    mesh.name = 'Cask bearers'
     mesh.castShadow = mesh.receiveShadow = true
     body.add(mesh)
   }
