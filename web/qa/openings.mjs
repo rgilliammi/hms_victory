@@ -24,28 +24,38 @@ async function sightlines(mode) {
       const [a, b, c, d] = [0, 1, 2, 5].map((k) => v().fromBufferAttribute(p, i + k))
       const pos = a.clone().lerp(c, 0.5),
         { x, y, z } = pos
+      // The portable bake folds the galley screen into Walk lights.
       const area =
-        x < -27
-          ? Math.abs(z) > 5.6
-            ? 'return'
-            : 'stern'
-          : x > 25
-            ? 'bow'
-            : x > -18 || (Math.abs(x + 20.22) < 0.02 && Math.abs(z) < 1 && y > 9)
-              ? 'helm'
-              : y > 11
-                ? 'skylight'
-                : 'partition'
+        Math.abs(x - 15.78) < 0.03 && Math.abs(y - 5.092) < 0.03 && Math.abs(z) < 0.03
+          ? 'galley'
+          : x < -27
+            ? Math.abs(z) > 5.6
+              ? 'return'
+              : 'stern'
+            : x > 25
+              ? 'bow'
+              : x > -18 || (Math.abs(x + 20.22) < 0.02 && Math.abs(z) < 1 && y > 9)
+                ? 'helm'
+                : y > 11
+                  ? 'skylight'
+                  : 'partition'
       const axis = area === 'return' ? 2 : area === 'skylight' ? 1 : 0
       const sign = area === 'return' ? -Math.sign(z) : area === 'stern' ? 1 : -1
-      const depth = { helm: 0.195, bow: 0.2, skylight: 1.12, stern: 0.32, return: 0.36, partition: 0.055 }[
-        area
-      ]
+      const depth = {
+        galley: 0.195,
+        helm: 0.195,
+        bow: 0.2,
+        skylight: 1.12,
+        stern: 0.32,
+        return: 0.36,
+        partition: 0.055,
+      }[area]
       const grid = (n) => Array.from({ length: n }, (_, k) => (k + 0.5) / n)
       const samples = []
       for (const u of grid(area === 'partition' ? 4 : 3))
         for (const j of grid(
-          area === 'helm' ||
+          area === 'galley' ||
+            area === 'helm' ||
             area === 'bow' ||
             area === 'skylight' ||
             (area === 'partition' && Math.abs(z) > 4.7)
@@ -332,6 +342,7 @@ try {
         stern: 27,
         return: 18,
         helm: 10,
+        galley: mode === 'aboard' ? 1 : 0,
         bow: 6,
         skylight: 2,
         partition: 12,
