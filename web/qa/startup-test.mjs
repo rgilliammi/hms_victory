@@ -6,6 +6,7 @@ import * as T from 'three'
 import { axisProbe, clothProbe } from '../src/axisProbe.js'
 import { patterns } from '../src/woolD.js'
 import { components, replaceParts } from '../src/components.js'
+import { primeShip } from '../src/primer.js'
 import { workshop } from '../src/battery.js'
 import { restoreField } from '../src/packedField.js'
 import { packField } from '../pack-fields.mjs'
@@ -347,4 +348,31 @@ test('Batched workshop preserves reused sources, edited grips, non-indexed piece
   const rebuilt = finish()[0][1]
   for (const [name, a] of Object.entries(rebuilt.attributes))
     assert.deepEqual(a.array, result.attributes[name].array)
+})
+
+test('Hull primer covers each layout once, handles a failed list and leaves no temporary geometry in the scene', async () => {
+  const scene = new T.Scene()
+  const m = new T.MeshBasicMaterial()
+  const M = new Proxy({}, { get: () => m })
+  for (const failed of [true, false]) {
+    const seen = new Set()
+    let errors = 0
+    const pass = {
+      async compileAsync() {
+        const group = scene.children[0]
+        for (const mesh of group.children) {
+          if (!mesh.visible) continue
+          if (seen.has(mesh) || mesh.geometry.attributes.position.count !== 3) errors++
+          seen.add(mesh)
+        }
+        if (failed && seen.size === 7) throw Error('Unavailable GPU pipeline')
+      },
+    }
+    const done = primeShip({}, scene, pass, M)
+    if (failed) await assert.rejects(done, /Unavailable/)
+    else (await done)()
+    assert.equal(errors, 0)
+    assert.equal(seen.size, 26)
+    assert.equal(scene.children.length, 0)
+  }
 })

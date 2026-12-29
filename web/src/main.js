@@ -140,15 +140,24 @@ async function boot() {
     envDirty = true
   const sp = pass(scene, camera)
   let priming
+  const releasePrime = []
   const prime =
     profile.msaa && !qa.size && !new URLSearchParams(location.search).has('inspectLight')
-      ? (M) => {
-          env = pm.fromScene(envScene, 0, 1, 30000)
-          scene.environment = env.texture
-          envT = -Infinity
-          priming = primeShip(renderer, scene, sp, M).catch((error) => {
-            console.warn('Deferred pipeline preparation unavailable', error)
-          })
+      ? (M, fittings) => {
+          if (!priming) {
+            env = pm.fromScene(envScene, 0, 1, 30000)
+            scene.environment = env.texture
+            envT = -Infinity
+          }
+          const start = () =>
+            primeShip(renderer, scene, sp, M, fittings)
+              .then((free) => {
+                releasePrime.push(free)
+              })
+              .catch((error) => {
+                console.warn('Deferred pipeline preparation unavailable', error)
+              })
+          priming = priming ? priming.then(start) : start()
         }
       : null
   st(8, 'Rigging')
@@ -184,7 +193,7 @@ async function boot() {
     ),
     seaData,
   ])
-  const releasePrime = await priming
+  await priming
   st(79, 'Bending sail')
   performance.mark('victory:ship')
   foam.wrapS = foam.wrapT = THREE.RepeatWrapping
@@ -1883,7 +1892,7 @@ async function boot() {
   performance.mark('victory:submitted')
   st(96, 'Waiting on the wind')
   await renderer.backend.device.queue.onSubmittedWorkDone()
-  releasePrime?.()
+  for (const release of releasePrime) release()
   performance.mark('victory:ready')
   st(100, 'Ready to sail')
   renderer.setAnimationLoop(frame)

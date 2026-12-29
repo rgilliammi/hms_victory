@@ -570,17 +570,33 @@ try {
       (k) => result.startup?.[k]?.pipelines ?? []
     )
     const sailPipelines = pipelines.filter(([, origin]) => origin?.[1].startsWith('Sail_')).length
+    const timeline = new Map(result.stages)
+    const primed = result.startup?.createRenderPipelineAsync?.calls || 0
+    const canvas = result.startup?.copyExternalImageToTexture?.images ?? []
+    const flags = canvas.filter(([, w, h]) => (w === 768 || w === 1024) && h === 512)
     const below = result.inventory.filter((o) => o.enclosed)
     const committed = below.reduce((sum, o) => sum + o.resident, 0)
     const deferred = below.reduce((sum, o) => sum + o.pending, 0)
     console.log({
       below: { cells: below.length, committed, deferred },
       pipelines: pipelines.length,
+      primed,
+      flagUploadMs: flags.reduce((sum, row) => sum + row[3], 0),
       sailPipelines,
       assembly: result.assembly,
       cargo: result.coldHold,
     })
     if (!below.length || committed) errors.push('Exterior uploaded enclosed workshops')
+    // Check ordering, not an arbitrary time cutoff on a shared desktop.
+    // External canvas transfers can stall behind queued WebGPU compilations.
+    if (flags.length < 2 || flags.some((row) => row[4] > timeline.get('victory:prime')))
+      errors.push('Flag textures submitted after shader work')
+    if (
+      primed < 36 ||
+      !(timeline.get('victory:prime') < timeline.get('victory:weatherDeck')) ||
+      !(timeline.get('victory:primed') <= timeline.get('victory:ship'))
+    )
+      errors.push('Common shader setup slipped out of parallel assembly')
     if (pipelines.length > 96) errors.push('Check for duplicate cold-start pipelines')
     if (sailPipelines > 4) errors.push('Canvas is compiling per-sail pipelines again')
     if (result.coldHold?.loaded) errors.push('Opening exterior built the hold')

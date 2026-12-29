@@ -2185,6 +2185,19 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
       }
     }
   }
+  // An external image copy can fence the deferred WebGPU compilations.
+  // These two small canvas maps are independent of the actual flag meshes.
+  const flagEnsign = ensignTex(),
+    flagAdmiral = georgeTex()
+  renderer?.initTexture(flagEnsign)
+  renderer?.initTexture(flagAdmiral)
+  // Start the common materials as soon as their maps are bound. The
+  // fitting-specific formats follow once the rig and cabins exist.
+  if (prime) {
+    cutMaterials(false)
+    prime(M)
+    await loading?.(36, 'Preparing the timbers')
+  }
   folds = foldMap
   const loom = canvasTexture()
   root.add(body, rig)
@@ -2317,6 +2330,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
       q.centre = t.clone().add(c).add(V3(s.peak)).add(V3(s.throat)).multiplyScalar(0.25)
     }
   }
+  await loading?.(37, 'Bending the canvas')
   // --- canvas
   for (const n in sails) {
     // Keep the dimensions and the bone selector in per-sail uniforms.
@@ -2509,6 +2523,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
       }
     }
   }
+  await loading?.(38, 'Fitting out the deck')
   const innerSkin = lining(node, M),
     weather = weatherDeck({
       J,
@@ -2526,6 +2541,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
     })
   const mop = seatSwab(F, deckY)
   performance.mark('victory:weatherDeck')
+  await loading?.(39, 'Setting the anchors')
   const gripes = new Map()
   const exteriorStats = exterior(F, J, node, body, M, deckY, (i, curve) =>
     gripes.set(i, { curve, samples: Math.ceil(curve.getLength() * 25) })
@@ -2637,6 +2653,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
       i
     )
   }
+  await loading?.(41, 'Securing the battery')
   const hold = cargoHold(body, !!renderer)
   const refit = {
     watch,
@@ -3070,9 +3087,9 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
       lids.push({ im, i, m, shut: l.shut, open: Math.abs(l.open), side: l.s > 0 ? -1 : 1 })
     })
   }
+  await loading?.(44, 'Hoisting the colours')
   // --- flags
   const flag = (name, img, L, H, at) => {
-    renderer?.initTexture(img)
     const g = new THREE.PlaneGeometry(1, 1, 72, 28),
       m = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, roughness: 0.9 }),
       u = attribute('uv', 'vec2'),
@@ -3230,8 +3247,8 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
       spar.add(ties, turns)
     }
   const flags = {
-    ensign: flag('ensign', ensignTex(), 11, 5.5, J.flags.ensign),
-    admiral: flag('admiral', georgeTex(), 4.6, 3, J.flags.admiral),
+    ensign: flag('ensign', flagEnsign, 11, 5.5, J.flags.ensign),
+    admiral: flag('admiral', flagAdmiral, 4.6, 3, J.flags.admiral),
   }
   const cabinFit = refurnish(node, M)
   performance.mark('victory:outfit')
@@ -3261,10 +3278,9 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   }
   const desk = charts(body, cutMask, node, M, lightwork, deckY, illuminate)
   const card = details({ node, body, M, deckY, cutMask, U, time: T, lightwork, paintings, seats: hold.seats })
+  await loading?.(49, 'Stowing supplies')
   const measured = survey({ body, node, M, J, deckY, cutMask, U, paintings, hold })
   hold.seal()
-  if (renderer) for (const img of paintings.values()) renderer.initTexture(img)
-  paintings.clear()
   performance.mark('victory:survey')
   await loading?.(53, 'Dressing the decks')
   measured.pendants = suspended
@@ -3275,12 +3291,13 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   measured.contacts = contacts(node, M, body, deckY)
   const shading = {}
   cabinetShadows(node, M, deckY, maps.contacts, shading, J.wheel, F, mop)
-  renderer?.initTexture(maps.contacts)
   if (prime) {
-    cutMaterials(false)
-    prime(M)
+    const props = new Set(litProps)
+    for (const value of Object.values(M)) props.delete(value)
+    prime(M, { body, rig, sails, ropes, flags, props })
   }
   performance.mark('victory:cabinet')
+  await loading?.(57, 'Preparing the sails')
   const yard = finishYard(node, M, body, cutMask, maps, ropes, deckY, desk, innerSkin, U.lamps.mul(U.flick))
   performance.mark('victory:yard')
   await loading?.(62, 'Checking the passages')
@@ -3299,6 +3316,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   yard.stats.joinery = seatTimbers(node, M, body, deckY, J)
   yard.stats.batteryJoinery = dressBattery(node.Static_inside, M, body, deckY)
   performance.mark('victory:joinery')
+  await loading?.(64, 'Securing the stores')
   yard.stats.repairs = repairs({
     body,
     node,
@@ -3312,6 +3330,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   })
   yard.stats.rangeLayout = rangeLayout({ node, M, body, lightwork })
   performance.mark('victory:range')
+  await loading?.(66, 'Setting up the rigging')
   yard.stats.beakhead = beakhead(node, M, body)
   yard.stats.galley = galley({ node, M, body, cutMask, U })
   yard.stats.gratingBeds = gratingBeds({ node, M, body })
@@ -3320,6 +3339,12 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   yard.stats.braceGear = fitBraceGear({ body, node, M }, rigging)
   const spatial = await sectors(body, M, node, measured.messLeads, loading, hold)
   performance.mark('victory:sectors')
+  // The paintings are first used by the complete scene. Publish their
+  // maps after worker assembly, when the compiler has had time to run.
+  if (renderer) for (const img of paintings.values()) renderer.initTexture(img)
+  paintings.clear()
+  renderer?.initTexture(maps.contacts)
+  performance.mark('victory:paintings')
   const ropesNear = closeBreeching(body, M.cloth, guns, rg.attributes)
   const stepYard = yard.step
   yard.step = (camera) => {
