@@ -20,9 +20,17 @@ export async function previousViewer(revision) {
     .filter(Boolean)
   // Even when a change is confined to imported modules, prove that
   // the baseline uses the intended entry by reading it from Git.
+  // The release predates packed fields. Keep that build on the
+  // exact original public asset path, with no current packer hooks.
+  const unpacked =
+    diff.includes('vite.config.js') &&
+    git('show', commit + ':web/vite.config.js')
+      .toString()
+      .trim() === "export default { base: './', build: { target: 'esnext', chunkSizeWarningLimit: 4000 } }"
   const changed = new Set(['src/main.js'])
   for (const path of diff) {
-    if (path.startsWith('qa/') || path === 'README.md') continue
+    if (path.startsWith('qa/') || path === 'README.md' || path === 'biome.json') continue
+    if (unpacked && (path === 'vite.config.js' || path === 'pack-fields.mjs')) continue
     // New modules cannot be imported by the baseline. The load hook also
     // rejects them if they appear through a glob in the earlier source.
     if (path.startsWith('src/') && !names.has(path)) continue
@@ -50,8 +58,14 @@ export async function previousViewer(revision) {
     },
   }
   const built = await build({
+    ...(unpacked ? { configFile: false, base: './' } : {}),
     plugins: [source],
-    build: { write: false, copyPublicDir: false },
+    worker: { plugins: () => [source] },
+    build: {
+      write: false,
+      copyPublicDir: false,
+      ...(unpacked ? { target: 'esnext', chunkSizeWarningLimit: 4000 } : {}),
+    },
     logLevel: 'error',
   })
   const files = new Map()

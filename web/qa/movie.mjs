@@ -20,6 +20,10 @@ export function encoder(fps) {
       'libx264',
       '-crf',
       '15',
+      // Fractional pixel ratios can leave an odd backing buffer.
+      // Pad up to one pixel per side without resampling the scene.
+      '-vf',
+      'pad=ceil(iw/2)*2:ceil(ih/2)*2',
       '-pix_fmt',
       'yuv420p',
       '-preset',
