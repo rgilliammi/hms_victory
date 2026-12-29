@@ -1955,8 +1955,10 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
 export const NB = 16,
   bones = Array.from({ length: NB }, () => new THREE.Matrix4()),
   SDV = Array.from({ length: NB * 5 }, () => new THREE.Vector4())
-const BM = uniformArray(bones, 'mat4'),
-  SD = uniformArray(SDV, 'vec4')
+// Each sail and its shadow read the same rig pose throughout a render.
+// Share those two arrays instead of uploading all 16 bones on every draw.
+const BM = uniformArray(bones, 'mat4').setGroup(renderGroup),
+  SD = uniformArray(SDV, 'vec4').setGroup(renderGroup)
 export const T = uniform(0),
   gustPh = uniform(0)
 // space deformation of a sail: reefing and furling, filling, shaking in the wind

@@ -151,6 +151,10 @@ function traceGPU() {
       const value = original.apply(this, args)
       const t = performance.now() - start
       bin.calls++
+      if (name === 'writeBuffer' && args[0].usage & GPUBufferUsage.UNIFORM) {
+        bin.uniformCalls = (bin.uniformCalls || 0) + 1
+        bin.uniformBytes = (bin.uniformBytes || 0) + bytes
+      }
       bin.bytes += bytes
       bin.ms += t
       bin.max = Math.max(bin.max, t)
@@ -616,6 +620,16 @@ try {
       errors.push('Common shader setup slipped out of parallel assembly')
     if (pipelines.length > 96) errors.push('Check for duplicate cold-start pipelines')
     if (sailPipelines > 4) errors.push('Canvas is compiling per-sail pipelines again')
+    // Exercise actual browser submissions. A mock can miss a renderer version
+    // which routes every object around the shared uniform pages.
+    for (const row of runs) {
+      const bins = Object.values(row.probe.counters)
+      const calls = bins.reduce((s, b) => s + (b.uniformCalls || 0), 0)
+      const bytes = bins.reduce((s, b) => s + (b.uniformBytes || 0), 0)
+      const draws = row.probe.groups.reduce((s, g) => s + g.n, 0)
+      console.log(row.view, 'graphics and compute uniform writes', calls, bytes, 'bytes per frame')
+      if (!calls || calls > 0.5 * draws) errors.push('Per-draw uniform writes at ' + row.view)
+    }
     if (result.coldHold?.loaded) errors.push('Opening exterior built the hold')
   }
   if (
