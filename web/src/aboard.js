@@ -1,3 +1,4 @@
+import { aboardPowder } from './aboardPowder.js'
 import { tempest } from './tempest.js'
 import { gangways } from './gangway.js'
 import * as T from 'three'
@@ -33,33 +34,6 @@ async function start() {
   const game = await fit(scene, progress, renderer)
   gangways(T, scene, true)
   const { sim, ship, walker, levelAt, light } = game
-  const smoke = Array.from({ length: 21 }, (_, i) => {
-    const sprite = new T.Sprite(
-      new T.SpriteMaterial({ transparent: true, opacity: 0, depthWrite: false, color: 0xe5d8c3 })
-    )
-    if (!i) {
-      const c = document.createElement('canvas')
-      c.width = c.height = 96
-      const ctx = c.getContext('2d'),
-        r = ctx.createRadialGradient(48, 48, 0, 48, 48, 48)
-      r.addColorStop(0, 'white')
-      r.addColorStop(0.48, 'rgba(255,255,255,.6)')
-      r.addColorStop(1, 'rgba(255,255,255,0)')
-      ctx.fillStyle = r
-      ctx.fillRect(0, 0, 96, 96)
-      sprite.material.map = new T.CanvasTexture(c)
-    }
-    sprite.visible = false
-    scene.add(sprite)
-    return sprite
-  })
-  for (const [i, puff] of smoke.entries()) {
-    puff.material.map = smoke[0].material.map
-    if (i >= 9) {
-      puff.material.blending = T.AdditiveBlending
-      puff.material.color.setRGB(6, i < 12 ? 2.4 : 1.3, 0.12)
-    }
-  }
   const sound = new Sound(),
     nav = navigation(game, camera, rig, renderer, sound)
   let day = 1,
@@ -240,7 +214,12 @@ async function start() {
     const muzzle = light.uniforms.burst.value
       .set(gun.k === 'gun' ? 2.95 + gun.shift : 1.6, 0, 0)
       .applyMatrix4(gun.live)
-    game.shot = { t: sim.t, p: muzzle.clone(), d: new T.Vector3(1, 0, 0).transformDirection(gun.live) }
+    if (!game.powder) {
+      game.powder = aboardPowder(light.uniforms)
+      scene.add(game.powder)
+    }
+    const vent = gun.k === 'gun' ? new T.Vector3(0.136, 0.272, 0).applyMatrix4(gun.live) : null
+    game.powder.shot(muzzle, new T.Vector3(1, 0, 0).transformDirection(gun.live), vent)
     light.uniforms.flash.value = 1
     sound.gun(muzzle.distanceTo(nav.eye), gun.side * 0.42)
     say(gun.name.replaceAll('_', ' ') + ' fired')
@@ -473,40 +452,7 @@ async function start() {
       passthrough || nav.eye.y < 7.9 || (nav.eye.x < -17 && nav.eye.y < 11.1)
     )
     if (passthrough) light.sea.visible = false
-    if (game.shot) {
-      const { t, p, d } = game.shot,
-        age = sim.t - t
-      smoke.forEach((s, i) => {
-        if (i >= 9) {
-          const fire = i < 12,
-            life = fire ? 0.18 : 0.28 + 0.04 * (i - 12)
-          s.visible = age >= 0 && age < life
-          if (!s.visible) return
-          s.position
-            .copy(p)
-            .addScaledVector(d, fire ? 0.4 + (i - 9) * 0.65 : 0.3 + (1 - Math.exp(-3 * age)) * (3 + (i % 5)))
-          if (!fire) {
-            s.position.y += age * (3 * Math.sin(i * 3.7) + 1 - 5 * age)
-            s.position.x += age * Math.cos(i * 2.8) * 3
-          }
-          s.scale.setScalar(fire ? 1.9 - (i - 9) * 0.38 : 0.13)
-          s.material.opacity = 1 - age / life
-          return
-        }
-        const k = age - 0.029 * i
-        s.visible = k >= 0 && k < 7
-        if (!s.visible) return
-        s.position.copy(p).addScaledVector(d, (0.4 + 0.25 * i) * Math.sqrt(k) + k * 0.41)
-        s.position.y += k * (0.55 + 0.29 * Math.sin(i * 3.9))
-        s.position.x += k * (0.68 * Math.cos(i * 4.45) - 0.62)
-        const drift = k - 1 + Math.exp(-k)
-        s.position.x += sim.app.x * 0.58 * drift
-        s.position.z += sim.app.z * 0.58 * drift
-        s.material.opacity = 0.72 * (1 - k / 7) ** 1.5
-        s.scale.setScalar(0.24 + Math.sqrt(k) * 1.63)
-      })
-      if (age > 7.4) game.shot = null
-    }
+    game.powder?.step(tick, sim.app, nav.eye)
     if (game.bell !== undefined) {
       const t = sim.t - game.bell
       ship.parts.bell.rotation.z = Math.sin(t * 6) * 0.77 * Math.exp(-t)

@@ -238,6 +238,25 @@ try {
               throw error
             }
           }
+          // Same middle-deck gun as the desktop firing capture. Use the
+          // actual trigger after settling the walker's eye at the breech.
+          const fired = await page.evaluate(async () => {
+            const { game, nav, scene } = window.aboard
+            if (game.powder) throw Error('Portable smoke allocated before firing')
+            if (!game.walker.put(0.88, game.walker.p.y, 3.55)) throw Error('Middle battery blocked')
+            nav.yaw = -Math.PI / 2 + 0.084
+            nav.pitch = -0.111
+            await new Promise(requestAnimationFrame)
+            document.querySelector('#salvo').click()
+            await new Promise(requestAnimationFrame)
+            const cloud = game.powder
+            return {
+              gun: game.ship.guns.find((g) => g.rec > 0)?.name,
+              draws: scene.children.filter((o) => o.name === 'Gun smoke' && o.visible).length,
+              lit: cloud?.geometry.instanceCount > 0 && !!cloud.geometry.isInstancedBufferGeometry,
+            }
+          })
+          assert.deepEqual(fired, { gun: 'MGD_S08', draws: 1, lit: true })
           await page.locator('#systems').click()
         } else {
           const { colorAttachments, halfFloat } = await page.evaluate(() => {

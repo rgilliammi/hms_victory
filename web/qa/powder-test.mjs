@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Matrix4, PerspectiveCamera, Vector3 } from 'three/webgpu'
+import { aboardPowder } from '../src/aboardPowder.js'
 import { makePowder } from '../src/powder.js'
 import { advance, billows, capacity, discharge, shadeCloud } from '../src/powderMotion.js'
 
@@ -140,4 +141,32 @@ test('gun flash and foam use finite projected areas and retire independently of 
   m.advance(2.5)
   assert.equal(m.marks.visible, false)
   assert.equal(m.marks.geometry.instanceCount, 0)
+})
+
+test('portable salvos share one bounded draw, keep older puffs and stop uploading at rest', () => {
+  const m = aboardPowder({ day: { value: 1 }, photoGain: { value: 1 } })
+  const [p, d, , , vent] = shot(),
+    air = v(-3, 0, 4),
+    eye = v(0, 1, 0)
+  const state = m.geometry.attributes.fleck
+  const trigger = () => m.shot(p, d, vent)
+  assert.equal(m.visible, false)
+  trigger()
+  m.step(0.041, air, eye)
+  assert.equal(m.geometry.instanceCount, 20)
+  assert.equal(m.geometry.attributes.bound.updateRanges[0].count, 80)
+  m.step(0.99, air, eye)
+  assert.equal(m.geometry.instanceCount, 8)
+  trigger()
+  m.step(0.02, air, eye)
+  assert.equal(m.geometry.instanceCount, 28)
+  for (let i = 0; i < 300; i++) trigger()
+  m.step(0.03, air, eye)
+  assert.ok(m.geometry.instanceCount <= state.count)
+  m.step(14, air, eye)
+  assert.equal(m.visible, false)
+  assert.equal(m.geometry.instanceCount, 0)
+  const version = state.version
+  m.step(0.02, air, eye)
+  assert.equal(state.version, version)
 })
