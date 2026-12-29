@@ -88,21 +88,29 @@ export function pendantDraws(body, lamps, pack) {
   const frames = uniformArray(matrices, 'mat4')
   const groups = new Map()
   const lights = lamps.map(({ hook, obj }, joint) => {
-    const light = { hook, obj, box: new T.Box3(), matrix: matrices[joint] }
+    const light = { hook, obj, box: new T.Box3(), matrix: matrices[joint], optics: [] }
     for (const piece of obj.children) {
-      if (
-        !piece.isMesh ||
-        piece.castShadow ||
-        piece.children.length ||
-        piece.material.transparent ||
-        !piece.material.isMeshStandardNodeMaterial ||
-        piece.material.positionNode ||
-        piece.layers.mask !== 1
-      )
-        continue
+      if (!piece.isMesh || piece.castShadow || piece.children.length || piece.layers.mask !== 1) continue
       piece.updateMatrix()
       if (!piece.matrix.equals(identity)) continue
       const g = piece.geometry
+      if (piece.material.transparent) {
+        // Keep individual sort order. Bound glass as well as the flame's
+        // maximum displacement (0.213 * source height in optics.js).
+        const source = g.attributes.source
+        if (piece.material.positionNode && !source) continue
+        if (!g.boundingBox) g.computeBoundingBox()
+        const pane = g.boundingBox.clone()
+        if (source) {
+          let h = 0
+          for (let i = 0; i < source.count; i++) h = Math.max(h, Math.abs(source.getW(i)))
+          pane.expandByScalar(h * 0.22)
+        }
+        light.box.union(pane)
+        light.optics.push(piece)
+        continue
+      }
+      if (!piece.material.isMeshStandardNodeMaterial || piece.material.positionNode) continue
       pack?.(g)
       if (!g.boundingBox) g.computeBoundingBox()
       light.box.union(g.boundingBox)
@@ -139,6 +147,8 @@ export function pendantDraws(body, lamps, pack) {
           !behindShell(eye, box, cut) &&
           !blocked(p.x, p.y, p.z, e.x, e.y, e.z)
       }
+    for (const light of lights)
+      for (const piece of light.optics) piece.layers.set(cut || light.visible ? 0 : 2)
     for (const update of updates) update(cut)
   }
 }

@@ -76,8 +76,15 @@ test('Only visible lantern frames reach the camera index list', () => {
     assert.equal(g.drawRange.count, 36)
     for (const i of g.index.array.slice(0, 36)) assert.equal(g.attributes.hookIndex.getX(i), 1)
   }
+  assert.deepEqual(
+    lamps.map((l) => l.glass.layers.isEnabled(0)),
+    [false, true, false, false, false]
+  )
   update(eye, false, () => true, accepts)
   assert.ok(draws.every((m) => !m.visible))
+  assert.ok(lamps.every((l) => !l.glass.layers.isEnabled(0)))
+  update(eye, true, () => true, accepts)
+  assert.ok(lamps.every((l) => l.glass.layers.isEnabled(0)))
   update(eye, false, () => false, accepts)
   assert.ok(draws.every((m) => m.visible && m.geometry.drawRange.count === 108))
   update(eye, true, () => false, accepts)
@@ -86,4 +93,23 @@ test('Only visible lantern frames reach the camera index list', () => {
   update(eye, false, () => false, accepts)
   assert.ok(lamps.every((l) => !l.frame.layers.isEnabled(0) && !l.wax.layers.isEnabled(0)))
   assert.ok(draws.every((m) => m.visible && m.geometry.drawRange.count === 108))
+})
+
+test('A flame that can move into view keeps the lantern and refractor', () => {
+  const { lamps, body } = workshop()
+  const fire = new T.Mesh(
+    new T.BoxGeometry(0.02, 0.02, 0.02).translate(0.29, 1, 0),
+    new T.MeshBasicNodeMaterial({ transparent: true })
+  )
+  const source = new Float32Array(fire.geometry.attributes.position.count * 4)
+  for (let k = 3; k < source.length; k += 4) source[k] = 0.16
+  fire.geometry.setAttribute('source', new T.BufferAttribute(source, 4))
+  fire.material.positionNode = {}
+  lamps[0].obj.add(fire)
+  const update = pendantDraws(body, lamps)
+  const inside = (edge) => update(eye, false, () => false, { intersectsBox: (b) => b.max.x > edge })
+  inside(0.32)
+  assert(fire.layers.isEnabled(0) && lamps[0].glass.layers.isEnabled(0))
+  inside(0.36)
+  assert(!fire.layers.isEnabled(0) && !lamps[0].glass.layers.isEnabled(0))
 })

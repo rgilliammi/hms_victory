@@ -4,6 +4,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { components, replaceParts } from './components.js'
 import { drape } from './trim.js'
 import { deckPlan, acrossDeck } from './deckSight.js'
+import { acrossSide } from './sideSight.js'
 const V = (...p) => new T.Vector3(...p)
 const brass = [0.57, 0.292, 0.059],
   copper = [0.489, 0.158, 0.059],
@@ -1238,7 +1239,11 @@ export function passageWorks(body, node, M, deckY, guns, hold) {
       const p = body.worldToLocal(camera.getWorldPosition(tmp))
       let hidden = 0
       const blocked = (x, y, z, rx, ry, rz, guard = 0) => {
-        if (cut || !acrossDeck(plan, p, x, y, z, rx, ry, rz, guard)) return false
+        if (
+          cut ||
+          (!acrossSide(p, x, y, z, rx, ry, rz, guard) && !acrossDeck(plan, p, x, y, z, rx, ry, rz, guard))
+        )
+          return false
         hidden++
         return true
       }

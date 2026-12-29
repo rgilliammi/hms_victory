@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { BufferAttribute } from 'three'
+import { shell } from '../src/broadside.js'
 import { acrossDeck } from '../src/deckSight.js'
+import { acrossSide, beam, planks, top } from '../src/sideSight.js'
 import { deckY } from '../src/deckLevel.js'
 
 // Read the finished floor meshes, after all of the shipwrights have cut them.
@@ -25,7 +28,53 @@ function fittedPlanks() {
       meshes.push(new Uint8Array(vertices.buffer).toBase64())
     }
   }
-  return { plan: passage.plan, meshes }
+  const hull = node.Static_outside.children.find((o) => o.material === materials.hull).geometry
+  const p = hull.attributes.position
+  const xyz = new Float32Array(p.count * 3)
+  for (let i = 0; i < p.count; i++) {
+    xyz[3 * i] = p.getX(i)
+    xyz[3 * i + 1] = p.getY(i)
+    xyz[3 * i + 2] = p.getZ(i)
+  }
+  return {
+    plan: passage.plan,
+    meshes,
+    xyz: new Uint8Array(xyz.buffer).toBase64(),
+    ids: new Uint8Array(Uint32Array.from(hull.index.array).buffer).toBase64(),
+  }
+}
+
+function floats(base64, Type = Float32Array) {
+  const bytes = Buffer.from(base64, 'base64')
+  return new Type(bytes.buffer, bytes.byteOffset, bytes.length / 4)
+}
+
+// A model change can cut another port, change a rail or narrow the bow.
+// Check the *outermost* triangle on both sides in every overlapping
+// region. Adjacent points are closer than half the aperture margin.
+function checkSides(xyz, ids) {
+  const at = shell(
+    {
+      attributes: { position: new BufferAttribute(floats(xyz), 3) },
+      index: { array: floats(ids, Uint32Array) },
+    },
+    -1
+  )
+  for (const sign of [-1, 1]) {
+    let n = 0
+    for (const [end, bottom, edge] of planks)
+      for (let i = -end * scale; i <= end * scale; i++)
+        for (let j = Math.ceil(bottom * scale); j <= top * scale; j++) {
+          const x = i / scale,
+            y = j / scale
+          if (!acrossSide({ x, y, z: sign * 48 }, x, y, 0, 0, 0, 0)) continue
+          const z = at(x, y, sign)
+          if (z < edge || z > beam)
+            assert.fail(`Culled through side at ${x},${y}, side ${sign}, hull breadth ${z}`)
+          n++
+        }
+    assert(n > 500 * scale * scale, 'Side visibility test is no longer exercising broadside cover')
+  }
 }
 
 const scale = 20,
@@ -63,11 +112,9 @@ function cover(hits, vertices, deck) {
 }
 
 export async function checkPlanking(page) {
-  const { plan, meshes } = await page.evaluate(fittedPlanks)
-  const triangles = meshes.map((b64) => {
-    const bytes = Buffer.from(b64, 'base64')
-    return new Float32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4)
-  })
+  const { plan, meshes, xyz, ids } = await page.evaluate(fittedPlanks)
+  checkSides(xyz, ids)
+  const triangles = meshes.map((b64) => floats(b64))
   assert.equal(plan.length, 5)
   return plan.map((deck) => {
     const hits = new Uint8Array(width * depth)
