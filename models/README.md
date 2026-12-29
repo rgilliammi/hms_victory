@@ -1,20 +1,20 @@
 # HMS Victory model library
 
-[All downloads](https://github.com/rgilliammi/hms_victory/releases/tag/v0.1.0) · [Checksums](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/SHA256SUMS.txt) · [MIT license](../LICENSE) · [Back to the viewer](../README.md)
+[All downloads](https://github.com/rgilliammi/hms_victory/releases/tag/v0.2.0) · [Checksums](https://github.com/rgilliammi/hms_victory/releases/download/v0.2.0/SHA256SUMS.txt) · [MIT license](../LICENSE) · [Back to the viewer](../README.md)
 
-Choose the fitted ship for interiors or the lightweight exterior for a background ship. These static models interpret Victory around 1805. The previews show the downloadable geometry without the viewer’s lighting or animation.
+Choose the fitted ship for interiors or the lightweight exterior for a background ship. These static models interpret Victory around 1805. The previews show the downloadable geometry without the viewer’s lighting or animation. The exterior GLB, Quick Look and hull study are simplified from the original export, so they leave out the refitted helm, bow and rigging.
 
 | Preview | Download | Contents |
 | --- | --- | --- |
-| ![Fitted ship](thumb-victory-fitted.webp) | [Fitted ship](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Fitted.glb)<br>GLB · 110.7 MB | Interiors, rigging, 190 shared meshes and four embedded images |
-| ![Blender scene](thumb-blender.webp) | [Blender scene](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Blender.zip)<br>ZIP · 94.7 MB | Editable import with 389 objects and packed images, saved in Blender 5.3.1 |
-| ![Exterior](thumb-victory-exterior.webp) | [Exterior](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Exterior.glb)<br>GLB · 17.6 MB | Lightweight single mesh with vertex colour |
-| ![Apple Quick Look](thumb-victory.webp) | [Apple Quick Look](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory.usdz)<br>USDZ · 30.7 MB | Exterior for augmented reality |
-| ![Hull study](thumb-hull-study.webp) | [Hull study](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Hull-study.stl)<br>STL · 3.3 MB | Simplified solid hull, 160 mm long. Closed mesh, no physical print test |
+| ![Fitted ship](thumb-victory-fitted.webp) | [Fitted ship](https://github.com/rgilliammi/hms_victory/releases/download/v0.2.0/Victory-Fitted.glb)<br>GLB · 113.5 MB | Interiors, rigging, 192 shared meshes and four embedded images |
+| ![Blender scene](thumb-blender.webp) | [Blender scene](https://github.com/rgilliammi/hms_victory/releases/download/v0.2.0/Victory-Blender.zip)<br>ZIP · 95.9 MB | Editable import with 394 objects and packed images, saved in Blender 5.3.1 |
+| ![Exterior](thumb-victory-exterior.webp) | [Exterior](https://github.com/rgilliammi/hms_victory/releases/download/v0.2.0/Victory-Exterior.glb)<br>GLB · 17.6 MB | Lightweight single mesh with vertex colour |
+| ![Apple Quick Look](thumb-victory.webp) | [Apple Quick Look](https://github.com/rgilliammi/hms_victory/releases/download/v0.2.0/Victory.usdz)<br>USDZ · 30.7 MB | Exterior for augmented reality |
+| ![Hull study](thumb-hull-study.webp) | [Hull study](https://github.com/rgilliammi/hms_victory/releases/download/v0.2.0/Hull-study.stl)<br>STL · 3.3 MB | Simplified solid hull, 160 mm long. Closed mesh, no physical print test |
 
 ## Ship sections
 
-[Download all ten GLBs](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Sections.zip) · ZIP · 57.3 MB
+[Download all ten GLBs](https://github.com/rgilliammi/hms_victory/releases/download/v0.2.0/Victory-Sections.zip) · ZIP · 57.8 MB
 
 Import at the shared origin in metres, with +Y up and the bow along +X. The poop section contains upper fittings only.
 
@@ -28,7 +28,7 @@ Import at the shared origin in metres, with +Y up and the bow along +X. The poop
 
 ## Individual props
 
-[Download six props in both formats](https://github.com/rgilliammi/hms_victory/releases/download/v0.1.0/Victory-Props.zip) · ZIP · 9.2 MB
+[Download six props in both formats](https://github.com/rgilliammi/hms_victory/releases/download/v0.2.0/Victory-Props.zip) · ZIP · 9.2 MB
 
 | Fitting | GLB · materials | OBJ · geometry |
 | --- | --- | --- |

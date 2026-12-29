@@ -16,6 +16,10 @@ SHIP = ROOT / "web/public/ship"
 LEVELS = ["Hold", "Orlop", "Lower", "Middle", "Upper", "Quarter", "Poop", "Aloft"]
 CREDIT = "Copyright (c) 2026 HMS Victory contributors, MIT. See companion LICENSE."
 J = json.loads((SHIP / "ship.json").read_bytes())
+# Every field of the portable scene is either exported below or deliberately
+# left to the viewer. Stop if a new bake moves geometry into another field.
+EXPORTED = {"kinds", "parts", "guns", "lids", "lights", "ropes", "blocks", "workingSpaces", "compact"}
+VIEWER_ONLY = {"collision", "sails", "prints", "vessels"}
 
 
 def unit(v):
@@ -279,7 +283,10 @@ def lines(raw):
     i = np.arange(len(p))[:, None] * 2 * n + np.arange(n)
     j = i + 1 - n * (i % n == n - 1)
     idx = np.stack([i, j, j + n, i, j + n, i + n], axis=-1)
-    rgb = np.where(np.isin(raw[:, 12, None], [1, 6]), [0.04, 0.027, 0.015], [0.32, 0.193, 0.097])
+    dye = raw[:, 12, None]
+    rgb = np.where(np.isin(dye, [1, 6]), [0.04, 0.027, 0.015], [0.32, 0.193, 0.097])
+    # Untarred hemp ratlines, as in the portable rope shader.
+    rgb = np.where(dye == 4, [0.17, 0.125, 0.075], rgb)
     return [
         primitive(
             "cordage",
@@ -291,12 +298,52 @@ def lines(raw):
     ]
 
 
+def blocks(rows):
+    # The portable viewer instances one shell per block. Bake the same frames
+    # at rest: centre, diameter, axis along the strop's fall. Split the shell
+    # at the strop so its dark band has a clean edge.
+    rows = np.asarray(rows, float)
+    size = np.array([0.309, 0.535, 0.243])
+    n = 10
+    turn = np.arange(n) * math.tau / n
+    axis = unit(rows[:, 4:7])
+    side = np.eye(3)[np.abs(axis).argmin(1)]
+    side = unit(side - (side * axis).sum(1, keepdims=True) * axis)
+    frame = np.stack([side, axis, np.cross(side, axis)], axis=1)
+    parts = []
+    for heights, color in [
+        ([-1, -0.8, -0.31], [0.224, 0.096, 0.031]),
+        ([-0.31, 0.31], [0.028, 0.021, 0.014]),
+        ([0.31, 0.8, 1], [0.224, 0.096, 0.031]),
+    ]:
+        h = np.repeat(heights, n)
+        ring = np.sqrt(1 - h * h)
+        ball = np.column_stack([ring * np.tile(np.cos(turn), len(heights)),
+                                ring * np.tile(np.sin(turn), len(heights)), h])
+        i = np.arange((len(heights) - 1) * n)
+        j = i + 1 - n * (i % n == n - 1)
+        faces = np.concatenate([np.stack([i, j, j + n], 1), np.stack([i, j + n, i + n], 1)])
+        corner = ball[faces]
+        area = np.linalg.norm(np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0]), axis=1)
+        faces = faces[area > 1e-9]
+        xyz = rows[:, None, :3] + np.einsum("vk,bkj->bvj", ball * size, frame) * rows[:, None, 3, None]
+        normal = np.einsum("vk,bkj->bvj", unit(ball / size), frame)
+        ids = faces[None] + np.arange(len(rows))[:, None, None] * len(ball)
+        rgb = np.tile(color, (len(rows) * len(ball), 1))
+        parts.append(primitive("blocks", xyz.reshape(-1, 3), normal.reshape(-1, 3), rgb, ids))
+    return parts
+
+
 def scene():
     data = gzip.decompress((SOURCE / "walkship.bin").read_bytes())
     (size,) = struct.unpack_from("<I", data)
     meta = json.loads(data[4 : 4 + size])
     if meta["compact"] != 1:
         raise ValueError("Unsupported fitted data")
+    if set(meta) - EXPORTED - VIEWER_ONLY:
+        raise ValueError(f"Export or exclude new fields {set(meta) - EXPORTED - VIEWER_ONLY}")
+    # The fitted helm supersedes the station in the original ship data.
+    wheel = meta["workingSpaces"].get("wheel", J["wheel"])
     off = 4 + ((size + 3) & ~3)
     records = []
 
@@ -317,7 +364,7 @@ def scene():
             pivot = np.array(
                 dict(
                     bell=J["bell"],
-                    wheel=J["wheel"],
+                    wheel=wheel,
                     rudder=J["rudder"][0],
                     capMain=[J["capstans"]["main"], 0, 0],
                     capFore=[J["capstans"]["fore"], 0, 0],
@@ -376,9 +423,14 @@ def scene():
             mat[:3, 3] = pivot
             for part in parts:
                 part[1][:] -= pivot
+            if key == "pivot/wheel":
+                points = np.concatenate([part[1] for part in parts])
+                if np.abs(points.min(0) + points.max(0)).max() > 0.1:
+                    raise ValueError("The wheel does not turn about its axle")
             add(group, key, parts, mat)
     raw = np.frombuffer(data, "<f4", offset=off).reshape(meta["ropes"], 13)
     add("Rigging", "Standing and running lines", lines(raw))
+    add("Rigging", "Blocks", blocks(meta["blocks"]))
     glass = np.array(meta["lights"]).reshape(-1, 3)
     a, b, c = glass.reshape(-1, 3, 3).transpose(1, 0, 2)
     normals = unit(np.cross(b - a, c - a)).repeat(3, axis=0)
