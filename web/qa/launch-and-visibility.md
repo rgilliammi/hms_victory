@@ -21,6 +21,18 @@ The desktop run switches to High on entry. Keep the viewport, actual drawing buf
 
 Set `VICTORY_FIRST_COMMIT` to a Git commit ID for the control run, then remove the variable to measure the current production build. The local server builds the supported source changes in memory. If an input outside its supported list changes, check that input before relying on the comparison. With Firefox and the affected `835f632` control only, also set `VICTORY_FIXED_WAKE=1`. The release rejected a constant smoothstep at the bow. The control substitutes only the corrected waterline shader source and records its Git blob. Always label that exception.
 
+### Comparing repeated trials
+
+Run the control, then the candidate twice, then the control again. Keep the browser visible and retain every completed run. With `$p` as the shared review parent, pass the four directories in acquisition order.
+
+```powershell
+node qa/sailing-report.mjs "$p/A1" "$p/B2" "$p/B3" "$p/A4"
+```
+
+The report checks browser, viewport, drawing buffer, network settings, route, compatibility fixes and sample counts. Confirm the same physical GPU and display refresh separately, especially when Firefox leaves the adapter fields empty. The baseline has a Git ID. The candidate is the current build, so record its revision and keep the files unchanged across the series.
+
+The entry column averages each trial's longest initial gap at that stop. The other frame statistics pool measured intervals after the first 36 callbacks at each stop. `over25` counts intervals over 25 ms. The map groups exclude the five ordinary route legs. The camera list preserves repeated broadsides in order. Startup-only trials report no frame rate. Resource sizes are encoded response bodies visible to Resource Timing at the start button. Worker fetches, the HTML document and later requests are outside that figure.
+
 ### Reusing the performance map
 
 The small `probes.json` from `load-scan.mjs` or `sweep-review.mjs` includes poses and sun directions. Preserve the input alongside performance measurements. Replaying it does not require the old capture gallery. Set a path to that file, then use the same set across revisions.
