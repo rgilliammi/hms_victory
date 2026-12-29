@@ -51,6 +51,17 @@ function components(geo, accept) {
   if (!indices.length) return []
   const data = p.itemSize === 3 && !p.isInterleavedBufferAttribute && !p.normalized ? p.array : null
   const dye = c.itemSize === 3 && !c.isInterleavedBufferAttribute && !c.normalized ? c.array : null
+  // The imported ship's dye is RGBA16 UNORM. The face filter tests
+  // about six million leading vertices. Read RGB directly, using the
+  // exact division performed by the BufferAttribute getters.
+  const rgba =
+    c.itemSize === 4 &&
+    c.normalized &&
+    !c.isInterleavedBufferAttribute &&
+    !c.isFloat16BufferAttribute &&
+    c.array instanceof Uint16Array
+      ? c.array
+      : null
   // This runs on each material at several stages of the refit. Store an
   // integer vertex index in the hash table, never a rounded string key.
   // Compare all three quantised coordinates on a collision. Seams with
@@ -80,13 +91,14 @@ function components(geo, accept) {
   let used = 0
   for (let j = 0; j < indices.length; j += 3) {
     const i = indices[j]
-    if (
-      accept &&
-      !(dye
-        ? accept(dye[3 * i], dye[3 * i + 1], dye[3 * i + 2], i)
-        : accept(c.getX(i), c.getY(i), c.getZ(i), i))
-    )
-      continue
+    if (accept) {
+      const keep = rgba
+        ? accept(rgba[4 * i] / 65535, rgba[4 * i + 1] / 65535, rgba[4 * i + 2] / 65535, i)
+        : dye
+          ? accept(dye[3 * i], dye[3 * i + 1], dye[3 * i + 2], i)
+          : accept(c.getX(i), c.getY(i), c.getZ(i), i)
+      if (!keep) continue
+    }
     const a = vertex(i),
       b = vertex(indices[j + 1]),
       d = vertex(indices[j + 2])

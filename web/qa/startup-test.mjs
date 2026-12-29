@@ -393,6 +393,35 @@ test('Welding preserves split seams, unrounded extents, material filters and fac
   assert.deepEqual([...g.index.array], [6, 7, 8])
 })
 
+test('Fitting filters receive exact RGB channels for both packed and strided dyes', () => {
+  const g = new T.BoxGeometry(1, 2, 3, 5, 6, 8)
+  const n = g.attributes.position.count
+  const values = Uint16Array.from({ length: 4 * n }, (_, i) => (i * 913 + 53) & 65535)
+  values.set([0, 65535, 371, 543])
+  const interleaved = new T.InterleavedBuffer(new Uint16Array(6 * n), 6)
+  for (let j = 0; j < n; j++) interleaved.array.set(values.subarray(j * 4, j * 4 + 4), j * 6 + 1)
+  const results = []
+  for (const attr of [
+    new T.InterleavedBufferAttribute(interleaved, 4, 1, true),
+    new T.BufferAttribute(values, 4, true),
+    new T.BufferAttribute(values, 4, false),
+  ]) {
+    g.setAttribute('color', attr)
+    let count = 0
+    const parts = components(g, (r, green, b, i) => {
+      assert.equal(i, g.index.array[count * 3])
+      count++
+      assert.deepEqual([r, green, b], [attr.getX(i), attr.getY(i), attr.getZ(i)])
+      return green > r && b > green
+    })
+    assert.equal(count, g.index.count / 3)
+    assert(parts.length > 0)
+    results.push(parts.map((x) => x.faces))
+  }
+  assert.deepEqual(results[0], results[1])
+  assert.deepEqual(results[1], results[2])
+})
+
 test('Repeated workshop attributes are exact through the final partial copy', () => {
   const { part } = workshop()
   const g = part('wood', new T.CylinderGeometry(0.1, 0.1, 0.4, 11), [0.1, 0.2, 0.3], 0.47, 0.2, 0.76)
