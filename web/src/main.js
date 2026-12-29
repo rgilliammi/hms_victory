@@ -505,7 +505,7 @@ async function boot(check) {
     wave: { g: 'sea', t: 'From a wave top', p: [44, 3.2, 27], q: [6, 17, 0], f: 58 },
     high: { g: 'sea', t: 'Gull’s eye', p: [-84, 98, -74], q: [6, 12, 0], f: 44 },
     section: { g: 'sea', t: 'Side elevation', p: [0, 5, 96], q: [0, 4.6, 0], f: 34 },
-    steercompass: { g: 'deck', t: 'Helm compasses', b: [-14.12, 'QD', 0.55], y: 0, x: -21 },
+    steercompass: { g: 'deck', t: 'Helm compasses', b: [binnacleX - 0.72, 'QD', 0.55], y: 0, x: -21 },
     belfry: { g: 'deck', t: 'Ship’s bell', b: [14.65, 'QD', 1.5], y: 142, x: 14 },
     skylight: { g: 'deck', t: 'Skylight', b: [-21.6, 'POOP', 1.7], y: 160, x: -16 },
     helm: { g: 'deck', t: 'At the wheel', b: [wheelX + 1.07, 'QD', 1.33], y: 129, x: -15, n: 'Quarterdeck' },

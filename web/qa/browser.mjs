@@ -59,6 +59,31 @@ async function checkPrinting(view) {
   return [...seen].sort((a, b) => a - b)
 }
 
+// A stop can land safely on open deck yet face away from a fitting that has
+// moved. Compare the live camera with the drawn card, not the stop's numbers.
+async function checkCompassStop(view) {
+  const a = window.victory
+  document.activeElement?.blur()
+  a.go(view)
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+  const [x, , z] = a.views[view].bd
+  const { p } = a.fp
+  const v = p.clone()
+  const seen = a.ship.weather.cards.map((card) => {
+    card.getWorldPosition(v)
+    const distance = v.distanceTo(a.camera.position)
+    // Projection alone mirrors a point behind the visitor into the frame.
+    const ahead = -v.applyMatrix4(a.camera.matrixWorldInverse).z
+    v.applyMatrix4(a.camera.projectionMatrix)
+    return { distance, ahead, x: v.x, y: v.y }
+  })
+  const visible = seen.filter(
+    (c) => c.ahead > 0 && Math.abs(c.x) < 0.8 && Math.abs(c.y) < 0.8 && c.distance < 1.4
+  )
+  if (Math.hypot(p.x - x, p.z - z) > 0.05 || !visible.length)
+    throw Error('No compass at ' + view + ' ' + JSON.stringify({ x: p.x, z: p.z, seen }))
+}
+
 // At maximum slosh, sample the actual liquid rings against the descending
 // (inside) part of each turned glass profile. Reserve 1.1% for hand-worked
 // glass displacement and the gap between facets.
@@ -410,6 +435,7 @@ try {
               return { night, day, aligned, sparks, flash }
             })
             assert.deepEqual(report, { night: true, day: true, aligned: true, sparks: true, flash: true })
+            await page.evaluate(checkCompassStop, 'steercompass')
             // Use the default station and real pick ray. The grip can be
             // correctly drawn yet unselectable under a relocated beam.
             const start = await page.evaluate(async () => {
