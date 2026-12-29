@@ -12,7 +12,9 @@ const [out, length = '192', ...selection] = process.argv.slice(2)
 const frames = Number(length)
 if (!out || !Number.isInteger(frames) || frames < 4 || frames > 1200)
   throw Error('Supply a review folder and 4–1200 frames')
-const save = captureWriter(out)
+// A routine regression run tests the same raw frames in memory. Reserve
+// movies and source-removal pictures for an explicit review directory.
+const save = out === '--check' ? null : captureWriter(out)
 const width = 1280,
   height = 720,
   fps = 24
@@ -40,7 +42,7 @@ const views = {
   broadside: { view: 'beam' },
   forward: station('LGD', 0.62, 18, 23, -0.82, 1.01, 1.14, -0.25, 24),
 }
-function setup({ width, height, fps, diagnose }) {
+function setup({ width, height, fps, diagnose, capture }) {
   const a = window.victory
   const sea = a.scene.getObjectByName('Sea')
   const spray = a.fx.mesh
@@ -113,7 +115,7 @@ function setup({ width, height, fps, diagnose }) {
     a.renderer.updateFrame(1 / fps)
     a.frame()
     const wet = read(),
-      image = picture()
+      image = capture ? picture() : null
     const t = a.sim.t,
       exposure = a.renderer.toneMappingExposure
     const pose = () => [...a.camera.position.toArray(), ...a.camera.quaternion.toArray(), a.camera.fov]
@@ -261,7 +263,8 @@ try {
   await page.locator('#load').waitFor({ state: 'hidden' })
   await page.evaluate(() => window.victory.renderer.setAnimationLoop(null))
   const diagnose = Number(process.env.VICTORY_FLASH_FRAME ?? -1)
-  const device = await page.evaluate(setup, { width, height, fps, diagnose })
+  if (!save && diagnose !== -1) throw Error('Supply a review folder for layer pictures')
+  const device = await page.evaluate(setup, { width, height, fps, diagnose, capture: !!save })
   console.log(device)
   const results = {}
   const skip = Number(process.env.VICTORY_WATCH_SKIP ?? 0)
@@ -283,7 +286,7 @@ try {
   for (const id of selection.length ? selection : Object.keys(views)) {
     if (!Object.hasOwn(views, id)) throw Error('Unknown watch station')
     await page.evaluate((pose) => window.station(pose), views[id])
-    const video = encoder(fps)
+    const video = save ? encoder(fps) : null
     const records = []
     let last,
       top = 0,
@@ -291,6 +294,8 @@ try {
     try {
       for (let i = 0; i < frames; i++) {
         const { image, controls, ...record } = await page.evaluate((i) => window.watchFrame(i), i)
+        records.push(record)
+        if (!video) continue
         if (controls) {
           for (const [name, state] of Object.entries(controls)) {
             console.log(id, i, name, state.hidden)
@@ -305,12 +310,11 @@ try {
         }
         last = frame
         await video.write(frame)
-        records.push(record)
       }
       if (proof) save(id + '-peak.jpg', proof)
-      save(id + '.mp4', await video.finish())
+      if (video) save(id + '.mp4', await video.finish())
     } finally {
-      video.stop()
+      video?.stop()
     }
     if (errors.length) throw Error(errors.join(' ').slice(0, 800))
     const counts = {}
@@ -334,7 +338,7 @@ try {
     results[id] = { pose: views[id], records, counts }
     console.log(id, counts, 'max core', Math.max(...records.map((r) => r.peak?.core ?? 0)))
   }
-  save('results.json', JSON.stringify({ device, width, height, fps, frames, skip, results }))
+  save?.('results.json', JSON.stringify({ device, width, height, fps, frames, skip, results }))
   const failures = watchFailures(results)
   if (failures.length) throw Error(failures.join('\n'))
 } finally {
