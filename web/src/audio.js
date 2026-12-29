@@ -1,4 +1,31 @@
 import { acoustics } from './soundscape.js'
+import { bubbles, washRate } from './wash.js'
+
+// Start the device in the user gesture. Mix the extra spray layer into
+// the opening fade as soon as its grains are ready. A blocked module
+// worker should still yield between small batches on the main thread.
+export async function prepareWash(
+  make = () => new Worker(new URL('./washWorker.js', import.meta.url), { type: 'module' })
+) {
+  let worker, timer
+  try {
+    worker = make()
+    return await new Promise((resolve, reject) => {
+      timer = setTimeout(reject, 5000)
+      worker.onmessage = ({ data }) => resolve(data)
+      worker.onmessageerror = worker.onerror = (e) => {
+        e.preventDefault()
+        reject()
+      }
+    })
+  } catch {
+    return bubbles(() => new Promise((done) => setTimeout(done, 0)))
+  } finally {
+    clearTimeout(timer)
+    worker?.terminate()
+  }
+}
+
 // Sound-generated ship ambience and the existing interactive effects share one master bus.
 export class Sound {
   constructor() {
@@ -79,26 +106,6 @@ export class Sound {
       }
       return b
     }
-    // A cloud of short resonant bubble pulses breaks up the continuous wash.
-    // Independent stereo grains, circular writes and a different period from wind.
-    const spray = c.createBuffer(2, 11 * 24000, 24000)
-    for (let channel = 0; channel < 2; channel++) {
-      const samples = spray.getChannelData(channel)
-      for (let i = 0; i < 5800; i++) {
-        const start = Math.floor(Math.random() * samples.length)
-        const f = 320 + Math.random() ** 2 * 3200,
-          rate = (2 * Math.PI * f) / 24000
-        const duration = Math.floor(90 + 130000 / f + Math.random() * 220)
-        const gain =
-          (0.008 + Math.random() ** 3 * 0.105) *
-          (0.75 + 0.25 * Math.sin((6 * Math.PI * start) / samples.length))
-        for (let j = 0; j < duration; j++) {
-          const t = j / duration
-          samples[(start + j) % samples.length] +=
-            gain * Math.sin(rate * j * (1 + 0.065 * t)) * Math.min(1, t * 20) * (1 - t) ** 3
-        }
-      }
-    }
     this.white = noise(4)
     this.brown = noise(7, true)
     const rv = (this.rev = c.createConvolver()),
@@ -136,12 +143,18 @@ export class Sound {
       canvas: bed(170, 1.42, 1.69),
       wash: bed(420, 0.85, 1.15, 'sea'),
       foam: bed(1480, 0.61, 2.54, 'sea'),
-      spray: loop(spray, 'lowpass', 3200, 0.78, 0.89, 'sea'),
       bow: bed(680, 0.55, 1.86, 'sea'),
       wake: bed(910, 0.88, 1.13, 'sea'),
       bilge: bed(95, 1.04, 0.57, 'sea'),
       fire: bed(1200, 0.48, 2.2, 'effects'),
     }
+    prepareWash()
+      .then((channels) => {
+        const spray = c.createBuffer(2, channels[0].length, washRate)
+        channels.forEach((data, i) => spray.copyToChannel(data, i))
+        this.L.spray = loop(spray, 'lowpass', 3200, 0.78, 0.89, 'sea')
+      })
+      .catch((e) => console.warn('Spray ambience unavailable', e))
     fetch(new URL('./materials/salute.wav', import.meta.url))
       .then((r) => r.arrayBuffer())
       .then((b) => c.decodeAudioData(b))
