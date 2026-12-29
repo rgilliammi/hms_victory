@@ -182,6 +182,26 @@ function cableLevel(mesh) {
     mesh.geometry = hide || distant ? far : near
   }
 }
+// Three r188 publishes a new WeakSet per completed GPU readback. isOccluded()
+// alone can repeat the same verdict for many frames during a queued turn or a
+// synchronous photo burst. Require separate results and fail open if the backend
+// stops exposing a generation, or if a readback stalls for four draws.
+export function observeOcclusion(cell, renderer) {
+  const context = renderer._currentRenderContext
+  const generation = context && renderer.backend?.getOcclusionData?.(context)?.occluded
+  if (!generation || !cell.generation || cell.camera !== context.camera) {
+    cell.camera = context?.camera
+    cell.score = cell.repeats = 0
+  } else if (generation === cell.generation) {
+    if (++cell.repeats >= 4) cell.score = 0
+    return
+  } else {
+    cell.repeats = 0
+    cell.score = renderer.isOccluded(cell.proxy) ? Math.min(4, cell.score + 1) : 0
+  }
+  cell.generation = generation
+}
+
 export function visibilityTestMaterial() {
   return new T.MeshBasicNodeMaterial({ side: T.DoubleSide, colorWrite: false, depthWrite: false })
 }
@@ -226,9 +246,7 @@ export async function sectors(body, M, node, leads = [], loading, hold, test = v
       proxy.occlusionTest = true
       proxy.renderOrder = 2000
       proxy.raycast = () => {}
-      proxy.onAfterRender = (r) => {
-        cell.score = r.isOccluded(proxy) ? Math.min(6, cell.score + 1) : 0
-      }
+      proxy.onAfterRender = (r) => observeOcclusion(cell, r)
       mesh.parent.add(proxy)
     }
   }
@@ -491,6 +509,7 @@ export async function sectors(body, M, node, leads = [], loading, hold, test = v
     last = new T.Vector3(),
     forward = new T.Vector3(),
     dir = new T.Vector3()
+  const projection = new T.Matrix4()
   let stillFrames = 0,
     opening = !!loading
   function step(camera, p, cut, blocked) {
@@ -508,7 +527,8 @@ export async function sectors(body, M, node, leads = [], loading, hold, test = v
     stillFrames = travel < 0.000025 && facing > 0.9999995 ? stillFrames + 1 : 0
     budget.remaining = stillFrames >= 3 ? 4200 : 0
     sunBudget.remaining = stillFrames >= 3 ? 4800 : 0
-    const reset = cut || travel > 0.012 || facing < 0.999
+    const reset = cut || travel > 0.012 || facing < 0.999 || !projection.equals(camera.projectionMatrix)
+    projection.copy(camera.projectionMatrix)
     last.copy(p)
     forward.copy(dir)
     report.hidden = report.culled = report.far = report.queries = report.belowSkipped = 0
@@ -543,7 +563,10 @@ export async function sectors(body, M, node, leads = [], loading, hold, test = v
         closed || !frustum.intersectsBox(box) || blocked(b.x, b.y, b.z, d.x * 0.5, d.y * 0.5, d.z * 0.5)
       if (proxy) {
         proxy.visible = !cut && !reject && dist > 1.15 && dist < 50
-        if (!proxy.visible || reset) c.score = 0
+        if (!proxy.visible || reset) {
+          c.score = 0
+          c.generation = null
+        }
         if (proxy.visible) report.queries++
       }
       const hidden = reject || c.score >= 4

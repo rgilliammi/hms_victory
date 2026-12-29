@@ -7,6 +7,7 @@ import { chromium } from 'playwright-core'
 import { captureWriter } from '../../scripts/capture-budget.mjs'
 import { containsCargo } from '../src/hold.js'
 import { inspectBilge } from './inner-envelope.mjs'
+import { previousViewer } from './previous-viewer.mjs'
 import { crossings } from './crossings.mjs'
 import { checkPlanking } from './planking-fit.mjs'
 import { checkBow } from './bow-fit.mjs'
@@ -15,11 +16,12 @@ import { checkHeads, checkHelm } from './fit-clearance.mjs'
 
 // The comparison path is read-only. Repeat the original sequence to
 // preserve exposure and temporal history without keeping duplicate stills.
+const visibility = process.argv[2] === '--visibility'
 const compare = process.argv[2] === '--compare'
 const [out, ...selected] = process.argv.slice(compare ? 3 : 2)
 const baseline = compare ? JSON.parse(readFileSync(join(out, 'fit.json'), 'utf8')) : null
 if (compare && selected.length) throw Error('Compare the complete original camera sequence')
-const save = compare ? null : captureWriter(out)
+const save = compare || visibility ? null : captureWriter(out)
 if (compare) selected.push(...baseline.shots.map((s) => s.name))
 const viewport = { width: 1600, height: 900 }
 const poses = {
@@ -163,8 +165,11 @@ function cargoBounds() {
   return result
 }
 
-function snapshot({ name, pose }) {
+async function snapshot({ name, pose, inspect }) {
   const a = window.victory
+  // Keep the same map and book scans while the GPU catches up. The full
+  // Bellin chart can otherwise arrive between reads in the great cabin.
+  if (inspect) a.ship.desk.focus = () => {}
   a.go(pose.view || (pose.p ? 'marine' : name))
   if (pose.cut || a.cutOn) a.cut(...(pose.cut || [0, 0, 7]))
   const ports = pose.shut ? 0 : 1
@@ -186,10 +191,68 @@ function snapshot({ name, pose }) {
     a.frame()
   }
   const canvas = a.renderer.domElement
-  const image = canvas.toDataURL('image/webp', 0.96).split(',')[1]
+  // Inspect the actual pixels during a synchronous burst (as in the photo
+  // tool), with asynchronous GPU results, and with all query proxies forced
+  // visible. Re-run only visibility and post so exposure, water and sun stay put.
+  let samples
+  if (inspect) {
+    const renderer = a.renderer
+    const stats = a.ship.yard.stats.sectors
+    const { width, height } = canvas
+    const ctx = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true })
+    const read = () => {
+      ctx.drawImage(canvas, 0, 0)
+      return ctx.getImageData(0, 0, width, height).data
+    }
+    const draw = () => {
+      renderer.updateFrame(0)
+      a.ship.passage.step(a.camera, a.cutOn)
+      a.redraw()
+    }
+    draw()
+    const burst = read()
+    const queued = stats.culled
+    for (let i = 0; i < 10; i++) {
+      await new Promise(requestAnimationFrame)
+      draw()
+    }
+    const settled = read()
+    const hidden = stats.culled
+    const query = renderer.isOccluded
+    let control
+    try {
+      renderer.isOccluded = () => false
+      for (let i = 0; i < 8 && (i < 2 || stats.culled); i++) {
+        await new Promise(requestAnimationFrame)
+        draw()
+      }
+      draw()
+      if (stats.culled) throw Error('Incomplete full geometry control at ' + name)
+      control = read()
+    } finally {
+      renderer.isOccluded = query
+    }
+    function diff(data) {
+      let changed = 0,
+        peak = 0
+      for (let i = 0; i < data.length; i += 4) {
+        const delta = Math.max(
+          Math.abs(data[i] - control[i]),
+          Math.abs(data[i + 1] - control[i + 1]),
+          Math.abs(data[i + 2] - control[i + 2])
+        )
+        if (delta) changed++
+        peak = Math.max(peak, delta)
+      }
+      return { changed, peak }
+    }
+    samples = { queued, hidden, burst: diff(burst), settled: diff(settled) }
+  }
+  const image = inspect ? null : canvas.toDataURL('image/webp', 0.96).split(',')[1]
   const local = a.ship.root.matrixWorld.clone().invert()
   const center = a.camera.position.clone().applyMatrix4(local)
   return {
+    samples,
     image,
     name,
     pose,
@@ -206,7 +269,12 @@ function snapshot({ name, pose }) {
 }
 
 for (const name of selected) if (!Object.hasOwn(poses, name)) throw Error('Unknown camera ' + name)
-const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+const control =
+  visibility && process.env.VICTORY_FIT_COMMIT ? await previousViewer(process.env.VICTORY_FIT_COMMIT) : null
+const server = await preview({
+  plugins: control ? [control.plugin] : [],
+  preview: { host: '127.0.0.1', port: 0, open: false },
+})
 let browser
 try {
   browser = await chromium.launch({ channel: 'chrome', headless: true })
@@ -252,10 +320,19 @@ try {
   console.log('Hull clearance', bilge)
   const shots = []
   for (const name of selected.length ? selected : Object.keys(poses)) {
-    const { image, ...shot } = await page.evaluate(snapshot, { name, pose: poses[name] })
-    if (!image || image.length < 4000) throw Error('Empty capture ' + name)
-    const data = Buffer.from(image, 'base64')
-    if (compare) {
+    const { image, ...shot } = await page.evaluate(snapshot, { name, pose: poses[name], inspect: visibility })
+    const data = image && Buffer.from(image, 'base64')
+    if (visibility) {
+      const { queued, burst, settled } = shot.samples
+      // Measured 4x MSAA control redraws differed at isolated pixels by
+      // up to 12 levels. Report those differences too. Always reject
+      // a stale skip, a bright point or a cluster, regardless of image mean.
+      const mismatch = ({ changed, peak }) => changed > 5 || peak > 12
+      const message = 'Visibility at ' + name + ' ' + JSON.stringify(shot.samples)
+      if (queued || mismatch(burst) || mismatch(settled)) errors.push(message)
+      else if (burst.changed || settled.changed) console.log(message)
+    } else if (!image || image.length < 4000) throw Error('Empty capture ' + name)
+    else if (compare) {
       const previous = readFileSync(join(out, name + '.webp'))
       if (!data.equals(previous)) {
         const change = await page.evaluate(comparePixels, [previous.toString('base64'), image])
@@ -311,7 +388,19 @@ try {
   console.log('Brace clearances', braces)
   const bow = await checkBow(page)
   console.log('Bow clearances', bow)
-  if (compare) console.log('Compared', shots.length, 'views in memory. Differences', errors.length)
+  if (visibility) {
+    const active = shots.filter((s) => s.samples.hidden > 0)
+    if (!selected.length && !active.length) errors.push('No active GPU occlusion across the ship')
+    console.log(
+      'Visibility',
+      shots.length,
+      'cameras',
+      active.length,
+      'with GPU skips',
+      errors.length,
+      'failures'
+    )
+  } else if (compare) console.log('Compared', shots.length, 'views in memory. Differences', errors.length)
   else
     save(
       'fit.json',
