@@ -49,6 +49,39 @@ test('occluders retain exact large faces and cannot introduce a cap over an open
   }
   assert.equal(cells[3].depth, undefined)
 })
+test('Dense and interleaved builds choose exactly the same occluders near the area threshold', () => {
+  const { cells } = setup()
+  for (const [j, cell] of cells.entries()) {
+    const data = [],
+      padded = [],
+      indices = []
+    for (let k = 0; k < 400; k++) {
+      const t = k * 0.31,
+        w = (k % 2 ? 1 : -1) * (0.006 + ((k % 5) - 2) * 1e-6)
+      for (const p of [
+        [t, j, 0],
+        [t + 1, j, 0],
+        [t, j + w, 0],
+      ]) {
+        data.push(...p)
+        padded.push(k, ...p)
+      }
+      indices.push(3 * k, 3 * k + 1, 3 * k + 2)
+    }
+    cell.geo.setAttribute('position', new T.Float32BufferAttribute(data, 3))
+    cell.geo.setIndex(indices)
+    const b = new T.InterleavedBuffer(new Float32Array(padded), 4)
+    cell.low = new T.BufferGeometry()
+      .setAttribute('position', new T.InterleavedBufferAttribute(b, 3, 1))
+      .setIndex(indices)
+  }
+  earlyDepth(cells, empty, {})
+  for (const { depth } of cells) {
+    assert.ok(depth.near.index.count > 320 && depth.near.index.count < 1050)
+    assert.deepEqual(depth.near.index.array, depth.far.index.array)
+  }
+})
+
 test('batching permits no stale triangles after a cut, mask change or partial re-upload', () => {
   const { cells, body } = setup()
   earlyDepth(cells, empty, {})
