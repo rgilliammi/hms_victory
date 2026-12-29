@@ -478,7 +478,8 @@ function wakeField(span) {
         // which is the churn against the hull.
         const source = breaking.add(current.w.mul(SHEAR))
         // The boundary layer leaves the hull at the sternpost, as wide as the after body.
-        const body = wetBeam(float(-24), l.y)
+        // Give abs and smoothstep a concrete f32 even at this fixed station.
+        const body = wetBeam(float(-24).toVar(), l.y)
         const shed = smoothstep(-33, -30, l.x)
           .mul(smoothstep(-27.5, -29.5, l.x))
           .mul(smoothstep(body.add(0.8), body.sub(0.8), abs(l.z)))

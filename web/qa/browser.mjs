@@ -46,6 +46,28 @@ function checkVessels() {
   return checked.size
 }
 
+// Chrome accepts these all-literal calls, but Firefox can reject their abstract
+// float results in the cloud and wake compute passes. Check emitted WGSL since
+// Three can inline even a TSL float() node. Run only in the smoke browser.
+function checkComputeLiterals() {
+  const create = GPUDevice.prototype.createShaderModule
+  GPUDevice.prototype.createShaderModule = function (descriptor) {
+    const code = descriptor.code
+    if (code.includes('@compute')) {
+      for (const [call, args] of code.matchAll(/\bsmoothstep\(([^()]{1,120})\)/g)) {
+        const values = args.split(',')
+        if (values.length === 3 && values.every((value) => Number.isFinite(Number(value)))) {
+          console.error('Check WGSL abstract floats in compute shader', call)
+        }
+      }
+      if (/\bsmoothstep\(\s*26\.0,\s*29\.0,\s*abs\(\s*-24\.0\s*\)/.test(code)) {
+        console.error('Untyped stern station in wake shader')
+      }
+    }
+    return create.call(this, descriptor)
+  }
+}
+
 const modes = process.argv.slice(2)
 if (!modes.length) modes.push('aboard', 'model')
 const base = '/hms_victory/'
@@ -75,6 +97,7 @@ try {
       hasTouch: portable,
     })
     const errors = []
+    if (!portable && mode !== 'model') await page.addInitScript(checkComputeLiterals)
     page.on('pageerror', (e) => errors.push(e.message))
     page.on('response', (r) => {
       if (r.status() >= 400) errors.push(r.status() + ' ' + r.url())
