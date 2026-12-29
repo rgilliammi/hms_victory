@@ -23,3 +23,5 @@ Preserve the launcher and existing controls. Do not publish releases, push branc
 Use a single dedicated scratch parent outside the checkout for comparisons. Put runs side by side and use the shared capture writer for new QA scripts. Reuse the normal build directory. Avoid copying whole builds for each iteration.
 
 Before finishing, verify retained gallery links and report the size of remaining captures. Remove your own disposable frames, test movies and superseded comparisons from this task. Keep original references, masters and requested deliverables separate. Never prune other work by age or filename alone.
+
+Keep only the two newest generated review sets under the shared parent and expire them at 14 days. Set one fresh VICTORY_REVIEW_SET ID for the entire comparison, including its inputs, timing runs, gallery and videos. Use the same parent across reviews. Put original references, hand-edited files and permanent deliverables outside those sets. Only the shared writer's verified manifests authorize automatic removal. Leave legacy, unmarked, modified and active work alone.

@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import uuid
 
 from gallery import album
 
@@ -123,6 +124,7 @@ def main():
     env['VICTORY_SCATTER'] = '0'
     env['VICTORY_PANORAMA'] = '0'
     env['VICTORY_WEAVE'] = '1' if args.berth else '0'
+    env.setdefault('VICTORY_REVIEW_SET', uuid.uuid4().hex)
     env.setdefault('VICTORY_CAPTURE_MIB','2560' if args.light else '1536')
 
     def run(*parts):
