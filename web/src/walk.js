@@ -326,6 +326,7 @@ function stampFittings(bits, fitted, roundhouses, helm) {
         z = pile.z - (pile.length < 0.7 ? 0.06 : 0)
       block(x, deck(x, pile.level, z) - 0.06, z, half + 0.255, 1.08, pile.length / 2)
     }
+    for (const s of [-1, 1]) block(0.36, deck(0.36, 7.25, 1.1) - 0.05, s * 1.1, 0.129, 1.34, 0.14)
     if (helm) stampHelm(bits, block)
     if (roundhouses) {
       stampRoundhouses(bits, block)

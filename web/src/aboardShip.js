@@ -3,6 +3,7 @@ import { carriageShade, gunFittings } from './gunBay.js'
 import { bindTackle, drawTackle, looseFall } from './gunLines.js'
 import { northAngle, compassFace } from './bearing.js'
 import { compressedMaps } from './compressedMaps.js'
+import { blockFrames, blockShell } from './blockFrames.js'
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Voyage } from './voyage.js'
@@ -59,6 +60,20 @@ async function stream(url) {
     return target
   }
 }
+function movingBlocks(scene, blocks, material) {
+  const g = blockShell()
+  const { n, a, q, c } = blockFrames(blocks)
+  g.setAttribute('bP', new T.InstancedBufferAttribute(a, 4))
+  g.setAttribute('bQ', new T.InstancedBufferAttribute(q, 4))
+  g.setAttribute('bC', new T.InstancedBufferAttribute(c, 1))
+  g.instanceCount = n
+  const mesh = new T.Mesh(g, material)
+  mesh.name = 'Rigging blocks'
+  mesh.frustumCulled = false
+  scene.add(mesh)
+  return mesh
+}
+
 function rig(scene, src, count, material, guns) {
   const start = bindTackle(guns, src)
   const slots = []
@@ -424,6 +439,7 @@ export async function fit(scene, progress, renderer) {
   fittings.instanceMatrix.setUsage(T.DynamicDrawUsage)
   scene.add(fittings)
   batteries.push({ mesh: fittings, list: guns.filter((g) => g.k === 'gun') })
+  const blocks = movingBlocks(scene, data.blocks ?? J.blocks, light.block)
   const { ropes, tackle } = rig(
     scene,
     await read(Float32Array, data.ropes * 13),
@@ -434,7 +450,7 @@ export async function fit(scene, progress, renderer) {
   parts.rudderAxis = V(...J.rudder[1])
     .sub(V(...J.rudder[0]))
     .normalize()
-  const ship = { root: new T.Group(), J, sails, guns, lids, parts, node, B, tackle }
+  const ship = { root: new T.Group(), J, sails, guns, lids, parts, node, B, tackle, blocks, ropes }
   const sim = new Voyage(ship, wave, bones, simSD)
   const face = new T.CanvasTexture(compassFace())
   face.colorSpace = T.SRGBColorSpace
@@ -521,6 +537,7 @@ export async function fit(scene, progress, renderer) {
         if (type === 'flag') mesh.matrixWorldNeedsUpdate = true
       }
     }
+    blocks.visible = top
     for (const { o, h } of ropes) o.visible = top ? h >= 0 : Math.abs(eye.y - (h + 0.5) * 4) < 5
     const views = vr ? eyes : camera ? [camera] : null
     if (views?.length) {

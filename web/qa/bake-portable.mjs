@@ -2,6 +2,7 @@
 // node qa/bake-portable.mjs EXISTING_DIRECTORY --review NEW_PROOF_NAME
 // Keep the export isolated from the running viewer and the installed bake.
 import { checkBow } from './bow-fit.mjs'
+import { checkBraces } from './brace-fit.mjs'
 import { crossings } from './crossings.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -11,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import { preview, createServer } from 'vite'
 import { captureWriter } from '../../scripts/capture-budget.mjs'
-import { checkFrame } from './frame.mjs'
+import { checkFrame, readTiles } from './frame.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const web = join(root, 'web')
@@ -173,21 +174,10 @@ async function review() {
           await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
           const { renderer, scene, camera, frameStats, game } = window.aboard
           renderer.render(scene, camera)
-          const c = document.createElement('canvas')
-          c.width = 3
-          c.height = 4
-          const ctx = c.getContext('2d')
-          ctx.imageSmoothingQuality = 'high'
-          ctx.drawImage(renderer.domElement, 0, 0, 3, 4)
-          const data = ctx.getImageData(0, 0, 3, 4).data
-          const tiles = Array.from({ length: 12 }, (_, i) =>
-            Math.round((data[4 * i] + 2 * data[4 * i + 1] + data[4 * i + 2]) / 4)
-          )
           const gl = renderer.getContext(),
             debug = gl.getExtension('WEBGL_debug_renderer_info')
           return {
             ...frameStats,
-            tiles,
             feet: game.walker.p,
             position: camera.position.toArray(),
             quaternion: camera.quaternion.toArray(),
@@ -196,6 +186,7 @@ async function review() {
             image: renderer.domElement.toDataURL('image/jpeg', 0.94).split(',')[1],
           }
         })
+        row.tiles = await page.evaluate(readTiles)
         save((tier === 2 ? 'high-' : 'low-') + place + '.jpg', Buffer.from(image, 'base64'))
         if (['QD', 'gangway', 'cabin', 'MGD'].includes(place)) {
           try {
@@ -226,6 +217,8 @@ async function review() {
       return { start, end: { ...w.p }, climbing, deck: nav.deck() }
     })
     report.crossings = await page.evaluate(crossings, true)
+    report.braces = await checkBraces(page)
+    report.bracesDistant = await checkBraces(page, true)
     report.bow = await checkBow(page)
     report.bowDistant = await checkBow(page, true)
     report.helm = await page.evaluate(() => {

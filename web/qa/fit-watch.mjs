@@ -6,6 +6,7 @@ import { captureWriter } from '../../scripts/capture-budget.mjs'
 import { inspectBilge } from './inner-envelope.mjs'
 import { crossings } from './crossings.mjs'
 import { checkBow } from './bow-fit.mjs'
+import { checkBraces } from './brace-fit.mjs'
 import { checkHeads, checkHelm } from './fit-clearance.mjs'
 
 const [out, ...selected] = process.argv.slice(2)
@@ -199,11 +200,13 @@ try {
   console.log('Roundhouse clearances', heads)
   const helm = await checkHelm(page)
   console.log('Wheel clearances', helm)
+  const braces = await checkBraces(page)
+  console.log('Brace clearances', braces)
   const bow = await checkBow(page)
   console.log('Bow clearances', bow)
   save(
     'fit.json',
-    JSON.stringify({ device, viewport, shots, errors, bilge, routes, heads, helm, bow }, null, 2)
+    JSON.stringify({ device, viewport, shots, errors, bilge, routes, heads, helm, bow, braces }, null, 2)
   )
   if (errors.length) throw Error(errors.join('\n'))
 } finally {

@@ -227,6 +227,7 @@ async function prepare(ship,T,opt,catalog,meta){
    rope.push(...P.array.subarray(i*4,i*4+4),...Q.array.subarray(i*4,i*4+4),X.getX(i),X.getY(i),Y.getX(i),Y.getY(i),Y.getZ(i))
  }
  header.ropes=rope.length/13
+ header.blocks=ship.rigging.blocks.map(row=>row.map(value=>+value.toFixed(5)))
  chunks.push(new Float32Array(rope))
  const info=new TextEncoder().encode(JSON.stringify(header))
  const blob=new Blob([new Uint32Array([info.length]),info,new Uint8Array((4-info.length%4)%4),...chunks])

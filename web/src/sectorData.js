@@ -12,6 +12,10 @@ export function boreMask(leads) {
     }
   }
   return (x, y, z) => {
+    // Preserve the reveal on both faces of the poop rail. The
+    // distant cell tolerance is as large as half the clear opening.
+    if (Math.abs(x + 26.208) < 0.165 && Math.abs(y - 11.177) < 0.142 && Math.abs(Math.abs(z) - 5.31) < 0.39)
+      return true
     // A 24 mm cloth simplification can cut an anchor cable almost
     // in half. Keep the fluted profile and its sleeve together.
     if (x > 26.78 && x < 28.64 && y > 3.3 && y < 4.39 && Math.abs(z) > 0.57 && Math.abs(z) < 2.26) return true

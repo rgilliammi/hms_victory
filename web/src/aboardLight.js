@@ -591,6 +591,35 @@ export function surfaces(scene, J, bones, sd, [map, occ, bytes, lighting, tow], 
       if (id.startsWith('sail/')) return make({ CANVAS: 1 }, { slot: { value: s.b } })
       return mat
     },
+    block: new T.ShaderMaterial({
+      uniforms,
+      vertexShader:
+        rigging +
+        `
+      attribute vec4 bQ,bP;
+      attribute float bC;
+      varying vec3 N,V;
+      vec3 turn(vec3 v){
+        vec3 r=v+2.*cross(bQ.xyz,cross(bQ.xyz,v)+bQ.w*v);
+        return mat3(yards[int(mod(bC,32.))])*r;
+      }
+      void main(){
+        V=position;
+        N=turn(normal);
+        gl_Position=projectionMatrix*viewMatrix*vec4(place(bP.xyz,bC)+turn(position)*bP.w,1.);
+      }`,
+      fragmentShader: `
+      varying vec3 N,V;
+      uniform float day,photoGain;uniform vec3 sun;
+      void main(){
+        vec3 n=normalize(N);
+        float grain=.94+.06*sin(43.*V.y+21.*V.x);
+        float strop=1.-smoothstep(.06,.09,abs(V.z));
+        vec3 wood=mix(vec3(.224,.096,.031)*grain,vec3(.028,.021,.014),strop);
+        gl_FragColor=vec4(wood*(.26+.74*day)*(.47+.56*max(0.,dot(n,sun))+.16*n.y)*photoGain,1.);
+        #include <colorspace_fragment>
+      }`,
+    }),
     rope: new T.ShaderMaterial({
       uniforms,
       side: T.DoubleSide,

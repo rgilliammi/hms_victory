@@ -30,6 +30,10 @@ import { sectors } from './sectors.js'
 import { chisel, finishCarvings } from './carving.js'
 import { hatches } from './hatches.js'
 import { bowApertures, fitBowPorts } from './bowPorts.js'
+import { bracePlan } from './braces.js'
+import { blockFrames, blockShell } from './blockFrames.js'
+import { fitBraceGear } from './braceGear.js'
+import { shroudBanks } from './shrouds.js'
 import { openHatches } from './openTimber.js'
 import { refurnish, inspectFit } from './watch.js'
 import { fittedLamp } from './cockpitDesk.js'
@@ -2534,14 +2538,32 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
     mesh.castShadow = mesh.receiveShadow = true
     body.add(mesh)
   }
-  const rungs = ratlines(F, (a, b, r, sag, n) => {
+  const banks = shroudBanks(F)
+  const rigging = bracePlan(F, J, banks)
+  exteriorStats.blocks = rigging.blocks.length
+  const rungs = ratlines(
+    F,
+    (a, b, r, sag, n) => {
+      for (let j = 0; j < n; j++) {
+        P.push(a.x, a.y, a.z, r)
+        Q.push(b.x, b.y, b.z, sag)
+        X.push(j / n, (j + 1) / n)
+        Y.push(0, 0, 4, 0)
+      }
+    },
+    banks
+  )
+  const strips = (x, y, z, r, u, v, w, sag, a, b, dye, id) => {
+    const n = sag > 0 ? Math.min(12, Math.max(5, Math.round(Math.hypot(x - u, y - v, z - w) / 1.6))) : 1
     for (let j = 0; j < n; j++) {
-      P.push(a.x, a.y, a.z, r)
-      Q.push(b.x, b.y, b.z, sag)
+      P.push(x, y, z, r)
+      Q.push(u, v, w, sag)
       X.push(j / n, (j + 1) / n)
-      Y.push(0, 0, 4, 0)
+      Y.push(a, b, dye, id)
     }
-  })
+  }
+  for (const [index, { a, b, r, i, j, sag, dye }] of rigging.runs.entries())
+    strips(a.x, a.y, a.z, r, b.x, b.y, b.z, sag, i, j, dye, cnt + index)
   bindNets(F, (a, b) => {
     P.push(F[a], F[a + 1], F[a + 2], 0.011)
     Q.push(F[b], F[b + 1], F[b + 2], 0)
@@ -2577,7 +2599,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   const suspended = lanternLeads(F)
   for (let i = 0; i < cnt; i++) {
     // Zero radius marks a strip that solid ironwork has replaced.
-    if (rungs.has(i) || !F[i * 12 + 3]) continue
+    if (rungs.has(i) || rigging.skip.has(i) || !F[i * 12 + 3]) continue
     if (gripes.has(i)) {
       i += 15
       continue
@@ -2599,26 +2621,21 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
       i += 53
       continue
     }
-    const o = i * 12,
-      sag = F[o + 7],
-      a = F[o + 8],
-      b = F[o + 9],
-      k =
-        sag > 0
-          ? Math.min(
-              12,
-              Math.max(
-                5,
-                Math.round(Math.hypot(F[o] - F[o + 4], F[o + 1] - F[o + 5], F[o + 2] - F[o + 6]) / 1.6)
-              )
-            )
-          : 1
-    for (let j = 0; j < k; j++) {
-      P.push(F[o], F[o + 1], F[o + 2], F[o + 3])
-      Q.push(F[o + 4], F[o + 5], F[o + 6], sag)
-      X.push(j / k, (j + 1) / k)
-      Y.push(a, b, F[o + 10], i)
-    }
+    const o = i * 12
+    strips(
+      F[o],
+      F[o + 1],
+      F[o + 2],
+      F[o + 3],
+      F[o + 4],
+      F[o + 5],
+      F[o + 6],
+      F[o + 7],
+      F[o + 8],
+      F[o + 9],
+      F[o + 10],
+      i
+    )
   }
   const hold = cargoHold(body, !!renderer)
   const refit = {
@@ -2874,22 +2891,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
     const e = mergeGeometries(pieces),
       g = new THREE.InstancedBufferGeometry()
     g.attributes = { ...e.attributes }
-    const n = J.blocks.length,
-      a = new Float32Array(n * 4),
-      q = new Float32Array(n * 4),
-      c = new Float32Array(n),
-      qt = new THREE.Quaternion(),
-      z = new THREE.Vector3(0, 1, 0)
-    J.blocks.forEach((b, i) => {
-      a.set(b.slice(0, 4), i * 4)
-      qt.setFromUnitVectors(z, new THREE.Vector3(b[4], b[5], b[6]).normalize())
-      q.set([qt.x, qt.y, qt.z, qt.w], i * 4)
-      c[i] = b[7]
-    })
-    g.setAttribute('bP', new THREE.InstancedBufferAttribute(a, 4))
-    g.setAttribute('bQ', new THREE.InstancedBufferAttribute(q, 4))
-    g.setAttribute('bC', new THREE.InstancedBufferAttribute(c, 1))
-    g.instanceCount = n
+    const { n, a, q, c } = blockFrames(rigging.blocks)
     const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.5 }),
       qn = attribute('bQ', 'vec4'),
       rot = (v) => v.add(cross(qn.xyz, cross(qn.xyz, v).add(v.mul(qn.w))).mul(2)),
@@ -2910,15 +2912,11 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
     m.aoNode = float(0.84)
     // Near and distant blocks retain the same anchors and shader. Only change the instance
     // buffers when a block crosses a threshold. The cheaper silhouette casts distant shadows.
-    const low = new THREE.InstancedBufferGeometry()
-    const shell = new THREE.SphereGeometry(1, 10, 7).scale(0.309, 0.535, 0.243)
-    low.index = shell.index
-    low.setAttribute('position', shell.attributes.position)
-    low.setAttribute('normal', shell.attributes.normal)
+    const low = blockShell()
     low.setAttribute(
       'tint',
       new THREE.Float32BufferAttribute(
-        Array.from({ length: shell.attributes.position.count }, () => [0.156, 0.063, 0.022]).flat(),
+        Array.from({ length: low.attributes.position.count }, () => [0.156, 0.063, 0.022]).flat(),
         3
       )
     )
@@ -3319,6 +3317,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   yard.stats.gratingBeds = gratingBeds({ node, M, body })
   yard.stats.openHatches = openHatches({ node, M, body }, hatches)
   yard.stats.bowPorts = fitBowPorts({ body, node, M, lids })
+  yard.stats.braceGear = fitBraceGear({ body, node, M }, rigging)
   const spatial = await sectors(body, M, node, measured.messLeads, loading, hold)
   performance.mark('victory:sectors')
   const ropesNear = closeBreeching(body, M.cloth, guns, rg.attributes)
@@ -3392,6 +3391,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
     tackle,
     root,
     rig,
+    rigging,
     body,
     node,
     parts,

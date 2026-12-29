@@ -2,9 +2,10 @@
 import { strict as assert } from 'node:assert'
 import { crossings } from './crossings.mjs'
 import { checkBow } from './bow-fit.mjs'
+import { checkBraces } from './brace-fit.mjs'
 import { checkHeads, checkHelm } from './fit-clearance.mjs'
 import { inspectBilge } from './inner-envelope.mjs'
-import { checkFrame } from './frame.mjs'
+import { checkFrame, readTiles } from './frame.mjs'
 import { preview } from 'vite'
 import { chromium } from 'playwright-core'
 
@@ -172,21 +173,10 @@ try {
             await page.locator('[data-stop="' + place + '"]').click()
             await page.waitForFunction((place) => window.aboard.nav.stop === place, place)
             // Read the actual draw buffer. DOM screenshots may only see the splash or HUD.
-            const tiles = await page.evaluate(async () => {
-              await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-              const { renderer, scene, camera } = window.aboard
-              renderer.render(scene, camera)
-              const c = document.createElement('canvas')
-              c.width = 3
-              c.height = 4
-              const ctx = c.getContext('2d')
-              ctx.imageSmoothingQuality = 'high'
-              ctx.drawImage(renderer.domElement, 0, 0, 3, 4)
-              const data = ctx.getImageData(0, 0, 3, 4).data
-              return Array.from({ length: 12 }, (_, i) =>
-                Math.round((data[4 * i] + 2 * data[4 * i + 1] + data[4 * i + 2]) / 4)
-              )
-            })
+            await page.evaluate(
+              () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            )
+            const tiles = await page.evaluate(readTiles)
             console.log(place, JSON.stringify(tiles))
             try {
               checkFrame(place, tiles)
@@ -373,8 +363,9 @@ try {
           })
         }
         const routes = await page.evaluate(crossings, portable)
+        await checkBraces(page)
+        await checkBow(page)
         if (!portable) {
-          await checkBow(page)
           await checkHeads(page, routes.roundhouses)
           await checkHelm(page)
           await page.evaluate(inspectBilge)
