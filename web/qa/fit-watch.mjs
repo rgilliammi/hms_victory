@@ -1,5 +1,7 @@
 // Repeatable cameras for the open ship, deck fittings and the transitions
 // to a hold and a cutaway. Keep the clock stopped during each sequence.
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { preview } from 'vite'
 import { chromium } from 'playwright-core'
 import { captureWriter } from '../../scripts/capture-budget.mjs'
@@ -10,8 +12,14 @@ import { checkBow } from './bow-fit.mjs'
 import { checkBraces } from './brace-fit.mjs'
 import { checkHeads, checkHelm } from './fit-clearance.mjs'
 
-const [out, ...selected] = process.argv.slice(2)
-const save = captureWriter(out)
+// The comparison path is read-only. Repeat the original sequence to
+// preserve exposure and temporal history without keeping duplicate stills.
+const compare = process.argv[2] === '--compare'
+const [out, ...selected] = process.argv.slice(compare ? 3 : 2)
+const baseline = compare ? JSON.parse(readFileSync(join(out, 'fit.json'), 'utf8')) : null
+if (compare && selected.length) throw Error('Compare the complete original camera sequence')
+const save = compare ? null : captureWriter(out)
+if (compare) selected.push(...baseline.shots.map((s) => s.name))
 const viewport = { width: 1600, height: 900 }
 const poses = {
   portrait: {},
@@ -81,6 +89,46 @@ const poses = {
   slice: { view: 'section', cut: [1, 0, 7] },
   return: { view: 'portrait' },
   hatchDown: { deck: 'MGD', p: [5.4, 4.82, 0.55], q: [5.46, -6.1, -0.4] },
+}
+async function comparePixels(pair) {
+  const pixels = async (data) => {
+    const blob = await (await fetch('data:image/webp;base64,' + data)).blob()
+    const bitmap = await createImageBitmap(blob)
+    const { width, height } = bitmap
+    const canvas = new OffscreenCanvas(width, height)
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(bitmap, 0, 0)
+    bitmap.close()
+    return ctx.getImageData(0, 0, width, height)
+  }
+  const [a, b] = await Promise.all(pair.map(pixels))
+  if (a.width !== b.width || a.height !== b.height) throw Error('Render dimensions changed')
+  let peak = 0,
+    at = -1,
+    changed = 0,
+    distinct = 0,
+    total = 0
+  for (let i = 0; i < a.data.length; i += 4) {
+    let delta = 0
+    for (let c = i; c < i + 3; c++) {
+      const d = Math.abs(a.data[c] - b.data[c])
+      total += d
+      delta = Math.max(d, delta)
+    }
+    if (delta > peak) {
+      peak = delta
+      at = i / 4
+    }
+    if (delta > 0) changed++
+    if (delta > 20) distinct++
+  }
+  return {
+    changed,
+    distinct,
+    peak,
+    at: [at % a.width, Math.floor(at / a.width)],
+    mean: total / (a.width * a.height * 3),
+  }
 }
 function cargoBounds() {
   const parent = window.victory.ship.body
@@ -205,7 +253,14 @@ try {
   for (const name of selected.length ? selected : Object.keys(poses)) {
     const { image, ...shot } = await page.evaluate(snapshot, { name, pose: poses[name] })
     if (!image || image.length < 4000) throw Error('Empty capture ' + name)
-    save(name + '.webp', Buffer.from(image, 'base64'))
+    const data = Buffer.from(image, 'base64')
+    if (compare) {
+      const previous = readFileSync(join(out, name + '.webp'))
+      if (!data.equals(previous)) {
+        const change = await page.evaluate(comparePixels, [previous.toString('base64'), image])
+        if (change.changed) errors.push('Different pixels at ' + name + ' ' + JSON.stringify(change))
+      }
+    } else save(name + '.webp', data)
     shots.push(shot)
     if (shot.hold) {
       if (shots.length === 1 && ['portrait', 'beam'].includes(name) && shot.hold.loaded)
@@ -254,14 +309,16 @@ try {
   console.log('Brace clearances', braces)
   const bow = await checkBow(page)
   console.log('Bow clearances', bow)
-  save(
-    'fit.json',
-    JSON.stringify(
-      { device, viewport, shots, errors, bilge, cargo, routes, heads, helm, bow, braces },
-      null,
-      2
+  if (compare) console.log('Compared', shots.length, 'views in memory. Differences', errors.length)
+  else
+    save(
+      'fit.json',
+      JSON.stringify(
+        { device, viewport, shots, errors, bilge, cargo, routes, heads, helm, bow, braces },
+        null,
+        2
+      )
     )
-  )
   if (errors.length) throw Error(errors.join('\n'))
 } finally {
   await browser?.close()

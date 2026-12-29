@@ -317,3 +317,34 @@ test('Stern probes keep the nearest shell in each direction, including bin bound
         assert.equal(find(from, d), ray.intersectObject(mesh, false)[0]?.distance ?? Infinity)
       }
 })
+
+test('Batched workshop preserves reused sources, edited grips, non-indexed pieces and surface seams', () => {
+  const { part, finish } = workshop()
+  const source = new T.CylinderGeometry(0.46, 0.78, 1.5, 11, 3)
+  const dye = [0.6, 0.5, 0.45]
+  const original = source.toNonIndexed()
+  const snap = part('wood', source, dye, 0.87, 0.002, 0.04)
+  source.rotateY(0.6).translate(4, 2, -1)
+  dye[0] = 0.04
+  const custom = part('wood', source, dye)
+  custom.translate(0, 0.5, 0)
+  custom.attributes.color.setXYZ(12, 0.1, 0.2, 0.3)
+  custom.attributes.uv1.setXY(13, 1.23, -1.2)
+  const plank = part('wood', new T.BoxGeometry(4, 2, 1).toNonIndexed(), [0.45, 0.32, 0.27])
+  const tip = part('wood', new T.SphereGeometry(0.3, 7, 5), [0.21, 0.1, 0.19])
+  const [[key, result]] = finish()
+  assert.equal(key, 'wood')
+  assert.deepEqual(snap.attributes.position.array, original.attributes.position.array)
+  assert.deepEqual(snap.attributes.normal.array, original.attributes.normal.array)
+  assert.equal(snap.attributes.color.array[0], Math.fround(Math.sqrt(0.6)))
+  assert.equal(snap.attributes.uv.array[0], Math.fround(0.2))
+  for (const [channel, a] of Object.entries(result.attributes)) {
+    assert.deepEqual(
+      [...a.array],
+      [snap, custom, plank, tip].flatMap((g) => [...g.attributes[channel].array])
+    )
+  }
+  const rebuilt = finish()[0][1]
+  for (const [name, a] of Object.entries(rebuilt.attributes))
+    assert.deepEqual(a.array, result.attributes[name].array)
+})
