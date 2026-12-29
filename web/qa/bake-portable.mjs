@@ -1,4 +1,4 @@
-// node qa/bake-portable.mjs NEW_OUTSIDE_DIRECTORY
+// node qa/bake-portable.mjs NEW_OUTSIDE_DIRECTORY [--check]
 // node qa/bake-portable.mjs EXISTING_DIRECTORY --review NEW_PROOF_NAME
 // Keep the export isolated from the running viewer and the installed bake.
 import { checkBow } from './bow-fit.mjs'
@@ -19,10 +19,12 @@ const web = join(root, 'web')
 const host = '127.0.0.1'
 const [folder, option, proof = process.env.VICTORY_PROOF || 'review'] = process.argv.slice(2)
 assert(folder, 'Supply an unused folder outside the checkout')
-assert(!option || option === '--review', 'Unknown bake option')
+const checkOnly = option === '--check'
+const existing = option === '--review'
+assert(!option || checkOnly || existing, 'Unknown bake option')
 assert(/^[a-zA-Z0-9_-]+$/.test(proof), 'Supply a plain run name')
-const out = option ? realpathSync(folder) : resolve(folder)
-const rel = relative(realpathSync(root), option ? out : realpathSync(dirname(out)))
+const out = existing ? realpathSync(folder) : resolve(folder)
+const rel = relative(realpathSync(root), existing ? out : realpathSync(dirname(out)))
 assert(rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel), 'Choose a folder outside the checkout')
 const exporter = join(out, 'exporter')
 const packed = join(out, 'packed')
@@ -90,7 +92,7 @@ async function review() {
     })
   )
   // A candidate archive and the disposable comparison have separate lifetimes.
-  const save = captureWriter(join(process.env.VICTORY_REVIEW_ROOT || out, proof))
+  const save = checkOnly ? null : captureWriter(join(process.env.VICTORY_REVIEW_ROOT || out, proof))
   const used = new Set()
   const server = await createServer({
     root: web,
@@ -170,7 +172,7 @@ async function review() {
             { timeout: 15000 }
           )
         }
-        const { image, ...row } = await page.evaluate(async () => {
+        const { image, ...row } = await page.evaluate(async (capture) => {
           await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
           const { renderer, scene, camera, frameStats, game } = window.aboard
           renderer.render(scene, camera)
@@ -183,11 +185,11 @@ async function review() {
             quaternion: camera.quaternion.toArray(),
             fov: camera.fov,
             device: debug && gl.getParameter(debug.UNMASKED_RENDERER_WEBGL),
-            image: renderer.domElement.toDataURL('image/jpeg', 0.94).split(',')[1],
+            image: capture ? renderer.domElement.toDataURL('image/jpeg', 0.94).split(',')[1] : null,
           }
-        })
+        }, !checkOnly)
         row.tiles = await page.evaluate(readTiles)
-        save((tier === 2 ? 'high-' : 'low-') + place + '.jpg', Buffer.from(image, 'base64'))
+        save?.((tier === 2 ? 'high-' : 'low-') + place + '.jpg', Buffer.from(image, 'base64'))
         if (['QD', 'gangway', 'cabin', 'MGD'].includes(place)) {
           try {
             checkFrame(place, row.tiles)
@@ -244,7 +246,7 @@ async function review() {
       JSON.stringify(report.helm)
     )
     console.log(report.ladder, report.crossings, errors)
-    save('report.json', JSON.stringify(report, null, 2))
+    save?.('report.json', JSON.stringify(report, null, 2))
     assert(report.ladder.climbing && report.ladder.end.y - report.ladder.start.y > 2)
     assert.deepEqual(errors, [])
   } finally {
@@ -252,5 +254,5 @@ async function review() {
     await server.close()
   }
 }
-if (!option) await bake()
+if (!existing) await bake()
 await review()

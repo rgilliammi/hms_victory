@@ -189,7 +189,9 @@ function dressCable(mesh, deckY, level, hatch, add, foundry, lining) {
   geo.computeBoundingBox()
   geo.computeBoundingSphere()
   const row = (x) => centres.findIndex((p) => p.x < x)
-  jacket(centres, row(19.43), row(18.28), add)
+  // Carry the after seizing clear of the riding bitt even when a longer
+  // hawse lead shifts the last tube ring by a full sample (30 mm).
+  jacket(centres, row(19.43), row(18.2), add)
   jacket(
     centres,
     row(8.11),
