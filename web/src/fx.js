@@ -1,3 +1,4 @@
+import { impactSpray, movePacket } from './sprayMotion.js'
 import { makePowder } from './powder.js'
 import { textureContext } from './texels.js'
 // Powder smoke, spray, shot splashes and gulls.
@@ -52,7 +53,8 @@ function sprayMask() {
 }
 const MAX = 2600
 export class Fx {
-  constructor(scene, noise) {
+  constructor(scene, noise, rafts) {
+    this.rafts = rafts
     const g = new THREE.InstancedBufferGeometry()
     g.setAttribute(
       'position',
@@ -200,8 +202,8 @@ export class Fx {
       })
     }
     if (!this.powder) {
-      this.powder = makePowder()
-      this.mesh.add(this.powder)
+      this.powder = makePowder(this.rafts)
+      this.mesh.add(this.powder, this.powder.marks)
     }
     this.powder.shot(p, d, sv, wind, vent)
     for (let i = 0; i < 4; i++)
@@ -268,17 +270,9 @@ export class Fx {
         breeze,
       })
   }
-  splash(p) {
-    for (let i = 0; i < 16; i++) {
-      const h = Math.random()
-      this.spray(
-        p.clone().add(new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5)),
-        new THREE.Vector3((Math.random() - 0.5) * 2.6, 6 + h * 12, (Math.random() - 0.5) * 2.6),
-        0.5 + Math.random() * 0.7,
-        1.6 + h * 1.4,
-        0.75
-      )
-    }
+  splash(p, d, breeze) {
+    this.powder?.marks.strike(p, d)
+    impactSpray(p, d, breeze, (q) => this.add(q))
   }
   update(dt, cam, ship) {
     const P = this.P
@@ -290,18 +284,7 @@ export class Fx {
         P.pop()
         continue
       }
-      const e = Math.exp(-q.drag * dt)
-      if (q.wind) {
-        q.v.x = q.wind.x + (q.v.x - q.wind.x) * e
-        q.v.z = q.wind.z + (q.v.z - q.wind.z) * e
-        q.v.y = (q.rise ?? 0) + (q.v.y - (q.rise ?? 0)) * e
-      } else {
-        q.v.x = q.v.x * e + (q.breeze?.x ?? 0) * (1 - e)
-        q.v.z = q.v.z * e + (q.breeze?.z ?? 0) * (1 - e)
-        q.v.y -= q.g * dt
-      }
-      q.p.addScaledVector(q.v, dt)
-      q.size += q.grow * dt * (q.wind ? 1 / (1 + q.age * 0.35) : 1)
+      movePacket(q, dt)
     }
     for (const q of P) q.d = q.p.distanceToSquared(cam)
     // The jet lights the freshly ejected cloud. Composite its short glow

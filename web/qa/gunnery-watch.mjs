@@ -14,6 +14,7 @@ const views = {
   battery: { from: [-15, 7.1, 23.7], to: [1, 4.4, 14.6], fov: 31, frames: 96 },
   broadside: { from: [-24, 15, 78], to: [0, 9, 1.5], fov: 30, frames: 144, salvo: true },
   gunport: { from: [0.88, 4.43, 3.55], to: [1.3, 4.04, 8.51], deck: 'MGD', frames: 84 },
+  impact: { from: [-15, 7.1, 23.7], to: [1, 4.4, 14.6], fov: 31, frames: 119, impact: true },
   dusk: { from: [-15, 7.1, 23.7], to: [1, 4.4, 14.6], fov: 31, frames: 96, time: 1130 },
 }
 const names = selected.length ? selected : Object.keys(views)
@@ -130,6 +131,39 @@ function prepare({ view, width, height, fps, mode, baseline }) {
   let next = 0,
     seed = 4321
   const clock = []
+  let strikes = 0,
+    firstHit
+  function contactPixels(marks) {
+    const read = () => {
+      ctx.drawImage(a.renderer.domElement, 0, 0, width, height)
+      return ctx.getImageData(0, 0, width, height).data
+    }
+    const on = read()
+    try {
+      marks.visible = false
+      a.renderer.updateFrame(0)
+      a.redraw()
+      const off = read()
+      let count = 0
+      for (let i = 0; i < on.length; i += 4) if (Math.abs(on[i] - off[i]) > 8) count++
+      if (count < width * height * 0.0003) throw Error('No flash on timber or no foam at splash ' + count)
+      return count
+    } finally {
+      marks.visible = true
+    }
+  }
+  const splash = a.fx.splash.bind(a.fx)
+  a.fx.splash = (p, ...rest) => {
+    strikes++
+    firstHit ??= a.sim.t
+    if (view.impact) {
+      a.camera.position.copy(p).add(a.camera.position.clone().set(-14, 4, 9))
+      a.ctl.target.copy(p)
+      a.ctl.target.y += 2
+      a.ctl.target.z += 2
+    }
+    splash(p, ...rest)
+  }
   a.paused = false
   window.gunFrame = (i, capture) => {
     // Only place timers scheduled directly by the shot on the simulation
@@ -138,7 +172,7 @@ function prepare({ view, width, height, fps, mode, baseline }) {
     while (next < guns.length && now >= 0.25 + next * 0.062) {
       const delay = window.setTimeout
       try {
-        window.setTimeout = (fn, t) => clock.push({ time: now + t / 1000, fn })
+        if (baseline) window.setTimeout = (fn, t) => clock.push({ time: now + t / 1000, fn })
         seed = 48138521 + next * 345
         a.fire(guns[next++])
       } finally {
@@ -155,10 +189,17 @@ function prepare({ view, width, height, fps, mode, baseline }) {
       eye: camera.position.toArray(),
       direction: camera.quaternion.toArray(),
       shot: next,
+      strikes,
       t: a.sim.t,
       particles: fx.P.length,
       volumes: fx.powder?.geometry.instanceCount ?? 0,
       calls: renderer.info.render.drawCalls,
+      contact:
+        !baseline &&
+        mode === 'standard' &&
+        (view.impact ? Math.abs(a.sim.t - firstHit - 0.5) < 0.5 / fps : i === 6)
+          ? contactPixels(fx.powder.marks)
+          : undefined,
       depth: !baseline && i === 12 && view.deck && mode === 'standard' ? thickness(fx.powder) : undefined,
     }
   }
@@ -221,7 +262,8 @@ try {
       log = []
     try {
       for (let i = 0; i < view.frames; i++) {
-        const capture = !!film || [6, 12, 27, 58, view.frames - 1].includes(i)
+        const indices = view.impact ? [36, 48, 58, 64, 71, 77, 85, 97] : [6, 12, 27, 58, view.frames - 1]
+        const capture = !!film || indices.includes(i)
         const { image, ...entry } = await page.evaluate(([i, c]) => window.gunFrame(i, c), [i, capture])
         if (errors.length) throw Error(errors.slice(0, 3).join(' '))
         if (capture) {
@@ -234,7 +276,11 @@ try {
       await page.evaluate(() => window.victory.renderer.backend.device.queue.onSubmittedWorkDone())
       if (errors.length) throw Error(errors.slice(0, 3).join(' '))
       if (log.at(-1).shot !== device.guns.length || !log.some((r) => r.particles)) throw Error('No discharge')
+      if (log.at(-1).strikes !== device.guns.length || log.some((r) => r.strikes > r.shot))
+        throw Error('Check splash timing')
       if (!baseline && !log.some((item) => item.volumes)) throw Error('Powder never entered camera')
+      if (!baseline && mode === 'standard' && !log.some((r) => r.contact))
+        throw Error('Missing shot contact sample')
       if (log[12].depth) console.log('Occlusion', log[12].depth)
       console.log(
         name,

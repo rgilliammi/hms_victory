@@ -27,12 +27,13 @@ import {
   screenUV,
 } from 'three/tsl'
 import { S, rigSun, cloudNoise } from './sky.js'
+import { makeMarks } from './shotMarks.js'
 import { advance, capacity, discharge, shadeCloud } from './powderMotion.js'
 
 // Use the sky's periodic 128³ field. One sample supplies billows, fine cells,
 // broad distortion and wisps. Sample in an expanding parcel's own coordinates
 // so the details move with it rather than turning to face the camera.
-function powderMaterial() {
+function powderMaterial(depth) {
   const mat = new T.MeshBasicNodeMaterial({
     // Keep the fraction of the opaque layer that is actually visible in
     // the spare alpha channel. Applying its contact shadows to smoke draws
@@ -56,10 +57,6 @@ function powderMaterial() {
   const fragment = varying(shell),
     bound = varying(a),
     state = varying(b)
-  // Copy the existing opaque depth only while a shot is in view. A
-  // float destination matches the desktop renderer's reversed depth
-  // on both the MSAA and single-sample pipelines.
-  const depth = viewportDepthTexture(screenUV, null, new T.DepthTexture(1, 1, T.FloatType))
   mat.colorNode = Fn(() => {
     const ray = normalize(fragment.sub(cameraPosition)).toVar()
     const origin = cameraPosition.sub(bound.xyz).div(bound.w).toVar()
@@ -129,7 +126,7 @@ function powderMaterial() {
 
 // A conservative shell rasterises just the affected part of the screen.
 // Draw back faces so the intersection remains valid from inside a billow.
-export function makePowder() {
+export function makePowder(rafts) {
   const g = new T.InstancedBufferGeometry()
   const sphere = new T.SphereGeometry(1.07, 12, 8)
   g.setAttribute('position', sphere.attributes.position)
@@ -141,7 +138,12 @@ export function makePowder() {
   g.setAttribute('cloudBound', center)
   g.setAttribute('cloudState', state)
   g.instanceCount = 0
-  const mesh = new T.Mesh(g, powderMaterial())
+  // Copy the existing opaque depth only while a shot is in view. A
+  // float destination matches the desktop renderer's reversed depth
+  // on both the MSAA and single-sample pipelines.
+  const depth = viewportDepthTexture(screenUV, null, new T.DepthTexture(1, 1, T.FloatType))
+  const mesh = new T.Mesh(g, powderMaterial(depth))
+  mesh.marks = makeMarks(depth, sphere, rafts)
   mesh.name = 'Powder cloud'
   mesh.frustumCulled = false
   mesh.renderOrder = 4.5
@@ -154,16 +156,18 @@ export function makePowder() {
     frustum = new T.Frustum(),
     vp = new T.Matrix4()
   mesh.shot = (p, d, ship, wind, vent) => {
+    mesh.marks.flash(p, d, vent)
     discharge(list, p, d, ship, wind, vent)
     advance(list, 0)
   }
   mesh.advance = (dt) => {
     const count = advance(list, dt)
+    const marks = mesh.marks.advance(dt)
     if (!count) {
       sweep.length = seen.length = g.instanceCount = 0
       mesh.visible = false
       elapsed = 0
-      return 0
+      return marks
     }
     elapsed += dt
     if (elapsed >= 0.08) {
@@ -176,9 +180,10 @@ export function makePowder() {
   }
   mesh.prepare = (camera, world) => {
     seen.length = 0
-    if (list.length) {
+    if (list.length || mesh.marks.active()) {
       vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
       frustum.setFromProjectionMatrix(vp, camera.coordinateSystem, camera.reversedDepth)
+      mesh.marks.prepare(frustum, world)
       for (const q of list) {
         sphereTest.center.copy(q.center)
         if (q.lock) sphereTest.center.applyMatrix4(world)

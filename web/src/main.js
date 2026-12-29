@@ -59,6 +59,7 @@ import { controller } from './gamepad.js'
 import { soundSettings } from './soundscape.js'
 import { Sound } from './audio.js'
 import { Fx } from './fx.js'
+import { batteryClock } from './batteryClock.js'
 import { UI, sailName } from './ui.js'
 import { Walker, loadSolid } from './walk.js'
 
@@ -381,9 +382,9 @@ async function boot(check) {
     renderer.initTexture(rafts)
     initWake(noise, foam, rafts, field)
     performance.mark('victory:water')
-    return [noise, hb, solid, passages, foam, field]
+    return [noise, hb, solid, passages, foam, field, rafts]
   })
-  const [ship, [noise, hbA, solid, passages, foam, field]] = await Promise.all([
+  const [ship, [noise, hbA, solid, passages, foam, field, rafts]] = await Promise.all([
     loadShip(
       seaData.then(([texture]) => texture),
       (e) => st(8 + 23 * Math.min(1, e.loaded / (e.total || 6.7e6)), 'Rigging'),
@@ -404,7 +405,7 @@ async function boot(check) {
     gangways(THREE, ship.root, false, ship.gangwayTimber)
   const sim = new Sim(ship),
     snd = new Sound(),
-    fx = new Fx(scene, noise)
+    fx = new Fx(scene, noise, rafts)
   const { post, optics, contact, gradeEnabled, stormLight, lensWash, smoke } =
     earlyFilters ?? prepareFilters(renderer, sp, scene, camera, amber)
   $('#filter').onclick = () => {
@@ -563,6 +564,7 @@ async function boot(check) {
     off = V(0, 0, 0)
   let fly = null,
     press = null
+  const battery = batteryClock()
   const app = (window.victory = {
     surfaceStats: ship.surfaceStats,
     skyStats: Clouds.budget,
@@ -703,11 +705,10 @@ async function boot(check) {
       ui.say(`${s.want ? 'Set' : 'Furl'} the ${sailName(n).toLowerCase()}`)
     },
     ports(o) {
-      if (!o) for (const g of ship.guns) g.queued = false
+      if (!o) battery.cancel()
       sim.portsWant = o ? 1 : 0
       ui.press('#b-ports', o)
-      for (let i = 0; i < 14; i++)
-        setTimeout(() => snd.thump(0.12 + Math.random() * 0.12), i * 90 + Math.random() * 60)
+      battery.ports(sim.t)
     },
     bell() {
       snd.bell(2)
@@ -719,9 +720,10 @@ async function boot(check) {
     },
     fire(g) {
       if (g.rec > 0) return
-      if ('LGDMGDUGD'.includes(g.deck) && sim.ports < 0.98) {
-        if (!sim.portsWant) app.ports(true)
-        g.queued = true
+      const wait = battery.covered(g) && (sim.ports < 0.98 || !sim.portsWant)
+      if (wait || app.paused) {
+        if (wait && !sim.portsWant) app.ports(true)
+        battery.queue(g, sim.t)
         return
       }
       g.rec = 1
@@ -742,25 +744,16 @@ async function boot(check) {
       fx.muzzle(p, d, velocity, wv, vent)
       snd.gun(ds, pan, g.k === 'gun' ? 1 : 1.25)
       sim.recoilHeel -= g.side * 0.00055
-      flash = Math.max(flash, 1)
       shake = Math.max(shake, Math.min(1, 9 / (ds + 4)))
       const r = 190 + Math.random() * 190
-      setTimeout(
-        () => {
-          const q = p.clone().addScaledVector(d, r)
-          q.y = height(q.x, q.z, sim.t)
-          fx.splash(q)
-          snd.splash(q.distanceTo(camera.position), pan)
-        },
-        (r / 170) * 1000
-      )
+      battery.strike(sim.t + r / 170, p.clone().addScaledVector(d, r), d)
     },
     broadside(side) {
       const L = ship.guns.filter((g) => g.side === side).sort((a, b) => b.m.elements[12] - a.m.elements[12])
       ui.say(side > 0 ? 'Starboard battery, fire' : 'Port battery, fire')
-      const w = sim.ports < 0.98 ? 1700 : 0
-      if (w) app.ports(true)
-      L.forEach((g, i) => setTimeout(() => app.fire(g), w + i * 62 + Math.random() * 130))
+      const opening = sim.ports < 0.98 || !sim.portsWant
+      if (opening && !sim.portsWant) app.ports(true)
+      battery.order(L, sim.t, opening)
     },
     cut(side, o, l) {
       U.side.value = side
@@ -839,11 +832,17 @@ async function boot(check) {
     bellV = 0,
     bellA = 0,
     capW = 0,
-    flash = 0,
     shake = 0,
     spDirty = 0,
     spEstablished = false
   const wv = V(0, 0, 0)
+  const lidSound = () => snd.thump(0.12 + Math.random() * 0.12)
+  const impact = (p, d) => {
+    p.y = height(p.x, p.z, sim.t)
+    fx.splash(p, d, wv)
+    const relative = p.clone().sub(camera.position)
+    snd.splash(relative.length(), relative.normalize().dot(V(1, 0, 0).applyQuaternion(camera.quaternion)))
+  }
   const size = () => {
     meter.fit()
     camera.aspect = innerWidth / Math.max(innerHeight, 1)
@@ -1393,12 +1392,7 @@ async function boot(check) {
     }
     extraCanvas(sim.studding === true)
     ship.lightwork.step(run, ship.root, fp.on ? walker : null)
-    if (run && sim.ports >= 0.98)
-      for (const g of ship.guns)
-        if (g.queued) {
-          g.queued = false
-          app.fire(g)
-        }
+    if (run) battery.step(sim.t, sim.ports >= 0.98 && sim.portsWant, app.fire, impact, lidSound)
     // Card north starts on -Z. Bow is +X. Match the heading readout.
     const north = northAngle(sim.yaw)
     const diff = north - ship.card.rotation.y
@@ -1762,12 +1756,11 @@ async function boot(check) {
         P.firstElementChild.hidden = !!fp.trip || fp.helm || !!fp.climb
       }
     }
-    if (shake > 0.01 && !calm) {
+    if (shake > 0.01 && !calm && run) {
       camera.position.x += (Math.random() - 0.5) * shake * 0.09
       camera.position.y += (Math.random() - 0.5) * shake * 0.09
-      shake *= Math.exp(-dt * 6)
+      shake *= Math.exp(-run * 6)
     }
-    flash *= Math.exp(-dt * 12)
     if (fp.on) {
       const target = (keys.has('z') ? 27 : 65) * (innerWidth < innerHeight ? 1.25 : 1)
       if (Math.abs(camera.fov - target) > 0.01) {
