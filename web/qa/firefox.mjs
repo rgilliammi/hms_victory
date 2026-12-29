@@ -67,8 +67,10 @@ export async function runFirefox(url, errors, { width, height, preload = [], exp
     socket.onmessage = ({ data }) => {
       const msg = JSON.parse(data)
       if (msg.id) {
-        wait.get(msg.id)?.(msg)
+        // Only answer a request we made. Ignore unknown or repeated IDs.
+        const reply = wait.get(msg.id)
         wait.delete(msg.id)
+        if (typeof reply === 'function') reply(msg)
       } else if (msg.params?.level === 'error' && errors.length < 12)
         errors.push(msg.params.text?.slice(0, 500))
     }
