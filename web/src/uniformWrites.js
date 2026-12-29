@@ -18,6 +18,48 @@ export function uniformWrites(backend) {
     return original.call(this, binding)
   }
   packUniforms(backend)
+  if (/Chrome\//.test(globalThis.navigator?.userAgent || '')) initialIndices(backend)
+}
+
+// On Chrome an initial writeBuffer of a few MiB can block behind
+// unrelated work on the GPU. Populate large unmodified index buffers
+// when they are allocated. r188 still owns subsequent updates and
+// disposal. Leave storage, converted types and vertex layouts to Three.
+export function initialIndices(backend, usage = globalThis.GPUBufferUsage) {
+  const { attributeUtils, device } = backend
+  const original = attributeUtils?.createAttribute
+  if (REVISION !== '188' || !usage || !device || !original) return
+  attributeUtils.createAttribute = function (attribute, flags) {
+    const a = attribute.array
+    if (
+      !(flags & usage.INDEX) ||
+      flags & usage.STORAGE ||
+      attribute.itemSize !== 1 ||
+      attribute.isInterleavedBufferAttribute ||
+      !(a instanceof Uint32Array || a instanceof Uint16Array) ||
+      a.byteLength < 512 * 1024
+    )
+      return original.call(this, attribute, flags)
+    const slot = backend.get(attribute)
+    if (slot.buffer) return
+    let buffer
+    try {
+      buffer = device.createBuffer({
+        label: attribute.name,
+        size: Math.ceil(a.byteLength / 4) * 4,
+        usage: flags,
+        mappedAtCreation: true,
+      })
+      const bytes = new Uint8Array(buffer.getMappedRange())
+      bytes.set(new Uint8Array(a.buffer, a.byteOffset, a.byteLength))
+      buffer.unmap()
+      slot.buffer = buffer
+    } catch {
+      // A mapped allocation can fail on a memory-constrained device.
+      buffer?.destroy()
+      return original.call(this, attribute, flags)
+    }
+  }
 }
 
 // Three r188 builds bind groups with one GPU buffer per object. In this

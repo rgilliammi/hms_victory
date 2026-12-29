@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as T from 'three/webgpu'
 import { spans, copyRegions } from '../src/refractionRegions.js'
-import { uniformWrites } from '../src/uniformWrites.js'
+import { initialIndices, uniformWrites } from '../src/uniformWrites.js'
 import { batchSectors } from '../src/batchSectors.js'
 import { clusterStream } from '../src/clusterStream.js'
 
@@ -172,4 +172,81 @@ test('batch upload cap defers whole groups and preserves unbatched geometry', ()
       .reduce((s, o) => s + Math.min(o.geometry.index.count, o.geometry.drawRange.count), 0)
     assert.equal(total, 30)
   }
+})
+
+// Use an odd number of 16-bit indices and a nonzero source offset. The
+// aligned tail belongs to the new GPU buffer, never to the next geometry.
+test('initial mapped indices are byte-exact, reusable, and fail back to Three', () => {
+  const flags = { INDEX: 16, STORAGE: 128 }
+  const normal = [],
+    made = [],
+    slots = new Map()
+  let fail = false,
+    destroyed = 0
+  const backend = {
+    attributeUtils: {
+      createAttribute(a, usage) {
+        normal.push([a, usage])
+      },
+    },
+    get(a) {
+      if (!slots.has(a)) slots.set(a, {})
+      return slots.get(a)
+    },
+    device: {
+      createBuffer(desc) {
+        assert(desc.mappedAtCreation)
+        assert.equal(desc.size % 4, 0)
+        const bytes = new ArrayBuffer(desc.size)
+        const b = {
+          desc,
+          bytes,
+          open: true,
+          getMappedRange() {
+            if (fail) throw Error('no memory')
+            return bytes
+          },
+          unmap() {
+            this.open = false
+          },
+          destroy() {
+            destroyed++
+          },
+        }
+        made.push(b)
+        return b
+      },
+    },
+  }
+  initialIndices(backend, flags)
+  const make = (attr, usage = 28) => backend.attributeUtils.createAttribute(attr, usage)
+  for (const Type of [Uint16Array, Uint32Array]) {
+    const src = new Type(262151).fill(23)
+    const view = src.subarray(1, src.length - 1)
+    view.fill(17)
+    const attr = new T.BufferAttribute(view, 1)
+    make(attr)
+    make(attr)
+    const b = backend.get(attr).buffer
+    assert(!b.open)
+    assert.equal(b.desc.usage, 28)
+    assert.deepEqual(new Type(b.bytes, 0, view.length), view)
+    assert.equal(new Uint8Array(b.bytes).at(-1), 0)
+    make(attr, 28 | flags.STORAGE)
+    make(attr, 32)
+  }
+  assert.equal(made.length, 2)
+  assert.equal(normal.length, 4)
+  make(new T.Uint16BufferAttribute([1, 2, 3], 1))
+  make(new T.Uint8BufferAttribute(new Uint8Array(525000), 1))
+  fail = true
+  const large = new T.BufferAttribute(new Uint32Array(150000), 1)
+  make(large)
+  assert.equal(destroyed, 1)
+  assert.equal(normal.length, 7)
+  assert.equal(backend.get(large).buffer, undefined)
+  fail = false
+  make(large)
+  assert.equal(made.length, 4)
+  assert.equal(backend.get(large).buffer, made.at(-1))
 })
