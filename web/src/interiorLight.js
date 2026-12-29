@@ -139,7 +139,7 @@ export function gunPorts(lids) {
   const stations = []
   for (const [tier, length] of [
     ['LGD', 15],
-    ['MGD', 14],
+    ['MGD', 15],
     ['UGD', 15],
   ]) {
     const row = lids.filter((l) => l.t === tier && l.h[2] < 0).sort((a, b) => a.h[0] - b.h[0])
@@ -194,9 +194,11 @@ export function interiorLight(
         // drops away from the open companionways, including the beam faces.
         const well = min(p.x.add(8.2).abs(), min(p.x.sub(5.6).abs(), p.x.sub(13.9).abs()))
         const hatch = smoothstep(3.43, 0.66, well).mul(smoothstep(3.3, 0.64, p.z.abs()))
+        const upperTier = step(5.1, level)
+        const middle = step(2.9, level).mul(upperTier.oneMinus())
         const battery = smoothstep(0.36, 0.71, level)
           .mul(smoothstep(-21, -17, p.x))
-          .mul(smoothstep(24, 20, p.x))
+          .mul(smoothstep(24, 20, p.x).max(middle.mul(smoothstep(26.2, 24.65, p.x))))
           .mul(smoothstep(7.22, 6.84, level))
         const overhead = smoothstep(6.48, 6.98, level)
           .mul(smoothstep(7.48, 7.27, level))
@@ -213,11 +215,9 @@ export function interiorLight(
           .mul(n.y.mul(0.59).add(0.48).max(0.08))
         // Light entering the open battery, clipped to the nearest port. The
         // response of the iron uses the same aperture from the reflected ray.
-        const upperTier = step(5.1, level)
-        const middle = step(2.9, level).mul(upperTier.oneMinus())
         const pitch = p.x.add(24.2).sub(middle.mul(1.7)).div(3.4)
-        const bay = pitch.add(0.5).floor().clamp(0, middle.negate().add(14))
-        const station = bay.add(middle.mul(15)).add(upperTier.mul(29))
+        const bay = pitch.add(0.5).floor().clamp(0, 14)
+        const station = bay.add(middle.mul(15)).add(upperTier.mul(30))
         const port = apertures.element(int(station))
         const reach = port.z.sub(p.z.abs())
         const toPort = vec3(port.x.sub(p.x), port.y.sub(p.y), p.z.sign().mul(reach.sub(0.32)))
@@ -309,23 +309,18 @@ export function interiorLight(
             const pt = eye.sub(view.mul(span.mul(float(i).add(0.5))))
             const across = pt.z.mul(side)
             const projected = pt.x.add(float(6.5).sub(across).mul(slope.x))
-            const index = projected
-              .add(24.2)
-              .sub(mid.mul(1.7))
-              .div(3.4)
-              .add(0.5)
-              .floor()
-              .clamp(0, mid.negate().add(14))
-            const gate = apertures.element(int(index.add(mid.mul(15)).add(top.mul(29))))
+            const index = projected.add(24.2).sub(mid.mul(1.7)).div(3.4).add(0.5).floor().clamp(0, 14)
+            const gate = apertures.element(int(index.add(mid.mul(15)).add(top.mul(30))))
             const depth = gate.z.sub(across)
             const projectedPort = pt.xy.add(slope.mul(depth)).sub(gate.xy)
             const d = projectedPort.abs()
-            // The projecting muzzle screens the centre of the opening.
+            // The bow shutters have no projecting muzzle.
+            const unarmed = mid.mul(step(13.5, index))
             const clearance = projectedPort.add(vec2(0, 0.035)).length()
             haze.addAssign(
               smoothstep(0.51, 0.32, d.x)
                 .mul(smoothstep(0.4, 0.29, d.y))
-                .mul(smoothstep(0.136, 0.245, clearance))
+                .mul(smoothstep(0.136, 0.245, clearance).max(unarmed))
                 // The sill shadows the bottom of the opening on the inboard face.
                 .mul(smoothstep(-0.07, 0.15, projectedPort.y).mul(0.91).add(0.09))
                 .mul(smoothstep(0.08, 0.42, depth))

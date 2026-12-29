@@ -2,6 +2,7 @@ import { broadside } from './broadside.js'
 import { transom } from './transom.js'
 import * as T from 'three/webgpu'
 import { workshop } from './battery.js'
+import { ladder, shroudBanks } from './shrouds.js'
 import { channels } from './channels.js'
 const V = (...v) => new T.Vector3(...v),
   Y = V(0, 1, 0),
@@ -14,32 +15,11 @@ const tar = [0.016, 0.014, 0.012],
   flax = [0.318, 0.224, 0.124]
 const PI = Math.PI,
   TAU = 2 * PI
-// The rig master exports each ratline in two halves with the slack
-// sampled at the centre. Reuse the strip shader's pinned parabola and
-// keep the ends on the actual shrouds after the channel adjustments.
-export function ratlines(f, emit) {
-  const skip = new Set(),
-    stays = []
+// Identify both halves of every original rung before replacing them
+// with measured runs. Keep the deadeyes, staves and standing rig intact.
+export function ratlines(f, emit, banks = shroudBanks(f)) {
+  const skip = new Set()
   const read = (i) => V().fromArray(f, i)
-  for (let i = 0; i < f.length; i += 12) {
-    if (f[i + 10] !== 1 || f[i + 5] - f[i + 1] < 9) continue
-    const a = read(i),
-      d = read(i + 4).sub(a)
-    stays.push({ a, d, r: f[i + 3] })
-  }
-  const tie = (p) => {
-    for (const { a, d, r } of stays) {
-      const t = (p.y - a.y) / d.y
-      if (t < 0 || t > 1 || Math.abs(a.x + t * d.x - p.x) > 0.002 || Math.abs(a.z + t * d.z - p.z) > 0.002)
-        continue
-      if (p.y < 20) {
-        const offset = d.clone().setLength(0.022)
-        emit(p.clone().sub(offset), p.clone().add(offset), r + 0.014 * Math.min(1, (20 - p.y) / 5), 0, 1)
-      }
-      return
-    }
-  }
-  let last
   for (let i = 0; i + 24 <= f.length; i += 12) {
     const r = f[i + 3]
     if (
@@ -65,14 +45,11 @@ export function ratlines(f, emit) {
       Math.abs(mid.z - (a.z + b.z) / 2) > 0.001
     )
       continue
-    if (!last?.equals(a)) tie(a)
-    tie(b)
-    last = b
-    emit(a, b, r, Math.min(0.076, drop / a.distanceTo(b)), a.y < 16 ? 4 : 2)
     skip.add(i / 12)
     skip.add(i / 12 + 1)
     i += 12
   }
+  for (const bank of banks.values()) ladder(bank, emit)
   return skip
 }
 

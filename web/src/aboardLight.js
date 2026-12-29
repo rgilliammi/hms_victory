@@ -1,6 +1,7 @@
 import { transport } from './transport.js'
 import { fittedLamp } from './cockpitDesk.js'
 import { finishes, stock } from './finishes.js'
+import kelvinURL from '/ship/kelvin.bin?url'
 import { condition, readKelvin } from './kelvin.js'
 import { SternTrack } from './wake.js'
 import { riseRange, turnRange } from './pantry.js'
@@ -423,7 +424,7 @@ export function loadLighting(pool) {
     packed(shadeURL),
     packed(fieldURL),
     transport(T),
-    readKelvin(),
+    readKelvin(kelvinURL),
   ])
 }
 export function surfaces(scene, J, bones, sd, [map, occ, bytes, lighting, tow], breadth) {
@@ -591,6 +592,35 @@ export function surfaces(scene, J, bones, sd, [map, occ, bytes, lighting, tow], 
       if (id.startsWith('sail/')) return make({ CANVAS: 1 }, { slot: { value: s.b } })
       return mat
     },
+    block: new T.ShaderMaterial({
+      uniforms,
+      vertexShader:
+        rigging +
+        `
+      attribute vec4 bQ,bP;
+      attribute float bC;
+      varying vec3 N,V;
+      vec3 turn(vec3 v){
+        vec3 r=v+2.*cross(bQ.xyz,cross(bQ.xyz,v)+bQ.w*v);
+        return mat3(yards[int(mod(bC,32.))])*r;
+      }
+      void main(){
+        V=position;
+        N=turn(normal);
+        gl_Position=projectionMatrix*viewMatrix*vec4(place(bP.xyz,bC)+turn(position)*bP.w,1.);
+      }`,
+      fragmentShader: `
+      varying vec3 N,V;
+      uniform float day,photoGain;uniform vec3 sun;
+      void main(){
+        vec3 n=normalize(N);
+        float grain=.94+.06*sin(43.*V.y+21.*V.x);
+        float strop=1.-smoothstep(.06,.09,abs(V.z));
+        vec3 wood=mix(vec3(.224,.096,.031)*grain,vec3(.028,.021,.014),strop);
+        gl_FragColor=vec4(wood*(.26+.74*day)*(.47+.56*max(0.,dot(n,sun))+.16*n.y)*photoGain,1.);
+        #include <colorspace_fragment>
+      }`,
+    }),
     rope: new T.ShaderMaterial({
       uniforms,
       side: T.DoubleSide,
@@ -613,7 +643,7 @@ export function surfaces(scene, J, bones, sd, [map, occ, bytes, lighting, tow], 
          :(t*length(b-a)/max(.02,3.45*A.w)+position.y*.52);
        p+=(b-a)/max(.0001,length(b-a))*(position.x-.5)*A.w;
        p+=side*position.y*max(A.w,.00048*distance(cameraPosition,p));
-       shade=dye==1.||dye==6.?vec3(.04,.027,.015):vec3(.32,.213,.116);
+       shade=dye==1.||dye==6.?vec3(.04,.027,.015):dye==4.?vec3(.17,.125,.075):vec3(.32,.213,.116);
        if(dye< -3.){
           vec4 f=textureLod(field,(p.xzy+vec3(33.,8.,7.))/vec3(64.,16.,20.),0.);
           f*=f;

@@ -1,3 +1,4 @@
+import { firefox } from './texels.js'
 import * as T from 'three/webgpu'
 
 // Share each historical scan across all its uses. Keep a small preview on
@@ -13,6 +14,38 @@ function printing(t) {
   t.colorSpace = T.SRGBColorSpace
   t.anisotropy = 12
   return t
+}
+async function readPage(name) {
+  const url = 'history/' + name + '.jpg'
+  // Chromium can synchronously decode a large HTML image again when
+  // calling copyExternalImageToTexture. Keep the decoded bitmap through
+  // upload, then close its CPU storage when the reader leaves the room.
+  // The WebGPU renderer does the Y flip on the copy, just as for a preview.
+  // Firefox already holds the decoded image. Its Blob path can instead
+  // stall a frame on the first visit to the cabin (qa/first-sail.mjs).
+  if (!firefox && typeof createImageBitmap === 'function') {
+    const response = await fetch(url)
+    if (!response.ok) throw Error('Missing scan ' + name)
+    const image = await createImageBitmap(await response.blob()).catch(() => null)
+    if (image) {
+      const t = new T.Texture(image)
+      t.name = url
+      t.needsUpdate = true
+      t.addEventListener('dispose', () => image.close())
+      return t
+    }
+  }
+  const t = await loader.loadAsync(url)
+  t.name = url
+  // Loading the file can finish before decoding the full-size pixels.
+  // Keep the preview bound until the browser can hand them to WebGPU.
+  try {
+    await t.image.decode?.()
+    return t
+  } catch (error) {
+    t.dispose()
+    throw error
+  }
 }
 export function facsimile(name) {
   if (library.has(name)) return library.get(name)
@@ -36,7 +69,7 @@ export function facsimile(name) {
       until = now + 1800
       if (large || pending || now < retry) return
       pending = true
-      loader.loadAsync('history/' + name + '.jpg').then(
+      readPage(name).then(
         (t) => {
           pending = false
           // The reader can leave the room or turn again during the request.

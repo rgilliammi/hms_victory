@@ -1,3 +1,4 @@
+import { textureContext } from './texels.js'
 // Temporary sightseeing platforms outside both middle-deck entry ports.
 // One vertex-colour batch per viewer. Coordinates match Walker.at.
 export function gangways(T, parent, portable = false, timber) {
@@ -93,7 +94,7 @@ function grainMap(T) {
   const grain = document.createElement('canvas')
   grain.width = 512
   grain.height = 256
-  const ctx = grain.getContext('2d')
+  const ctx = textureContext(grain)
   ctx.fillStyle = '#e3d9ce'
   ctx.fillRect(0, 0, 512, 256)
   // Periodic fibres along the long axis. Keep mobile texture allocation small.

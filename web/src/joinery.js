@@ -1,3 +1,5 @@
+import { leadFromHawse } from './hawse.js'
+import { wheelRadius } from './helmLayout.js'
 import { leafCenter, leafWidth } from './cabinFit.js'
 import * as T from 'three/webgpu'
 import { workshop } from './battery.js'
@@ -19,17 +21,13 @@ export function wheelRims(wheel, M, J, body, deckY) {
     cabin = workshop()
   const brass = (g) => wheelShop.part('metal', g, amber, 0.24, 0.74, 0.82)
   const xring = (x, r, t) => brass(new T.TorusGeometry(r, t, 8, 72).rotateY(Math.PI / 2).translate(x, 0, 0))
-  // Replace the two concentric polygonal hoops of the master with one
-  // turned wooden rim per wheel. Keep the wheel node and its pivot intact.
+  // Keep the original axle. Replace both the original hoops and the
+  // rough spokes: their tips once projected beyond the new handgrips.
+  const radial = wheelRadius / 1.028
   for (const mesh of wheel.getObjectByName('Wheel').children) {
     const g = mesh.geometry
-    const hoops = components(g).filter(
-      (b) =>
-        b.faces.length === 512 &&
-        Math.abs(Math.abs(b.mid[0] - J.wheel[0]) - 0.42) < 0.003 &&
-        [1.06, 1.67].some((d) => Math.abs(b.size[1] - d) < 0.003)
-    )
-    replaceParts(g, hoops, () => true)
+    const old = components(g).filter((b) => Math.abs(Math.abs(b.mid[0] - J.wheel[0]) - 0.42) < 0.003)
+    replaceParts(g, old, () => true)
   }
   const rim = [
     [0.708, -0.049],
@@ -54,7 +52,7 @@ export function wheelRims(wheel, M, J, body, deckY) {
     wheelShop.part(
       'wood',
       new T.LatheGeometry(
-        rimProfile.map(([r, h]) => new T.Vector2(r, h)),
+        rimProfile.map(([r, h]) => new T.Vector2(r * radial, h)),
         80
       )
         .rotateZ(-Math.PI / 2)
@@ -86,7 +84,11 @@ export function wheelRims(wheel, M, J, body, deckY) {
       brass(
         new T.SphereGeometry(0.0075, 8, 5).translate(s * 0.716, 0.133 * Math.sin(a), -0.133 * Math.cos(a))
       )
-      const turn = (g) => g.rotateX(a - Math.PI / 2).translate(x, 0, 0)
+      const turn = (g) =>
+        g
+          .scale(1, radial, 1)
+          .rotateX(a - Math.PI / 2)
+          .translate(x, 0, 0)
       const profile = [
         [0.128, 0.055],
         [0.186, 0.048],
@@ -125,7 +127,7 @@ export function wheelRims(wheel, M, J, body, deckY) {
       const { position, color } = grip.attributes
       for (let k = 0; k < position.count; k++) {
         const reach = position.getY(k) * Math.sin(a) - position.getZ(k) * Math.cos(a)
-        const wear = T.MathUtils.smoothstep(reach, 0.9, 1.02) * (0.22 + 0.07 * Math.sin(i * 7.5 + s))
+        const wear = T.MathUtils.smoothstep(reach / radial, 0.9, 1.02) * (0.22 + 0.07 * Math.sin(i * 7.5 + s))
         color.setXYZ(k, color.getX(k) + wear * 0.55, color.getY(k) + wear * 0.52, color.getZ(k) + wear * 0.28)
       }
       for (const h of [0.211, 0.69, 0.853])
@@ -144,7 +146,7 @@ export function wheelRims(wheel, M, J, body, deckY) {
       brass(
         new T.SphereGeometry(0.012, 10, 6)
           .scale(0.45, 1, 1)
-          .translate(x + s * 0.053, 0.78 * Math.sin(a), -0.78 * Math.cos(a))
+          .translate(x + s * 0.053, 0.78 * radial * Math.sin(a), -0.78 * radial * Math.cos(a))
       )
     }
   }
@@ -244,6 +246,7 @@ export function layCable(F, body, M) {
     const lead = runs.find((r) => Math.abs(r.at(-1).x - 9) < 0.01 && Math.sign(r.at(-1).z) === side)
     const coil = runs.find((r) => r[0].x > 11 && r[0].x < 12 && Math.sign(r[0].z) === side)
     if (!lead || !coil) throw Error('Missing forward cable tier')
+    leadFromHawse(lead, side)
     // The original spline crossed the forward bitt instead of bearing on
     // its crown. Carry the full 196 mm cable over that rail and lead it
     // below the after rail, just outside the two upright timbers.

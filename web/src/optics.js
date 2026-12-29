@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { opticalBounds } from './glassBounds.js'
 import { swing, lampReturn } from './hanging.js'
 import {
   uniform,
@@ -101,17 +102,11 @@ export function optics({ body, node, M, cutMask, U, time, suspended, field }) {
     for (const group of zones.values()) {
       const g = mergeGeometries(group)
       g.computeBoundingBox()
-      const box = g.boundingBox.clone().expandByScalar(0.24)
       const o = new T.Mesh(g, mat)
-      o.name = 'Fixed ' + (order === 3 ? 'glass' : order === 4 ? 'flames' : 'liquid')
-      o.userData.opticalBounds = {
-        // A single visible batch triggers a full-resolution refraction copy.
-        // Retain the individual panes' bounds across the static merge.
-        panes: order === 3 ? group.map((piece) => piece.boundingBox.clone().expandByScalar(0.02)) : null,
-        box,
-        center: box.getCenter(new T.Vector3()),
-        extent: box.getSize(new T.Vector3()).multiplyScalar(0.5),
-      }
+      o.name =
+        'Fixed ' +
+        (order === 3 ? 'glass' : order === 4 ? 'flames' : mat.name === 'Drink' ? 'liquid' : 'fittings')
+      o.userData.opticalBounds = opticalBounds(g, group, order === 3)
       if (order === 3) refractors.push({ object: o, boxes: o.userData.opticalBounds.panes })
       o.userData.decorative = true
       o.renderOrder = order

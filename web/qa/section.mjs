@@ -177,7 +177,10 @@ export async function section({ zone, surround }) {
     if (!classes.includes(name)) classes.push(name)
     const id = classes.indexOf(name)
     const mat = local.clone().multiply(o.matrixWorld)
-    const end = Math.min(g.drawRange.start + g.drawRange.count, g.index?.count ?? a.position.count)
+    // The live camera may have trimmed the first and last pieces of
+    // a transparent batch. A section needs the full unmodified stream.
+    const range = o.userData.opticalBounds ? { start: 0, count: Infinity } : g.drawRange
+    const end = Math.min(range.start + range.count, g.index?.count ?? a.position.count)
     const ids = [0, 0, 0]
     const full = zone === 'hold' && o.userData.stowage
     for (let j = 0; j < (full ? full.length / 16 : o.isInstancedMesh ? o.count : 1); j++) {
@@ -186,7 +189,7 @@ export async function section({ zone, surround }) {
         else o.getMatrixAt(j, m)
         m.premultiply(mat)
       } else m.copy(mat)
-      for (let t = g.drawRange.start; t + 2 < end; t += 3) {
+      for (let t = range.start; t + 2 < end; t += 3) {
         for (let k = 0; k < 3; k++) {
           ids[k] = g.index ? g.index.getX(t + k) : t + k
           vertices[k].fromBufferAttribute(a.position, ids[k]).applyMatrix4(m)

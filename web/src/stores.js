@@ -1,5 +1,6 @@
+import { BALLAST } from './hold.js'
 import * as T from 'three/webgpu'
-import { clearanceAt } from './trim.js'
+import { clearanceAt, fitBearer } from './trim.js'
 import { components } from './components.js'
 import { workshop } from './battery.js'
 
@@ -185,7 +186,7 @@ function cooperage(r, l, far = false) {
 
 // Locate the heads of the original casks on the stowage grid. The centres
 // carry small random offsets from Blender, so recover these from the mesh.
-export function stores(group, M, body) {
+export function stores(group, M, body, hold) {
   const wood = group.children.find((o) => o.material === M.wood)
   const metal = group.children.find((o) => o.material === M.metal)
   if (!wood || !metal) return []
@@ -300,41 +301,7 @@ export function stores(group, M, body) {
       -6.142 - 0.128 * T.MathUtils.smoothstep(Math.abs(z), 0.28, 0.558) + 0.013 * Math.sin(5 * x + 6 * z)
     for (const i of unique) pos.setY(i, level(pos.getX(i), pos.getZ(i)))
     pos.needsUpdate = true
-    // Rounded flint and darker chips along the foot of each tier.
-    const chip = workshop()
-    chip.part('paint', new T.IcosahedronGeometry(1, 0), [0.127, 0.111, 0.092], 0.96, 0, 0.029)
-    const geo = chip.finish()[0][1],
-      piles = [],
-      color = []
-    let seed = 1805
-    const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
-    for (const s of [-1, 1])
-      for (let j = 0; j < 6; j++)
-        for (let x = -18.53; x < 12.94; x += 0.09) {
-          const z = s * (0.391 + j * 0.074 + 0.046 * rand()),
-            a = x + 0.052 * rand()
-          if (
-            (a > -10.1 && a < -7.25) ||
-            (a > -4.65 && a < -1.6) ||
-            clearanceAt(a, -6.32) < Math.abs(z) + 0.29
-          )
-            continue
-          const r = 0.016 + 0.031 * rand(),
-            v = 0.012 + 0.017 * rand()
-          const m = new T.Matrix4()
-            .makeRotationY(rand() * 6.28)
-            .scale(new T.Vector3(r, v, 0.019 + rand() * 0.027))
-          piles.push(m.setPosition(a, level(a, z) - 0.006, z))
-          color.push(0.017, 0.038 + 0.114 * rand())
-        }
-    const gravel = new T.InstancedMesh(geo, M.paintI, piles.length)
-    geo.setAttribute('iLight', new T.InstancedBufferAttribute(new Float32Array(color), 2))
-    piles.forEach((p, i) => gravel.setMatrixAt(i, p))
-    gravel.receiveShadow = true
-    gravel.name = 'Ballast'
-    gravel.userData.shingle = true
-    gravel.computeBoundingSphere()
-    body.add(gravel)
+    hold.add((group) => gravelBed(group, M, level), BALLAST)
   }
   const levelsY = [-5.65, -4.63, -3.728]
   for (const [k, bin] of bins.entries()) {
@@ -381,7 +348,7 @@ export function stores(group, M, body) {
       for (const sign of [-1, 1]) {
         const X = x + sign * a
         const height = [0.172, 0.112, 0.096][k]
-        supports.box(
+        const bearer = supports.box(
           X,
           y - height / 2,
           (side * (hi + lo)) / 2,
@@ -393,6 +360,7 @@ export function stores(group, M, body) {
           'wood',
           0.016
         )
+        if (!k) fitBearer(bearer)
         for (const z of zs)
           for (const s of [-1, 1]) {
             supports.box(
@@ -438,10 +406,51 @@ export function stores(group, M, body) {
   }
   for (const [type, geo] of supports.finish()) {
     const mesh = new T.Mesh(geo, M[type])
+    mesh.name = 'Cask bearers'
     mesh.castShadow = mesh.receiveShadow = true
     body.add(mesh)
   }
 
+  for (const bin of bins) if (bin.size > 20) for (const { center } of bin.values()) hold.seats.push(center)
+  hold.add((group) => loadCasks(group, M, bins))
+  return bins.map((b) => b.size)
+}
+
+function gravelBed(body, M, level) {
+  // Rounded flint and darker chips along the foot of each tier.
+  const chip = workshop()
+  chip.part('paint', new T.IcosahedronGeometry(1, 0), [0.127, 0.111, 0.092], 0.96, 0, 0.029)
+  const geo = chip.finish()[0][1],
+    piles = [],
+    color = []
+  let seed = 1805
+  const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
+  for (const s of [-1, 1])
+    for (let j = 0; j < 6; j++)
+      for (let x = -18.53; x < 12.94; x += 0.09) {
+        const z = s * (0.391 + j * 0.074 + 0.046 * rand()),
+          a = x + 0.052 * rand()
+        if ((a > -10.1 && a < -7.25) || (a > -4.65 && a < -1.6) || clearanceAt(a, -6.32) < Math.abs(z) + 0.29)
+          continue
+        const r = 0.016 + 0.031 * rand(),
+          v = 0.012 + 0.017 * rand()
+        const m = new T.Matrix4()
+          .makeRotationY(rand() * 6.28)
+          .scale(new T.Vector3(r, v, 0.019 + rand() * 0.027))
+        piles.push(m.setPosition(a, level(a, z) - 0.006, z))
+        color.push(0.017, 0.038 + 0.114 * rand())
+      }
+  const gravel = new T.InstancedMesh(geo, M.paintI, piles.length)
+  geo.setAttribute('iLight', new T.InstancedBufferAttribute(new Float32Array(color), 2))
+  piles.forEach((p, i) => gravel.setMatrixAt(i, p))
+  gravel.receiveShadow = true
+  gravel.name = 'Ballast'
+  gravel.userData.shingle = true
+  gravel.computeBoundingSphere()
+  body.add(gravel)
+}
+
+function loadCasks(body, M, bins) {
   bins.forEach((bin, k) => {
     const entries = [...bin.values()]
     const streams = []
@@ -504,5 +513,4 @@ export function stores(group, M, body) {
         body.add(mesh)
       }
   })
-  return bins.map((b) => b.size)
 }

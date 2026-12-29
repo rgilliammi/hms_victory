@@ -49,6 +49,39 @@ test('occluders retain exact large faces and cannot introduce a cap over an open
   }
   assert.equal(cells[3].depth, undefined)
 })
+test('Dense and interleaved builds choose exactly the same occluders near the area threshold', () => {
+  const { cells } = setup()
+  for (const [j, cell] of cells.entries()) {
+    const data = [],
+      padded = [],
+      indices = []
+    for (let k = 0; k < 400; k++) {
+      const t = k * 0.31,
+        w = (k % 2 ? 1 : -1) * (0.006 + ((k % 5) - 2) * 1e-6)
+      for (const p of [
+        [t, j, 0],
+        [t + 1, j, 0],
+        [t, j + w, 0],
+      ]) {
+        data.push(...p)
+        padded.push(k, ...p)
+      }
+      indices.push(3 * k, 3 * k + 1, 3 * k + 2)
+    }
+    cell.geo.setAttribute('position', new T.Float32BufferAttribute(data, 3))
+    cell.geo.setIndex(indices)
+    const b = new T.InterleavedBuffer(new Float32Array(padded), 4)
+    cell.low = new T.BufferGeometry()
+      .setAttribute('position', new T.InterleavedBufferAttribute(b, 3, 1))
+      .setIndex(indices)
+  }
+  earlyDepth(cells, empty, {})
+  for (const { depth } of cells) {
+    assert.ok(depth.near.index.count > 320 && depth.near.index.count < 1050)
+    assert.deepEqual(depth.near.index.array, depth.far.index.array)
+  }
+})
+
 test('batching permits no stale triangles after a cut, mask change or partial re-upload', () => {
   const { cells, body } = setup()
   earlyDepth(cells, empty, {})
@@ -86,4 +119,43 @@ test('batching permits no stale triangles after a cut, mask change or partial re
   assert.equal(batch.geometry.drawRange.count, 15)
   step(false, 2)
   assert.ok(!batch.visible && !depth.visible)
+})
+
+test('Opening batches upload only far indices and release them on the first larger draw', () => {
+  const { body, cells } = setup()
+  for (const c of cells) {
+    c.low = new T.BufferGeometry().setAttribute('position', c.geo.attributes.position)
+    c.low.setIndex([...c.geo.index.array.slice(0, 3)])
+    c.mesh.geometry = c.low
+  }
+  const report = {}
+  const submit = batchSectors(cells, report)
+  const batch = body.getObjectByName('Sector batch')
+  submit(false, true, true)
+  assert(batch.visible)
+  const first = batch.geometry.index
+  assert.equal(first.count, 12)
+  assert.deepEqual(
+    [...first.array],
+    cells.flatMap((c) => [...c.low.index.array])
+  )
+  let released = 0
+  first.addEventListener('dispose', () => released++)
+  for (const level of ['geo', 'low', 'geo']) {
+    for (let i = 0; i < 3; i++) {
+      for (const c of cells) {
+        c.mesh.geometry = c[level]
+        c.mesh.layers.set(0)
+      }
+      submit(false)
+      assert.equal(batch.visible, i === 2)
+    }
+    const g = batch.geometry
+    assert.deepEqual(
+      [...g.index.array.slice(0, g.drawRange.count)],
+      cells.flatMap((c) => [...c[level].index.array])
+    )
+    assert.equal(g.index.count, 24)
+    assert.equal(released, 1)
+  }
 })

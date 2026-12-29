@@ -1,8 +1,88 @@
 // Local production smoke test. The browser only visits the ephemeral loopback server.
 import { strict as assert } from 'node:assert'
-import { checkFrame } from './frame.mjs'
+import { crossings } from './crossings.mjs'
+import { checkPlanking } from './planking-fit.mjs'
+import { checkBow } from './bow-fit.mjs'
+import { checkBraces } from './brace-fit.mjs'
+import { checkHeads, checkHelm } from './fit-clearance.mjs'
+import { inspectBilge } from './inner-envelope.mjs'
+import { checkFrame, readTiles } from './frame.mjs'
 import { preview } from 'vite'
 import { chromium } from 'playwright-core'
+
+// A single shared material program must not also share the first page's
+// texture. Observe the actual sampled resources on the drawing path.
+// Three's JS material properties alone cannot reveal a stale bind group.
+async function checkPrinting(view) {
+  const a = window.victory
+  const [x, y, z] = a.views[view].bd
+  const book = a.ship.desk.props.find((p) => p.turn && p.home.distanceToSquared({ x, y, z }) < 0.6 ** 2)
+  if (!book) throw Error('Missing volume in ' + view)
+  const leaves = []
+  book.group.traverse((o) => {
+    if (o.material?.userData.print) leaves.push(o)
+  })
+  if (leaves.length !== 2) throw Error('Missing book leaves')
+  const backend = a.renderer.backend,
+    draw = backend.draw
+  const seen = new Set()
+  backend.draw = function (ro, ...args) {
+    const { object, material } = ro
+    if (leaves.includes(object) && material === object.material) {
+      const { map, userData } = material
+      if (map?.image?.width && map.name === 'history/' + userData.print + '.jpg') {
+        const samples = ro
+          .getBindings()
+          .flatMap((g) => g.bindings)
+          .filter((b) => b.isSampledTexture)
+        if (samples.some((b) => b.texture === map)) seen.add(userData.print)
+      }
+    }
+    return draw.call(this, ro, ...args)
+  }
+  try {
+    a.go(view)
+    for (let spread = 0; spread < 3; spread++) {
+      const [left, right] = leaves.map((l) => l.material.userData.print)
+      if (right !== left + 1 || seen.has(left)) throw Error('Unexpected book spread ' + [left, right])
+      const end = performance.now() + 15000
+      while (!seen.has(left) || !seen.has(right)) {
+        if (performance.now() > end)
+          throw Error('Drawing the wrong page for spread ' + [left, right] + ' after ' + [...seen])
+        await new Promise(requestAnimationFrame)
+      }
+      book.turn()
+    }
+  } finally {
+    backend.draw = draw
+  }
+  return [...seen].sort((a, b) => a - b)
+}
+
+// A stop can land safely on open deck yet face away from a fitting that has
+// moved. Compare the live camera with the drawn card, not the stop's numbers.
+async function checkCompassStop(view) {
+  const a = window.victory
+  document.activeElement?.blur()
+  a.go(view)
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+  const [x, , z] = a.views[view].bd
+  const { p } = a.fp
+  const v = p.clone()
+  const seen = a.ship.weather.cards.map((card) => {
+    card.getWorldPosition(v)
+    const distance = v.distanceTo(a.camera.position)
+    // Projection alone mirrors a point behind the visitor into the frame.
+    const ahead = -v.applyMatrix4(a.camera.matrixWorldInverse).z
+    v.applyMatrix4(a.camera.projectionMatrix)
+    return { distance, ahead, x: v.x, y: v.y }
+  })
+  const visible = seen.filter(
+    (c) => c.ahead > 0 && Math.abs(c.x) < 0.8 && Math.abs(c.y) < 0.8 && c.distance < 1.4
+  )
+  if (Math.hypot(p.x - x, p.z - z) > 0.05 || !visible.length)
+    throw Error('No compass at ' + view + ' ' + JSON.stringify({ x: p.x, z: p.z, seen }))
+}
 
 // At maximum slosh, sample the actual liquid rings against the descending
 // (inside) part of each turned glass profile. Reserve 1.1% for hand-worked
@@ -11,8 +91,28 @@ function checkVessels() {
   const { body, lightwork } = window.victory.ship
   const vessels = lightwork.vesselProfiles.filter((v) => v.type === 'decanter' || v.type === 'goblet')
   const checked = new Set()
+  let glass = 0
+  const v = body.position.clone()
   body.traverse((o) => {
     const { vat, position: p } = o.geometry?.attributes ?? {}
+    // A whole batch may cover both positions of a moved lantern yet
+    // its own window can still vanish or miss its refraction copy.
+    const region = o.userData.opticalBounds
+    if (region) {
+      const ids = o.geometry.index?.array
+      const { panes, ends } = region
+      if (o.name === 'Fixed glass') glass += panes.length
+      if (ends.length !== panes.length || ends.at(-1) !== (ids?.length ?? p.count))
+        throw Error('Incomplete optics')
+      for (let i = 0, j = 0; i < panes.length; i++) {
+        if (ends[i] % 3 || ends[i] <= j) throw Error('Split optical triangle')
+        for (; j < ends[i]; j++) {
+          v.fromBufferAttribute(p, ids ? ids[j] : j)
+          if (!panes[i].containsPoint(v) || !region.box.containsPoint(v))
+            throw Error(o.name + ' has stale bounds at ' + v.toArray())
+        }
+      }
+    }
     if (!vat) return
     for (let i = 0; i < p.count; i++) {
       const x = vat.getX(i),
@@ -42,22 +142,24 @@ function checkVessels() {
       }
     }
   })
+  if (glass < 52) throw Error('Missing static glass bounds')
   if (!vessels.length || checked.size !== vessels.length) throw Error('Missing drink geometry')
   return checked.size
 }
 
 // Chrome accepts these all-literal calls, but Firefox can reject their abstract
-// float results in the cloud and wake compute passes. Check emitted WGSL since
+// float results even outside compute (e.g. breaker vertices). Check emitted WGSL since
 // Three can inline even a TSL float() node. Run only in the smoke browser.
-function checkComputeLiterals() {
+function checkShaderLiterals() {
   const create = GPUDevice.prototype.createShaderModule
   GPUDevice.prototype.createShaderModule = function (descriptor) {
     const code = descriptor.code
-    if (code.includes('@compute')) {
+    const stage = code.match(/@(compute|vertex|fragment)\b/)?.[1]
+    if (stage) {
       for (const [call, args] of code.matchAll(/\bsmoothstep\(([^()]{1,120})\)/g)) {
         const values = args.split(',')
         if (values.length === 3 && values.every((value) => Number.isFinite(Number(value)))) {
-          console.error('Check WGSL abstract floats in compute shader', call)
+          console.error('Check WGSL abstract floats in ' + stage + ' shader', call)
         }
       }
       if (/\bsmoothstep\(\s*26\.0,\s*29\.0,\s*abs\(\s*-24\.0\s*\)/.test(code)) {
@@ -89,6 +191,35 @@ try {
       '--disable-background-networking',
     ],
   })
+  // A browser can expose WebGPU without an adapter. The desktop
+  // preloader must respect that result, including a rejected probe.
+  if (modes.includes('standard')) {
+    const noGpu = await browser.newPage()
+    try {
+      let attempts = 0
+      noGpu.on('request', (r) => {
+        if (r.url() === origin + base + 'ship/ship.glb') attempts++
+      })
+      await noGpu.addInitScript(() => {
+        Object.defineProperty(navigator, 'gpu', {
+          value: {
+            requestAdapter: async () => {
+              throw Error('Adapter unavailable')
+            },
+          },
+        })
+      })
+      await noGpu.goto(origin + base + '?render=standard')
+      await noGpu.locator('.walkFallback').waitFor()
+      assert.equal(
+        await noGpu.locator('.walkFallback').getAttribute('href'),
+        origin + base + '?render=aboard'
+      )
+      assert.equal(attempts, 0, 'Unavailable GPU requested the desktop hull')
+    } finally {
+      await noGpu.close()
+    }
+  }
   for (const mode of modes) {
     assert(['model', 'aboard', 'standard', 'squall', 'cinema', 'temporal', 'reflection'].includes(mode))
     const portable = mode === 'aboard'
@@ -97,9 +228,11 @@ try {
       hasTouch: portable,
     })
     const errors = []
-    if (!portable && mode !== 'model') await page.addInitScript(checkComputeLiterals)
+    let hulls = 0
+    if (!portable && mode !== 'model') await page.addInitScript(checkShaderLiterals)
     page.on('pageerror', (e) => errors.push(e.message))
     page.on('response', (r) => {
+      if (r.url() === origin + base + 'ship/ship.glb') hulls++
       if (r.status() >= 400) errors.push(r.status() + ' ' + r.url())
     })
     page.on('console', (msg) => {
@@ -116,7 +249,9 @@ try {
         await page.waitForFunction(
           () => {
             const s = window.aboard?.sound ?? window.victory?.snd
-            return s?.ctx?.state === 'running' && s.L.wind.g.gain.value > 0.01 && s.report && s.L.hull
+            return (
+              s?.ctx?.state === 'running' && s.L.wind.g.gain.value > 0.01 && s.report && s.L.hull && s.L.spray
+            )
           },
           undefined,
           // Software rendering can keep the first few animation frames busy
@@ -167,21 +302,10 @@ try {
             await page.locator('[data-stop="' + place + '"]').click()
             await page.waitForFunction((place) => window.aboard.nav.stop === place, place)
             // Read the actual draw buffer. DOM screenshots may only see the splash or HUD.
-            const tiles = await page.evaluate(async () => {
-              await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-              const { renderer, scene, camera } = window.aboard
-              renderer.render(scene, camera)
-              const c = document.createElement('canvas')
-              c.width = 3
-              c.height = 4
-              const ctx = c.getContext('2d')
-              ctx.imageSmoothingQuality = 'high'
-              ctx.drawImage(renderer.domElement, 0, 0, 3, 4)
-              const data = ctx.getImageData(0, 0, 3, 4).data
-              return Array.from({ length: 12 }, (_, i) =>
-                Math.round((data[4 * i] + 2 * data[4 * i + 1] + data[4 * i + 2]) / 4)
-              )
-            })
+            await page.evaluate(
+              () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            )
+            const tiles = await page.evaluate(readTiles)
             console.log(place, JSON.stringify(tiles))
             try {
               checkFrame(place, tiles)
@@ -190,8 +314,33 @@ try {
               throw error
             }
           }
+          // Same middle-deck gun as the desktop firing capture. Use the
+          // actual trigger after settling the walker's eye at the breech.
+          const fired = await page.evaluate(async () => {
+            const { game, nav, scene } = window.aboard
+            if (game.powder) throw Error('Portable smoke allocated before firing')
+            if (!game.walker.put(0.88, game.walker.p.y, 3.55)) throw Error('Middle battery blocked')
+            nav.yaw = -Math.PI / 2 + 0.084
+            nav.pitch = -0.111
+            await new Promise(requestAnimationFrame)
+            document.querySelector('#salvo').click()
+            await new Promise(requestAnimationFrame)
+            const cloud = game.powder
+            return {
+              gun: game.ship.guns.find((g) => g.rec > 0)?.name,
+              draws: scene.children.filter((o) => o.name === 'Gun smoke' && o.visible).length,
+              lit: cloud?.geometry.instanceCount > 0 && !!cloud.geometry.isInstancedBufferGeometry,
+            }
+          })
+          assert.deepEqual(fired, { gun: 'MGD_S08', draws: 1, lit: true })
           await page.locator('#systems').click()
         } else {
+          const { colorAttachments, halfFloat } = await page.evaluate(() => {
+            const { colorAttachments, halfFloat } = window.victory.metrics
+            return { colorAttachments, halfFloat }
+          })
+          assert(halfFloat)
+          assert.equal(colorAttachments, mode === 'standard' ? 1 : 3, 'unexpected scene colour targets')
           const hide = await page.locator('#b-hide').boundingBox()
           await page.locator('#b-hide').click()
           assert.deepEqual(await page.locator('#b-show').boundingBox(), hide)
@@ -211,7 +360,15 @@ try {
               fittings.shield > 4500 && fittings.lamps === 27 && fittings.bundles === 6,
               JSON.stringify(fittings)
             )
-            const centres = await page.evaluate(() => {
+            const { centres, resized } = await page.evaluate(() => {
+              const watch = new MutationObserver(() => {})
+              watch.observe(window.victory.renderer.domElement, {
+                attributes: true,
+                attributeFilter: ['width', 'height'],
+              })
+              document.querySelector('#b-hide').click()
+              document.querySelector('#b-show').click()
+              window.victory.size()
               const centre = () => window.victory.camera.projectionMatrix.elements[8]
               const samples = [centre()]
               for (const tab of document.querySelectorAll('#tabs [aria-controls]')) {
@@ -221,8 +378,11 @@ try {
                 samples.push(centre())
               }
               document.querySelector('#tabs [aria-expanded=true]')?.click()
-              return samples
+              const resized = watch.takeRecords().length
+              watch.disconnect()
+              return { centres: samples, resized }
             })
+            assert.equal(resized, 0, 'An overlay reset the display buffer')
             assert(centres.length > 3 && centres.every((x) => x === 0), 'Panel shifted the camera')
             await page.locator('[aria-controls="p-sails"]').click()
             await page.locator('#studding').check()
@@ -261,13 +421,49 @@ try {
               const aligned = cards.every(
                 (c) => Math.abs(Math.sin(c.rotation.y + a.sim.yaw + (13 * Math.PI) / 180)) < 0.02
               )
-              const g = a.ship.guns.find((g) => g.side === 1)
+              a.go('beam')
+              await step()
+              if (a.fx.powder) throw Error('Smoke allocated at idle')
+              const g = a.ship.guns.find((g) => g.side === 1 && g.deck === 'MGD')
               a.fire(g)
               const sparks = a.fx.P.some((q) => q.k === 2 && q.g > 0),
                 flash = a.fx.P.some((q) => q.heat > 0 && q.k === 0)
+              await step()
+              const cloud = a.fx.powder,
+                n = cloud?.geometry.instanceCount
+              if (!cloud?.visible || !n || n > 8) throw Error('Missing or duplicate powder volumes')
               return { night, day, aligned, sparks, flash }
             })
             assert.deepEqual(report, { night: true, day: true, aligned: true, sparks: true, flash: true })
+            await page.evaluate(checkCompassStop, 'steercompass')
+            // Use the default station and real pick ray. The grip can be
+            // correctly drawn yet unselectable under a relocated beam.
+            const start = await page.evaluate(async () => {
+              const a = window.victory
+              document.activeElement?.blur()
+              a.go('helm')
+              await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+              return { x: a.fp.p.x, z: a.fp.p.z }
+            })
+            assert(Math.abs(start.x + 17.05) < 0.02 && Math.abs(start.z - 1.33) < 0.02)
+            await page.keyboard.press('e')
+            assert(await page.evaluate(() => window.victory.fp.helm), 'No wheel pick from the helm station')
+            const dir = await page.evaluate(() => (window.victory.sim.wheel > 0.25 ? -1 : 1))
+            const key = dir > 0 ? 'd' : 'a'
+            const before = await page.evaluate(() => window.victory.ship.parts.wheel.rotation.x)
+            await page.keyboard.down(key)
+            try {
+              await page.waitForFunction(
+                ([a, d]) => d * (window.victory.ship.parts.wheel.rotation.x - a) > 0.12,
+                [before, dir]
+              )
+            } finally {
+              await page.keyboard.up(key)
+            }
+            await page.keyboard.press('e')
+            assert(!(await page.evaluate(() => window.victory.fp.helm)), 'Cannot release helm')
+            assert.deepEqual(await page.evaluate(checkPrinting, 'book'), [19, 20, 59, 60, 89, 90])
+            assert.deepEqual(await page.evaluate(checkPrinting, 'voyage'), [51, 52, 53, 54, 55, 56])
           }
 
           assert.equal(await page.locator('#lens').inputValue(), mode)
@@ -312,6 +508,13 @@ try {
           )
           // Include the port and doorway knees shortened for clearance.
           assert.equal(await page.evaluate(() => window.victory.ship.yard.stats.knees), 196)
+          const { faces, batches } = await page.evaluate(() => window.victory.ship.yard.stats.shadowPaths)
+          // Nine height bands may each end in one short batch. Prevent
+          // both a missing projection and quadratic growth of a single path.
+          assert(
+            faces >= 45000 && batches >= Math.ceil(faces / 64) && batches <= Math.ceil(faces / 64) + 8,
+            'Project the cabin furniture in bounded groups of complete triangles'
+          )
           assert.deepEqual(
             await page.evaluate(() => {
               const { canopies, headers, entryCuts } = window.victory.ship.measured.exterior.broadside
@@ -334,6 +537,15 @@ try {
             coamingsRemoved: 7,
             cabinFit: { frame: 3, telescope: 6, letters: 4, table: 3, cutlery: 50 },
           })
+        }
+        const routes = await page.evaluate(crossings, portable)
+        await checkBraces(page)
+        await checkBow(page)
+        if (!portable) {
+          await checkHeads(page, routes.roundhouses)
+          await checkHelm(page)
+          await checkPlanking(page)
+          await page.evaluate(inspectBilge)
         }
         // Exercise a complete round trip on each renderer's own loaded
         // collision data, independently of the menu's camera teleports.
@@ -414,6 +626,7 @@ try {
         await page.locator('#leavePhoto').click()
         await page.waitForFunction((t) => (window.aboard?.game.sim.t ?? window.victory.sim.t) > t, frozen)
       }
+      assert.equal(hulls, portable || mode === 'model' ? 0 : 1, 'Unexpected desktop hull transfers')
       assert.deepEqual(errors, [])
       console.log('Browser passed', mode)
     } catch (e) {

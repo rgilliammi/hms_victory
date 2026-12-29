@@ -1,3 +1,6 @@
+import { impactSpray, movePacket } from './sprayMotion.js'
+import { makePowder } from './powder.js'
+import { textureContext } from './texels.js'
 // Powder smoke, spray, shot splashes and gulls.
 import * as THREE from 'three/webgpu'
 import {
@@ -26,7 +29,7 @@ import { T } from './ship.js'
 function sprayMask() {
   const c = document.createElement('canvas')
   c.width = c.height = 128
-  const ctx = c.getContext('2d')
+  const ctx = textureContext(c)
   let seed = 1347
   const rand = () => ((seed = Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
   ctx.fillStyle = 'white'
@@ -50,7 +53,8 @@ function sprayMask() {
 }
 const MAX = 2600
 export class Fx {
-  constructor(scene, noise) {
+  constructor(scene, noise, rafts) {
+    this.rafts = rafts
     const g = new THREE.InstancedBufferGeometry()
     g.setAttribute(
       'position',
@@ -120,6 +124,7 @@ export class Fx {
     const cloud = mix(puff, spindrift, step(0.5, k))
     const sparks = mix(smoothstep(1, 0, r), beads, step(2.5, k))
     m.opacityNode = mix(cloud, sparks, step(1.5, k)).mul(al)
+    m.name = 'Spray and sparks'
     this.mesh = new THREE.Mesh(g, m)
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 5
@@ -175,7 +180,35 @@ export class Fx {
     if (this.P.length < MAX)
       this.P.push({ age: 0, seed: Math.random() * 9, k: 0, heat: 0, a: 1, g: 0, drag: 0.5, grow: 1, ...o })
   }
-  muzzle(p, d, sv, wind) {
+  // Isolate compilation from the first breaking wave and recoil. Prepare
+  // the sprites alongside the two smoke shells, against the same target
+  // and MRT layout. No new smoke, depth copy or draw at idle.
+  async primeBattery(renderer, pass) {
+    if (this.powder || this.prepared) return
+    const cloud = (this.prepared = makePowder(this.rafts))
+    const sprites = new THREE.Mesh(this.g, this.mesh.material)
+    sprites.frustumCulled = false
+    const effects = [sprites, cloud, cloud.marks]
+    const group = new THREE.Group()
+    group.add(...effects)
+    const previous = renderer.getRenderTarget(),
+      mrt = renderer.getMRT()
+    let pending
+    try {
+      for (const mesh of effects) mesh.visible = true
+      renderer.setRenderTarget(pass.renderTarget)
+      renderer.setMRT(pass.getMRT())
+      pending = renderer.compileAsync(group, pass.camera, pass.scene)
+    } finally {
+      for (const mesh of effects) mesh.visible = false
+      renderer.setRenderTarget(previous)
+      renderer.setMRT(mrt)
+      group.remove(...effects)
+    }
+    await pending
+    performance.mark('victory:powderReady')
+  }
+  muzzle(p, d, sv, wind, vent) {
     // p muzzle, d direction (world), sv ship velocity
     // Short luminous jet, incandescent grains and the slower expanding powder cloud.
     for (let i = 0; i < 13; i++) {
@@ -197,24 +230,12 @@ export class Fx {
         drag: 2.7,
       })
     }
-    for (let i = 0; i < 15; i++) {
-      const f = Math.random(),
-        v = d
-          .clone()
-          .multiplyScalar(4 + f * 30)
-          .add(new THREE.Vector3((Math.random() - 0.5) * 5, Math.random() * 2.4, (Math.random() - 0.5) * 5))
-      this.add({
-        p: p.clone().addScaledVector(d, 0.3 + f * 1.5),
-        v: v.add(sv),
-        wind,
-        size: 0.5 + Math.random() * 0.7,
-        grow: 0.74 + Math.random() * 0.65,
-        life: 9 + Math.random() * 8,
-        a: 0.72,
-        drag: 2.3,
-        rise: 0.26 + Math.random() * 0.56,
-      })
+    if (!this.powder) {
+      this.powder = this.prepared ?? makePowder(this.rafts)
+      this.prepared = null
+      this.mesh.add(this.powder, this.powder.marks)
     }
+    this.powder.shot(p, d, sv, wind, vent)
     for (let i = 0; i < 4; i++)
       this.add({
         p: p.clone().addScaledVector(d, 0.21 + i * 0.57),
@@ -279,17 +300,9 @@ export class Fx {
         breeze,
       })
   }
-  splash(p) {
-    for (let i = 0; i < 16; i++) {
-      const h = Math.random()
-      this.spray(
-        p.clone().add(new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5)),
-        new THREE.Vector3((Math.random() - 0.5) * 2.6, 6 + h * 12, (Math.random() - 0.5) * 2.6),
-        0.5 + Math.random() * 0.7,
-        1.6 + h * 1.4,
-        0.75
-      )
-    }
+  splash(p, d, breeze) {
+    this.powder?.marks.strike(p, d)
+    impactSpray(p, d, breeze, (q) => this.add(q))
   }
   update(dt, cam, ship) {
     const P = this.P
@@ -301,22 +314,11 @@ export class Fx {
         P.pop()
         continue
       }
-      const e = Math.exp(-q.drag * dt)
-      if (q.wind) {
-        q.v.x = q.wind.x + (q.v.x - q.wind.x) * e
-        q.v.z = q.wind.z + (q.v.z - q.wind.z) * e
-        q.v.y = (q.rise ?? 0) + (q.v.y - (q.rise ?? 0)) * e
-      } else {
-        q.v.x = q.v.x * e + (q.breeze?.x ?? 0) * (1 - e)
-        q.v.z = q.v.z * e + (q.breeze?.z ?? 0) * (1 - e)
-        q.v.y -= q.g * dt
-      }
-      q.p.addScaledVector(q.v, dt)
-      q.size += q.grow * dt * (q.wind ? 1 / (1 + q.age * 0.35) : 1)
+      movePacket(q, dt)
     }
     for (const q of P) q.d = q.p.distanceToSquared(cam)
     // The jet lights the freshly ejected cloud. Composite its short glow
-    // last so an end-on view cannot hide it behind 15 overlapping puffs.
+    // last so the jet remains visible head-on.
     P.sort((a, b) => Number(!!a.heat) - Number(!!b.heat) || b.d - a.d)
     P.forEach((q, i) => {
       const t = q.age / q.life
@@ -334,11 +336,15 @@ export class Fx {
         q.heat * (1 - t)
       )
     })
-    this.velocity.clearUpdateRanges()
-    if (P.length) this.velocity.addUpdateRange(0, P.length * 3)
-    this.velocity.needsUpdate = this.A.needsUpdate = this.B.needsUpdate = true
+    if (P.length)
+      for (const channel of [this.A, this.B, this.velocity]) {
+        channel.clearUpdateRanges()
+        channel.addUpdateRange(0, P.length * channel.itemSize)
+        channel.needsUpdate = true
+      }
     this.g.instanceCount = P.length
-    this.mesh.visible = P.length > 0
+    const smoke = this.powder?.advance(dt)
+    this.mesh.visible = P.length > 0 || !!smoke
     this.G.forEach((b, i) => {
       b.p += b.w * dt
       const x = ship.x + b.x + Math.cos(b.p) * b.r,

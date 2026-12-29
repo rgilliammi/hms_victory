@@ -1,4 +1,5 @@
 import { packTransport } from './probeLayout.js'
+import { binaryAsset } from './packedField.js'
 import { hangingKnee } from './framing.js'
 import { transport } from './transport.js'
 import { apertures } from './apertures.js'
@@ -50,11 +51,6 @@ export async function yardMaps(load) {
   // Extract each data map as it arrives. No full RGB copy is needed after
   // decoding. The two cabin woods use the source green channel for grain.
   const scalar = (url, mode) => load(url).then((t) => channels(T, t, mode))
-  const compressed = (url) =>
-    fetch(url).then((r) => {
-      if (!r.ok) throw Error('Missing inboard lighting')
-      return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-    })
   const [wood, detail, brush, veneer, heart, carving, rooms, bytes, volume, shadows] = await Promise.all([
     load(worn, 'boards'),
     load(sawn),
@@ -63,9 +59,9 @@ export async function yardMaps(load) {
     scalar(stock, 'green'),
     load(relief),
     transport(T),
-    fetch(probes).then((r) => r.arrayBuffer()),
-    compressed(interior),
-    compressed(occlusion),
+    binaryAsset(probes),
+    binaryAsset(interior, true),
+    binaryAsset(occlusion, true),
   ])
   if (bytes.byteLength !== 320 * 80 * 100 * 4) throw Error('Light probe grid size')
   if (volume.byteLength !== 320 * 80 * 300 * 4) throw Error('Ambient cube grid size')

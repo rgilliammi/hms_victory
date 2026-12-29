@@ -12,6 +12,12 @@ From `web`, install with `npm ci` when needed. Run `python -B qa/paths.py`, `npm
 
 Exercise both `?render=standard` and `?render=aboard` after shared changes. Check a broadside, a cabin, a gun deck and a route between decks. For rendering changes, record the camera, lighting, device and viewport. Distinguish simulated inputs from tests on physical devices.
 
+## Preventing repeat issues
+
+Whenever a bug or other issue surfaces, check how it got through the existing tests, reference comparisons or review process. Look for the same failure in related areas. When feasible, close the gap alongside the fix with a regression test, validation step or repeatable review check that catches the broader failure pattern.
+
+Verify that the new check detects the original issue and passes after the fix. Use a moving camera for motion-only defects and exercise the actual player controls for navigation issues. Briefly report what changed in the process, or explain why no useful safeguard was found or what remains unverified.
+
 ## Assets
 
 Use a new output directory for bakes. Keep hand-edited masters intact. Document input sources and licenses in THIRD_PARTY.md before adding external assets. Keep machine-specific data, credentials, local builds and unpublished assets out of Git. Only publish images rendered from the project in docs/images.

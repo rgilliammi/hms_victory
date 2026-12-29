@@ -16,12 +16,25 @@ export function batchSectors(cells, report = {}, limit = 2400000) {
   // Keep each upload bounded. Large single draws stay on the original path.
   const groups = []
   for (const source of byPosition.values()) {
+    // The renderer needs a centre for depth sorting even when
+    // frustumCulled is false. Without a sphere the first draw of
+    // EACH batch scans the entire shared vertex store twice. Reuse
+    // the union across this store so every split keeps its sort key.
+    const bounds = new T.Box3()
+    for (const { geo } of source) {
+      if (!geo.boundingBox) {
+        bounds.setFromBufferAttribute(geo.attributes.position)
+        break
+      }
+      bounds.union(geo.boundingBox)
+    }
+    const sphere = bounds.getBoundingSphere(new T.Sphere())
     let size = 0,
       group = []
     for (const cell of source) {
       const count = Math.max(cell.geo.index.count, cell.low.index.count)
       if (size + count > limit) {
-        if (group.length >= 3) groups.push(group)
+        if (group.length >= 3) groups.push({ group, bounds, sphere })
         size = 0
         group = []
       }
@@ -30,9 +43,9 @@ export function batchSectors(cells, report = {}, limit = 2400000) {
         size += count
       }
     }
-    if (group.length >= 3) groups.push(group)
+    if (group.length >= 3) groups.push({ group, bounds, sphere })
   }
-  for (const group of groups) {
+  for (const { group, bounds, sphere } of groups) {
     const first = group[0]
     if (
       group.length < 3 ||
@@ -59,7 +72,12 @@ export function batchSectors(cells, report = {}, limit = 2400000) {
       )
       const g = new T.BufferGeometry()
       g.attributes = { ...meshes[0].geometry.attributes }
-      g.setIndex(new T.BufferAttribute(new Uint32Array(capacity), 1))
+      g.boundingBox = bounds
+      g.boundingSphere = sphere
+      // An opening far view may use under half of the maximum index
+      // capacity. WebGPU initializes the complete array on first use,
+      // regardless of drawRange. Grow only if a later close view needs it.
+      g.setIndex(new T.BufferAttribute(new Uint32Array(0), 1))
       const item = new T.Mesh(g, meshes[0].material)
       item.frustumCulled = false
       item.renderOrder = meshes[0].renderOrder
@@ -71,7 +89,7 @@ export function batchSectors(cells, report = {}, limit = 2400000) {
       first.mesh.parent.add(item)
       const slots = meshes.map((mesh) => ({ mesh, prev: null, version: 0 }))
       let stable = 0
-      runs.push((cut, budget) => {
+      runs.push((cut, budget, opening) => {
         item.visible = false
         let n = 0,
           needed = 0
@@ -89,12 +107,22 @@ export function batchSectors(cells, report = {}, limit = 2400000) {
             slot.version = index?.version
           }
         }
-        if (cut || n < 3 || stable++ < 2) return budget
+        if (cut || n < 3) return budget
+        // The known opening portrait is rendered before the user can move.
+        // Pack its groups on their first upload instead of allocating the
+        // individual GPU buffers and immediately replacing them.
+        if (opening && !meshes[0].castShadow) stable = 2
+        if (stable++ < 2) return budget
         if (stable === 3) {
           if (budget < needed) {
             report.deferred++
             stable--
             return budget
+          }
+          if (g.index.count < needed) {
+            const size = g.index.count ? capacity : needed
+            g.index.dispose()
+            g.setIndex(new T.BufferAttribute(new Uint32Array(size), 1))
           }
           let offset = 0
           for (const { mesh, prev } of slots) {
@@ -122,9 +150,9 @@ export function batchSectors(cells, report = {}, limit = 2400000) {
       })
     }
   }
-  return (cut, moving = false) => {
+  return (cut, moving = false, opening = false) => {
     report.batchIndices = report.rebuilds = report.batched = report.deferred = 0
-    let budget = moving ? Math.min(600000, limit) : limit
-    for (const draw of runs) budget = draw(cut, budget)
+    let budget = opening ? Infinity : moving ? Math.min(600000, limit) : limit
+    for (const draw of runs) budget = draw(cut, budget, opening)
   }
 }

@@ -1,3 +1,4 @@
+import { fitViewport } from './viewport.js'
 import { float, texture, uniform, vec2, Fn, If } from 'three/tsl'
 import * as T from 'three/webgpu'
 
@@ -24,7 +25,8 @@ export function telemetry(renderer, resize) {
       : [0.85, 1, Math.min(Math.max(1.18, devicePixelRatio), 1.6)][quality]
     // Apply logical size and pixel ratio together to avoid oversizing either
     // dimension for one frame during a resize or a display change.
-    renderer.setDrawingBufferSize(
+    fitViewport(
+      renderer,
       w,
       h,
       Math.min(

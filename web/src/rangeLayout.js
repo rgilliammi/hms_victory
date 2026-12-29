@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { refitOptics } from './glassBounds.js'
 import { components, replaceParts } from './components.js'
 import { workshop } from './battery.js'
 import { turnRange, turnRoom, riseRange, riseRoom, pipe, sources } from './pantry.js'
@@ -93,11 +94,7 @@ export function rangeLayout({ node, body, M, lightwork }) {
     g.computeBoundingBox()
     g.computeBoundingSphere()
     const region = mesh.userData.opticalBounds
-    if (region) {
-      region.box.copy(g.boundingBox).expandByScalar(0.24)
-      region.box.getCenter(region.center)
-      region.box.getSize(region.extent).multiplyScalar(0.5)
-    }
+    if (region) refitOptics(g, region)
   }
   lightwork.targets.lamps = lightwork.targets.lamps.map((a) =>
     Math.abs(a[0] - 20.2) < 0.001 && Math.abs(a[1] - 5.05) < 0.12 ? sources([20.2, 5.0497, 0]) : a

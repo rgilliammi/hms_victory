@@ -7,27 +7,150 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js'
 
 const V = (x, y, z) => new T.Vector3(x, y, z)
+// Most fittings keep a single dye, light and finish over an indexed
+// primitive. Expand directly into the joined material stream. If a caller
+// edits an individual piece (lashings, carving, wear), give it its own
+// full, writable set of attributes on first access.
+const recipe = Symbol('workshop')
+const widths = { position: 3, normal: 3, color: 3, uv: 2, uv1: 2 }
+function allocate(n) {
+  const a = {}
+  for (const [k, d] of Object.entries(widths)) a[k] = new T.BufferAttribute(new Float32Array(n * d), d)
+  return a
+}
+function fillChannel(array, offset, n, value) {
+  if (!n) return
+  const start = offset * value.length,
+    end = start + n * value.length
+  array.set(value, start)
+  for (let step = value.length; start + step < end; step *= 2)
+    array.copyWithin(start + step, start, Math.min(start + step, end - step))
+}
+function emit(attrs, offset, r) {
+  const { index, position, normal } = r
+  const p = attrs.position.array,
+    q = attrs.normal.array
+  for (let i = 0, t = offset * 3; i < index.length; i++, t += 3) {
+    const j = index[i] * 3
+    p[t] = position[j]
+    p[t + 1] = position[j + 1]
+    p[t + 2] = position[j + 2]
+    q[t] = normal[j]
+    q[t + 1] = normal[j + 1]
+    q[t + 2] = normal[j + 2]
+  }
+  fillChannel(attrs.color.array, offset, index.length, r.color)
+  fillChannel(attrs.uv.array, offset, index.length, r.uv)
+  fillChannel(attrs.uv1.array, offset, index.length, r.uv1)
+}
+const access = {
+  configurable: true,
+  enumerable: true,
+  get() {
+    const r = this[recipe]
+    const a = allocate(r.index.length)
+    emit(a, 0, r)
+    this.attributes = a
+    return a
+  },
+  set(value) {
+    this[recipe] = null
+    Object.defineProperty(this, 'attributes', { configurable: true, enumerable: true, writable: true, value })
+  },
+}
+function fitting(src, color, uv, uv1) {
+  const { position, normal } = src.attributes
+  const compact =
+    src.index &&
+    color.length === 3 &&
+    position &&
+    normal &&
+    position.itemSize === 3 &&
+    normal.itemSize === 3 &&
+    !position.isInterleavedBufferAttribute &&
+    !normal.isInterleavedBufferAttribute &&
+    !position.normalized &&
+    !normal.normalized &&
+    position.array instanceof Float32Array &&
+    normal.array instanceof Float32Array &&
+    Object.keys(src.attributes).every((k) => k === 'position' || k === 'normal' || k === 'uv') &&
+    !Object.keys(src.morphAttributes).length
+  if (compact) {
+    const g = new T.BufferGeometry()
+    // Snapshot at part() time. The source can be repositioned and reused.
+    g[recipe] = {
+      index: src.index.array.slice(),
+      position: position.array.slice(),
+      normal: normal.array.slice(),
+      color,
+      uv,
+      uv1,
+    }
+    Object.defineProperty(g, 'attributes', access)
+    for (const { start, count, materialIndex } of src.groups) g.addGroup(start, count, materialIndex)
+    return g
+  }
+  const g = src.index ? src.toNonIndexed() : src
+  const n = g.attributes.position.count
+  for (const [k, v] of Object.entries({ color, uv, uv1 })) {
+    const a = new Float32Array(n * v.length)
+    fillChannel(a, 0, n, v)
+    g.setAttribute(k, new T.BufferAttribute(a, v.length))
+  }
+  return g
+}
+function join(parts) {
+  let n = 0
+  for (const g of parts) {
+    const r = g[recipe]
+    if (r) {
+      n += r.index.length
+      continue
+    }
+    const a = g.attributes
+    if (
+      g.index ||
+      Object.keys(a).length !== 5 ||
+      Object.keys(g.morphAttributes).length ||
+      Object.entries(widths).some(
+        ([k, d]) =>
+          a[k]?.itemSize !== d ||
+          a[k].isInterleavedBufferAttribute ||
+          a[k].normalized ||
+          !(a[k].array instanceof Float32Array) ||
+          a[k].count !== a.position.count
+      )
+    )
+      return mergeGeometries(parts)
+    n += a.position.count
+  }
+  const out = new T.BufferGeometry()
+  const a = (out.attributes = allocate(n))
+  let offset = 0
+  for (const g of parts) {
+    const r = g[recipe]
+    if (r) {
+      emit(a, offset, r)
+      offset += r.index.length
+    } else {
+      for (const k in widths) a[k].array.set(g.attributes[k].array, offset * widths[k])
+      offset += g.attributes.position.count
+    }
+  }
+  return out
+}
 export function workshop() {
   const bins = {}
   function part(type, geo, color, rough = 0.53, metal = 0, sky = 1) {
-    const g = geo.index ? geo.toNonIndexed() : geo
-    const count = g.attributes.position.count
-    const attr = (key, data) => {
-      const a = new Float32Array(count * data.length)
-      for (let i = 0; i < count; i++) a.set(data, i * data.length)
-      g.setAttribute(key, new T.BufferAttribute(a, data.length))
-    }
-    attr('color', color.map(Math.sqrt))
-    attr('uv', [Math.sqrt(sky), 1])
-    attr('uv1', [rough, 1 - metal])
+    const g = fitting(geo, color.map(Math.sqrt), [Math.sqrt(sky), 1], [rough, 1 - metal])
     ;(bins[type] ??= []).push(g)
     return g
   }
   function box(x, y, z, w, h, d, c, r = 0.009, type = 'wood', sky = 1) {
-    part(type, new RoundedBoxGeometry(w, h, d, 1, r).translate(x, y, z), c, 0.42, 0, sky)
+    return part(type, new RoundedBoxGeometry(w, h, d, 1, r).translate(x, y, z), c, 0.42, 0, sky)
   }
   function finish() {
-    return Object.entries(bins).map(([type, p]) => [type, mergeGeometries(p)])
+    return Object.entries(bins).map(([type, p]) => [type, join(p)])
   }
   return { part, box, finish }
 }
@@ -717,5 +840,6 @@ export function battery(J, body, M, deckY, fitting = null) {
     }
   }
   const contacts = carriageShade(T, body, guns)
+  guns.prepareContacts = contacts.prepare
   return guns
 }

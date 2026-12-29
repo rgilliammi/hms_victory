@@ -24,7 +24,9 @@ import {
   abs,
 } from 'three/tsl'
 
-export function dispersive(W, stx, stage, cm) {
+import { cm, waveSweep } from './waveSweep.js'
+
+export function dispersive(W, stx) {
   const n = 128,
     count = n * n,
     span = 128
@@ -73,21 +75,14 @@ export function dispersive(W, stx, stage, cm) {
     modes.element(i).assign(vec4(next, pot))
     a.element(i).assign(vec4(next, vec2(0)))
   })().compute(count)
-  const passes = [evolve]
-  let src = a,
-    dst = b
-  for (const col of [false, true])
-    for (let m = 1; m < n; m *= 2) {
-      passes.push(stage(src, dst, m, col, n, 1))
-      ;[src, dst] = [dst, src]
-    }
+  const passes = [evolve, waveSweep(a, b, n, 1), waveSweep(b, a, n, 1)]
   passes.push(
     Fn(() => {
       const i = instanceIndex
       textureStore(
         surface,
         uvec2(i.mod(n), i.div(n)),
-        vec4(src.element(i).x.clamp(-0.36, 0.36), 0, 0, 1)
+        vec4(a.element(i).x.clamp(-0.36, 0.36), 0, 0, 1)
       ).toWriteOnly()
     })().compute(count)
   )
@@ -133,6 +128,6 @@ export function dispersive(W, stx, stage, cm) {
       renderer.compute(passes)
       enabled.value = 1
     },
-    read: (renderer) => renderer.getArrayBufferAsync(src.value),
+    read: (renderer) => renderer.getArrayBufferAsync(a.value),
   }
 }

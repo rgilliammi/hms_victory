@@ -102,3 +102,49 @@ test('openings clip through crossed triangles while preserving the shading attri
       }
     }
 })
+
+test('an empty cut keeps its original index and does not reallocate the planks', () => {
+  const g = new T.PlaneGeometry(4, 2, 11, 9)
+  const {
+    index,
+    attributes: { position },
+  } = g
+  assert.equal(
+    openTimber(g, [
+      [
+        [3, -1, -1],
+        [4, 1, 1],
+      ],
+    ]),
+    0
+  )
+  assert.equal(g.index, index)
+  assert.equal(g.attributes.position, position)
+})
+
+test('a sloping bore and an adjacent hatch preserve interpolants and both sides of the edge', () => {
+  const g = new T.PlaneGeometry(5, 3, 8, 11)
+  const turns = [1, -1].flatMap((s) => [
+    [s, s, 0, -0.87],
+    [s, -s, 0, -0.87],
+  ])
+  openTimber(g, [
+    [[-1, -1, -0.1], [1, 1, 0.1], turns],
+    [
+      [1.1, -0.64, -0.1],
+      [1.4, 0.68, 0.1],
+    ],
+  ])
+  const shape = new T.Mesh(g, new T.MeshBasicMaterial())
+  const ray = new T.Raycaster()
+  for (let i = -6; i <= 6; i++)
+    for (let j = -6; j <= 6; j++) {
+      const x = (i + 0.03) * 0.21,
+        y = (j - 0.07) * 0.18
+      ray.set(new T.Vector3(x, y, 1), new T.Vector3(0, 0, -1))
+      const hit = ray.intersectObject(shape)[0]
+      const through = Math.abs(x) + Math.abs(y) < 0.87 || (x >= 1.1 && x <= 1.4 && y >= -0.64 && y <= 0.68)
+      assert.equal(!hit, through)
+      if (hit) assert(Math.abs(hit.uv.x - (x + 2.5) / 5) < 1e-5 && Math.abs(hit.uv.y - (y + 1.5) / 3) < 1e-5)
+    }
+})

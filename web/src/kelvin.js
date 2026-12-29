@@ -1,9 +1,8 @@
+import { binaryAsset } from './packedField.js'
+
 // RGBA stores elevation plus signed changes for heel, sinkage and trim.
-export async function readKelvin() {
-  const response = await fetch('ship/kelvin.bin')
-  if (!response.ok) throw Error('Missing hull wave field')
-  const stream = response.body.pipeThrough(new DecompressionStream('gzip'))
-  const bytes = new Uint8Array(await new Response(stream).arrayBuffer())
+export async function readKelvin(url = 'ship/kelvin.bin') {
+  const bytes = new Uint8Array(await binaryAsset(url, true))
   if (bytes.length !== 512 * 256 * 8 * 4) throw Error('Invalid hull wave field')
   return bytes
 }

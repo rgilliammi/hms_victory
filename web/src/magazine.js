@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { fitBearer } from './trim.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
 // A barrel store. The restored filling room has a different function. Fit
@@ -13,7 +14,9 @@ export function magazine(add, lamps) {
     brass = [0.35, 0.209, 0.073]
   const board = (x, y, z, w, h, d, c = wash, t = 'paint', bevel = 0.004) => {
     const g = bevel ? new RoundedBoxGeometry(w, h, d, 1, bevel) : new T.BoxGeometry(w, h, d)
-    add(t, g.translate(x, y, z), c, t === 'metal' ? 0.44 : 0.58, 0.026, t === 'metal' ? 0.48 : 0)
+    g.translate(x, y, z)
+    if (x > 19 && y - h / 2 < -5.72) fitBearer(g)
+    add(t, g, c, t === 'metal' ? 0.44 : 0.58, 0.026, t === 'metal' ? 0.48 : 0)
   }
   const nail = (x, y, z, side) => {
     const g = new T.CylinderGeometry(0.009, 0.011, 0.006, 8).rotateZ((-side * Math.PI) / 2).translate(x, y, z)

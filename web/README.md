@@ -35,6 +35,8 @@ npm run smoke
 - **Browser**. Install Google Chrome for the smoke tests. Playwright Core uses a temporary profile on a local production preview. It checks the portable walkthrough, camera stops, exported PNG dimensions, manual rescue without automatic teleporting, and miniature controls. To exercise desktop modes on a WebGPU machine, use `npm run smoke -- standard cinema squall`. CI runs the portable and miniature checks on Windows and Ubuntu.
 - **Manual inspection**. Paste the expression from `check-contacts.js` into the desktop viewer console to measure nominal carriage contacts in millimetres. Negative values indicate penetration. Inspect the results against the visible planking.
 
+For first loads, performance-map replays and stationary flash controls, see [Startup, visibility and flashes](qa/launch-and-visibility.md). The [helm, roundhouses and rigging notes](../docs/helm-heads-and-rigging.md) distinguish period evidence from fitting choices.
+
 ### Reviewing fitted geometry
 
 After building, run these commands from web. Supply new paths outside the repository. Chrome is required.
@@ -77,7 +79,7 @@ Keep furniture dimensions shared between the surface, trim, cloth and supports. 
 
 ## Opening and sound checks
 
-After building, run `npm run inspect` in web with Chrome installed and WebGPU available. This checks both walkthroughs. It tests 87 groups of sightlines in the desktop model and each portable detail level. These cover 75 glazed openings, eight cockpit grilles and two entry ports at both walking height and the upper reveal. Control rays must hit the central grille bars and both door jambs, so silently skipping those parts of the ship fails the check. Failures report the aperture centre, sample index and blocking batch. This covers static opaque shell geometry. Check both faces visually for reflections, frame alignment, dynamic occlusion and interaction prompts.
+After building, run `npm run inspect` in web with Chrome installed and WebGPU available. This checks both walkthroughs. It tests 87 groups of sightlines in the desktop model and 88 in each portable detail level. The shared checks cover 75 glazed openings, eight cockpit grilles and two entry ports at both walking height and the upper reveal. The portable bake also includes the galley sash in its combined glazing mesh. It has its own sightline check, separate from the ten helm lights. Control rays must hit the central grille bars and both door jambs, so silently skipping those parts of the ship fails the check. Failures report the aperture centre, sample index and blocking batch. This covers static opaque shell geometry. Check both faces visually for reflections, frame alignment, dynamic occlusion and interaction prompts.
 
 The same command meters the final compressor output at each gangway, on the quarterdeck and inside the cabin. Values are median and lower-decile RMS in dBFS over short windows. Both gangways must stay above −42 dBFS at the lower decile and exceed the cabin median by 5 dB. Also listen while walking through the entry port and turning to face the hull. Check stereo direction, wave variation, wind and sea sliders, and the change in shelter without altering device volume.
 
@@ -110,7 +112,15 @@ Under **Sails**, use Make all sail and enable Studding sails to extend the fore 
 
 The coral triangle on the helm display marks true north. The blue arrow indicates wind. Both walkthroughs use a starting heading of 077°. Set a new course to watch the three compass cards follow the heading. These are simulated true bearings without magnetic deviation.
 
-The WebGPU smoke test exercises the study views, sail extensions, heading agreement, day and night lighting and muzzle particles. For visual review, also watch the entry port during a broadside and sweep wind direction after several minutes at sea.
+## Smoke, spray and reflections
+
+On WebGPU, the sea surface comes from a spectral wave simulation. Breaking spray and shot impacts use moving particles. Each strike throws 24 particles with gravity and drag, and its expanding ring follows the waves. The extra detail in a splash is independent of the resolution of the wave field.
+
+Each gun sends seven billows from the muzzle and a smaller puff from the vent. Wind, rise and drag move them. WebGPU marches up to ten samples through each billow, clips the ray against opaque depth and accounts for shadows within and between billows. The portable WebGL viewer draws the moving smoke as camera-facing sprites. Both use a bounded pool of effects.
+
+For screen-space reflections choose Reflections, Cinema or Squall. Reflections trace against visible depth at half resolution and blend with the existing lighting according to surface roughness. The sea supplies its own normal. Offscreen objects cannot appear in this trace. Standard skips this pass even at High.
+
+The WebGPU smoke test exercises the study views, sail extensions, heading agreement, day and night lighting and gun discharge. For visual review, also watch the entry port during a broadside and sweep wind direction after several minutes at sea.
 
 ## Lighting inspection and reference renders
 

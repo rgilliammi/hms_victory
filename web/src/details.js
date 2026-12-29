@@ -1,3 +1,4 @@
+import { textureContext } from './texels.js'
 import { diningSurface } from './cabinFit.js'
 import { finishes } from './finishes.js'
 import { compassFace } from './bearing.js'
@@ -32,11 +33,16 @@ function mesh(body, g, m, decor = true) {
   body.add(o)
   return o
 }
-export function dial(body, cutMask, x, y, z, r, mode, U) {
-  const canvas = compassFace()
-  const map = new T.CanvasTexture(canvas)
+function paintedMap(paintings, key, make) {
+  if (paintings?.has(key)) return paintings.get(key)
+  const map = new T.CanvasTexture(make())
   map.colorSpace = T.SRGBColorSpace
   map.anisotropy = 8
+  paintings?.set(key, map)
+  return map
+}
+export function dial(body, cutMask, x, y, z, r, paintings, U) {
+  const map = paintedMap(paintings, 'compass', compassFace)
   const mat = new T.MeshBasicNodeMaterial()
   mat.colorNode = texture(map, uv()).rgb.mul(S.day.mul(0.39).add(U.lamps.mul(0.21)).add(0.016))
   mat.maskNode = cutMask()
@@ -57,11 +63,11 @@ export function dial(body, cutMask, x, y, z, r, mode, U) {
   lens.renderOrder = 4
   return card
 }
-function mark(body, cutMask, x, y, z, r, h, text, angle, U) {
+function label(text) {
   const cv = document.createElement('canvas')
   cv.width = 512
   cv.height = 220
-  const c = cv.getContext('2d')
+  const c = textureContext(cv)
   c.fillStyle = '#ccb17b'
   c.fillRect(0, 0, 512, 220)
   c.strokeStyle = '#613b25'
@@ -77,9 +83,10 @@ function mark(body, cutMask, x, y, z, r, h, text, angle, U) {
   c.fillText(text, 256, 132)
   c.font = '25px Georgia'
   c.fillText('✦     1805     ✦', 256, 176)
-  const map = new T.CanvasTexture(cv)
-  map.colorSpace = T.SRGBColorSpace
-  map.anisotropy = 8
+  return cv
+}
+function mark(body, cutMask, x, y, z, r, h, text, angle, U, paintings) {
+  const map = paintedMap(paintings, text, () => label(text))
   const mat = new T.MeshBasicNodeMaterial({ side: T.DoubleSide })
   mat.colorNode = texture(map, uv())
     .rgb.mul(
@@ -92,7 +99,7 @@ function mark(body, cutMask, x, y, z, r, h, text, angle, U) {
   mat.maskNode = cutMask()
   mesh(body, new T.CylinderGeometry(r, r, h, 32, 1, true, angle - 1.03, 2.06).translate(x, y, z), mat)
 }
-export function details({ node, body, M, deckY, cutMask, U, time, lightwork }) {
+export function details({ node, body, M, deckY, cutMask, U, time, lightwork, paintings, seats = [] }) {
   const shop = workshop(),
     frame = workshop()
   const metal = (g, c = brass) => shop.part('metal', g, c, 0.242, 0.74, 0.046)
@@ -131,17 +138,11 @@ export function details({ node, body, M, deckY, cutMask, U, time, lightwork }) {
         )
     }
   // Dunnage beneath the stowed casks. Chocks take the load off the hoops.
-  for (const o of body.children)
-    if (o.isInstancedMesh && o.material === M.woodI && o.userData.cooperage === 'near' && o.count > 20) {
-      const mat = new T.Matrix4()
-      for (let i = 0; i < o.count; i++) {
-        o.getMatrixAt(i, mat)
-        const { x, y, z } = V().setFromMatrixPosition(mat)
-        if (y > -3 || x > 14) continue
-        const r = y < -5 ? 0.53 : y < -4 ? 0.47 : 0.41
-        for (const s of [-1, 1]) box(x, y - 0.913 * r, z + s * 0.205, r * 2.18, 0.073, 0.087, oak, 0.007)
-      }
-    }
+  for (const { x, y, z } of seats) {
+    if (y > -3 || x > 14) continue
+    const r = y < -5 ? 0.53 : y < -4 ? 0.47 : 0.41
+    for (const s of [-1, 1]) box(x, y - 0.913 * r, z + s * 0.205, r * 2.18, 0.073, 0.087, oak, 0.007)
+  }
   function cutlery(x, z) {
     const side = Math.sign(z)
     const silver = [0.606, 0.592, 0.541]
@@ -319,7 +320,7 @@ export function details({ node, body, M, deckY, cutMask, U, time, lightwork }) {
   // Wax seals and printed apothecary labels. The shelf faces aft.
   for (const [x, y, z] of lightwork.targets.bottles) {
     if (x < -13.8 && x > -14.2)
-      mark(body, cutMask, x, y - 0.047, z, 0.0456, 0.041, x < -14 ? 'Tinctura' : 'Aqua', 0, U)
+      mark(body, cutMask, x, y - 0.047, z, 0.0456, 0.041, x < -14 ? 'Tinctura' : 'Aqua', 0, U, paintings)
     if (x > 22.7 && x < 23.2 && y > 7.6)
       mark(
         body,
@@ -331,7 +332,8 @@ export function details({ node, body, M, deckY, cutMask, U, time, lightwork }) {
         0.034,
         'No. ' + Math.round(1 + (z - 2.45) / 0.13),
         -1.57,
-        U
+        U,
+        paintings
       )
   }
   // Turned ivory grips, ferrules, scalpel edges and an open instrument tray.
@@ -508,7 +510,7 @@ export function details({ node, body, M, deckY, cutMask, U, time, lightwork }) {
   ring(dx, H + 0.103, dz, 0.1, 0.0028, [0.158, 0.087, 0.022])
   ring(dx, H + 0.108, dz, 0.096, 0.0025)
   ring(dx, H + 0.107, dz, 0.091, 0.0015, [0.061, 0.038, 0.012])
-  const card = dial(body, cutMask, dx, H + 0.105, dz, 0.092, 'rose', U)
+  const card = dial(body, cutMask, dx, H + 0.105, dz, 0.092, paintings, U)
   // Fixed lubber line on the forward edge of the case.
   paint(new T.BoxGeometry(0.022, 0.002, 0.003).translate(dx + 0.094, H + 0.112, dz), [0.42, 0.015, 0.008])
   metal(new T.SphereGeometry(0.004, 18, 10).translate(dx, H + 0.106, dz))

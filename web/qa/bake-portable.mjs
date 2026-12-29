@@ -1,6 +1,8 @@
-// node qa/bake-portable.mjs NEW_OUTSIDE_DIRECTORY
+// node qa/bake-portable.mjs NEW_OUTSIDE_DIRECTORY [--check]
 // node qa/bake-portable.mjs EXISTING_DIRECTORY --review NEW_PROOF_NAME
 // Keep the export isolated from the running viewer and the installed bake.
+import { checkBow } from './bow-fit.mjs'
+import { checkBraces } from './brace-fit.mjs'
 import { crossings } from './crossings.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -10,17 +12,19 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import { preview, createServer } from 'vite'
 import { captureWriter } from '../../scripts/capture-budget.mjs'
-import { checkFrame } from './frame.mjs'
+import { checkFrame, readTiles } from './frame.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const web = join(root, 'web')
 const host = '127.0.0.1'
-const [folder, option, proof = 'review'] = process.argv.slice(2)
+const [folder, option, proof = process.env.VICTORY_PROOF || 'review'] = process.argv.slice(2)
 assert(folder, 'Supply an unused folder outside the checkout')
-assert(!option || option === '--review', 'Unknown bake option')
+const checkOnly = option === '--check'
+const existing = option === '--review'
+assert(!option || checkOnly || existing, 'Unknown bake option')
 assert(/^[a-zA-Z0-9_-]+$/.test(proof), 'Supply a plain run name')
-const out = option ? realpathSync(folder) : resolve(folder)
-const rel = relative(realpathSync(root), option ? out : realpathSync(dirname(out)))
+const out = existing ? realpathSync(folder) : resolve(folder)
+const rel = relative(realpathSync(root), existing ? out : realpathSync(dirname(out)))
 assert(rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel), 'Choose a folder outside the checkout')
 const exporter = join(out, 'exporter')
 const packed = join(out, 'packed')
@@ -87,7 +91,8 @@ async function review() {
       return ['/src/materials/' + name + '.bin', readFileSync(file)]
     })
   )
-  const save = captureWriter(join(out, proof))
+  // A candidate archive and the disposable comparison have separate lifetimes.
+  const save = checkOnly ? null : captureWriter(join(process.env.VICTORY_REVIEW_ROOT || out, proof))
   const used = new Set()
   const server = await createServer({
     root: web,
@@ -167,34 +172,24 @@ async function review() {
             { timeout: 15000 }
           )
         }
-        const { image, ...row } = await page.evaluate(async () => {
+        const { image, ...row } = await page.evaluate(async (capture) => {
           await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
           const { renderer, scene, camera, frameStats, game } = window.aboard
           renderer.render(scene, camera)
-          const c = document.createElement('canvas')
-          c.width = 3
-          c.height = 4
-          const ctx = c.getContext('2d')
-          ctx.imageSmoothingQuality = 'high'
-          ctx.drawImage(renderer.domElement, 0, 0, 3, 4)
-          const data = ctx.getImageData(0, 0, 3, 4).data
-          const tiles = Array.from({ length: 12 }, (_, i) =>
-            Math.round((data[4 * i] + 2 * data[4 * i + 1] + data[4 * i + 2]) / 4)
-          )
           const gl = renderer.getContext(),
             debug = gl.getExtension('WEBGL_debug_renderer_info')
           return {
             ...frameStats,
-            tiles,
             feet: game.walker.p,
             position: camera.position.toArray(),
             quaternion: camera.quaternion.toArray(),
             fov: camera.fov,
             device: debug && gl.getParameter(debug.UNMASKED_RENDERER_WEBGL),
-            image: renderer.domElement.toDataURL('image/jpeg', 0.94).split(',')[1],
+            image: capture ? renderer.domElement.toDataURL('image/jpeg', 0.94).split(',')[1] : null,
           }
-        })
-        save((tier === 2 ? 'high-' : 'low-') + place + '.jpg', Buffer.from(image, 'base64'))
+        }, !checkOnly)
+        row.tiles = await page.evaluate(readTiles)
+        save?.((tier === 2 ? 'high-' : 'low-') + place + '.jpg', Buffer.from(image, 'base64'))
         if (['QD', 'gangway', 'cabin', 'MGD'].includes(place)) {
           try {
             checkFrame(place, row.tiles)
@@ -224,8 +219,34 @@ async function review() {
       return { start, end: { ...w.p }, climbing, deck: nav.deck() }
     })
     report.crossings = await page.evaluate(crossings, true)
+    report.braces = await checkBraces(page)
+    report.bracesDistant = await checkBraces(page, true)
+    report.bow = await checkBow(page)
+    report.bowDistant = await checkBow(page, true)
+    report.helm = await page.evaluate(() => {
+      const { ship, sim } = window.aboard.game
+      const wheel = ship.parts.wheel
+      const p = wheel.children[0].geometry.attributes.position
+      const center = wheel.position
+      let radius = 0
+      for (let i = 0; i < p.count; i++)
+        radius = Math.max(radius, Math.hypot(p.getY(i) / 450 - center.y, p.getZ(i) / 450 - center.z))
+      const before = sim.wheel
+      sim.wheel = 0.31
+      sim.pose(0)
+      const angle = wheel.rotation.x
+      sim.wheel = before
+      sim.pose(0)
+      return { center: center.toArray(), angle, radius }
+    })
+    assert(
+      Math.abs(report.helm.center[0] + 18.12) < 0.003 &&
+        Math.abs(report.helm.radius - 0.883) < 0.024 &&
+        Math.abs(report.helm.angle - 0.31 * Math.PI * 2.2) < 0.01,
+      JSON.stringify(report.helm)
+    )
     console.log(report.ladder, report.crossings, errors)
-    save('report.json', JSON.stringify(report, null, 2))
+    save?.('report.json', JSON.stringify(report, null, 2))
     assert(report.ladder.climbing && report.ladder.end.y - report.ladder.start.y > 2)
     assert.deepEqual(errors, [])
   } finally {
@@ -233,5 +254,5 @@ async function review() {
     await server.close()
   }
 }
-if (!option) await bake()
+if (!existing) await bake()
 await review()

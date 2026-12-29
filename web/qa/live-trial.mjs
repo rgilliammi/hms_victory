@@ -12,6 +12,9 @@ export async function liveTrial({ count, warm, turn, reverse = false }) {
   const callsMs = new Float64Array(count)
   const tris = new Float64Array(count)
   const calls = new Float64Array(count)
+  // A few multi-megabyte shadow rewrites can ruin pacing even with
+  // stable triangle counts. Track changed indices after the warmup.
+  const casterUpdates = { indices: 0, peak: 0, frames: 0 }
   const work = turn ? new Float64Array(count * 8) : null
   const gpu = []
   const gpuIds = []
@@ -66,8 +69,13 @@ export async function liveTrial({ count, warm, turn, reverse = false }) {
     cpu[i] = a.metrics.cpu
     tris[i] = renderer.info.render.triangles
     calls[i] = renderer.info.render.drawCalls
+    const s = a.ship.yard.stats.sectors
+    if (s.sunIndices > 0) {
+      casterUpdates.indices += s.sunIndices
+      casterUpdates.peak = Math.max(casterUpdates.peak, s.sunIndices)
+      casterUpdates.frames++
+    }
     if (work) {
-      const s = a.ship.yard.stats.sectors
       work.set(
         [
           calls[i],
@@ -110,6 +118,7 @@ export async function liveTrial({ count, warm, turn, reverse = false }) {
           ]),
         }
       : {}),
+    casterUpdates,
     frames: [...times],
     cpu: [...cpu],
     gpu,

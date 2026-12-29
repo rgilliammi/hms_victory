@@ -71,17 +71,39 @@ test('release crouch under a hammock and retreat without jumping or recovery', (
   assert(player.p.x < 0 && player.eye > 1.45)
 })
 
-for (const z of [-3.15, 3.15])
-  test('roundhouse return ' + z, () => {
+const { guns } = JSON.parse(readFileSync(new URL('./measured.json', import.meta.url)))
+for (const side of [-1, 1])
+  test('Enter the roundhouse standing from the gun deck, see out and retrace ' + side, () => {
     const p = new Walker(gunzipSync(readFileSync(new URL('../public/ship/passages.vox', import.meta.url))))
-    const x = 24
-    const y = p.stable(x, deckY(x, 5.1, z), z, 1.34)
-    assert.notEqual(y, null)
-    Object.assign(p.p, { x, y, z })
-    p.crouch = true
-    for (let i = 0; i < 125; i++) p.step(1 / 60, 1, 0, false)
-    assert(p.p.x > 25.51, JSON.stringify(p.p))
-    p.crouch = false
-    for (let i = 0; i < 145; i++) p.step(1 / 60, -1, 0, false)
-    assert(p.p.x < 24.25, JSON.stringify(p.p))
+    p.guns = guns.map(([name, k, scale, elements, shift]) => ({
+      name,
+      k,
+      base: { scale, x: elements[12], z: elements[14], dx: elements[0] / scale, dz: elements[2] / scale },
+      live: { elements },
+      shift,
+    }))
+    for (const hz of [30, 60, 120])
+      for (const v of [1.16, 2.36, 4.15]) {
+        const z = side * 1.25
+        assert(p.put(21.5, deckY(21.5, 5.1, z), z))
+        const drive = (x, r, d) => {
+          const n = Math.round((d / v) * hz)
+          for (let i = 0; i < n + hz / 2; i++) {
+            p.step(1 / hz, i < n ? v * x : 0, i < n ? v * r : 0, false)
+            assert(!p.air && !p.at(p.p.x, p.p.y + p.eye, p.p.z) && p.roof(p.p.x, p.p.y, p.p.z) >= 1.34)
+          }
+        }
+        drive(1, 0, 2.48)
+        drive(0, side, 1.9)
+        drive(1, 0, 2.2)
+        assert(
+          p.p.x > 25.69 && p.p.x < 25.83 && Math.abs(p.p.z - side * 3.15) < 0.09,
+          JSON.stringify({ hz, v, ...p.p })
+        )
+        assert(Math.abs(p.p.y + p.eye - 8.375) < 0.05)
+        drive(-1, 0, p.p.x - 23.98)
+        drive(0, -side, 1.9)
+        drive(-1, 0, 2.48)
+        assert(Math.hypot(p.p.x - 21.5, p.p.z - z) < 0.1)
+      }
   })

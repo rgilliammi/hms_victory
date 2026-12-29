@@ -1,3 +1,6 @@
+import { textureContext } from './texels.js'
+import { plankDepth } from './deckLevel.js'
+import { binnacleX, screenX } from './helmLayout.js'
 import { finishes } from './finishes.js'
 import { fitLeaf } from './cabinFit.js'
 import { leadSeat, standOffset } from './steering.js'
@@ -669,7 +672,7 @@ export function planking(node, M, body, stats) {
       return out
     }
     for (const b of parts) {
-      const thickness = 0.054,
+      const thickness = plankDepth,
         back = new Map(),
         edges = new Map()
       const lower = (i) => {
@@ -884,12 +887,31 @@ export function cabinetShadows(node, M, deckY, texture, stats, helm, rope, mop) 
   const canvas = texture.image,
     size = canvas.height,
     scale = size / 14
-  const ctx = canvas.getContext('2d')
+  const ctx = textureContext(canvas)
   ctx.fillStyle = 'black'
   ctx.fillRect(0, 0, canvas.width, size)
   const levels = [2.9, 5.1, 7.25],
     tints = ['#ff0000', '#00ff00', '#0000ff']
   const layers = levels.map(() => [new Path2D(), new Path2D(), new Path2D()])
+  // Appending directly to a 20,000-face canvas path can copy an ever
+  // growing contour on every edit. Append small closed paths in order.
+  // Fill and stroke the union only once to retain the original winding,
+  // overlap and soft edges. Keep the wheel and open rope strokes last.
+  const pieces = []
+  let faces = 0,
+    batches = 0
+  function nextPath(tier, band) {
+    const id = tier * 3 + band
+    let piece = pieces[id]
+    if (!piece || piece.count === 64) {
+      if (piece) layers[tier][band].addPath(piece.path)
+      piece = pieces[id] = { path: new Path2D(), count: 0 }
+      batches++
+    }
+    piece.count++
+    faces++
+    return piece.path
+  }
   // Additive layers must leave some reflected light below a wide
   // object even where all three masks coincide.
   const shapes = [0.94, 3.1, 9.6],
@@ -931,15 +953,19 @@ export function cabinetShadows(node, M, deckY, texture, stats, helm, rope, mop) 
         if (h1 < -0.012 || h0 > 0.93) continue
         const dir = (b1[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b1[1] - a[1])
         for (let l = h0 < 0.083 ? 0 : h0 < 0.43 ? 1 : 2; l < 3; l++) {
-          const path = layers[tier][l]
+          const path = nextPath(tier, l)
           path.moveTo(a[0], a[1])
-          path.lineTo(...(dir < 0 ? [c[0], c[1]] : [b1[0], b1[1]]))
-          path.lineTo(...(dir < 0 ? [b1[0], b1[1]] : [c[0], c[1]]))
+          const u = dir < 0 ? c : b1,
+            v = dir < 0 ? b1 : c
+          path.lineTo(u[0], u[1])
+          path.lineTo(v[0], v[1])
           path.closePath()
         }
       }
     }
   }
+  pieces.forEach(({ path }, i) => layers[Math.floor(i / 3)][i % 3].addPath(path))
+  stats.shadowPaths = { faces, batches }
   // The rotating wheel and running rope are absent from the static
   // timber batches. Project only the lower arcs and the swab on the deck.
   const bearing = (x, z, w, d, layer) => {
@@ -951,10 +977,10 @@ export function cabinetShadows(node, M, deckY, texture, stats, helm, rope, mop) 
     bearing(helm[0] + side * 0.42, 0, 0.23, 1.48, 2)
     bearing(helm[0] + side * standOffset, 0, 0.14, 0.4, 0)
     bearing(...leadSeat(helm, side), 0.16, 0.16, 0)
-    for (const direction of [-1, 1]) bearing(helm[0] + 2 + side * 0.254, direction * 0.777, 0.141, 0.145, 0)
+    for (const direction of [-1, 1]) bearing(binnacleX + side * 0.254, direction * 0.777, 0.141, 0.145, 0)
   }
   // The helm bulkhead ends at the two passage openings.
-  for (const z of [-2.69, 0, 2.69]) bearing(-16.89, z, 0.27, z === 0 ? 2.1 : 1.6, 0)
+  for (const z of [-2.69, 0, 2.69]) bearing(z === 0 ? screenX : -16.89, z, 0.27, z === 0 ? 2.1 : 1.6, 0)
   bearing(-16.55, 2.5, 0.146, 0.15, 0)
   for (const i of mop) {
     const path = layers[2][0]
@@ -964,7 +990,7 @@ export function cabinetShadows(node, M, deckY, texture, stats, helm, rope, mop) 
   const buffer = document.createElement('canvas')
   buffer.width = canvas.width
   buffer.height = size
-  const pad = buffer.getContext('2d')
+  const pad = textureContext(buffer)
   ctx.globalCompositeOperation = 'lighter'
   for (let tier = 0; tier < 3; tier++)
     for (let i = 0; i < 3; i++) {

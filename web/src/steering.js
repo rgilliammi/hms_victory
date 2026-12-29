@@ -1,3 +1,4 @@
+import { screenDX, screenDY, screenX, doorX, doorY, doorZ } from './helmLayout.js'
 import * as T from 'three/webgpu'
 import { fixedCordage } from './breeching.js'
 
@@ -42,11 +43,11 @@ export function tillerLine(wheel, deckY) {
 // Fixed standards under the revolving axle, with a broad foot and a
 // shouldered bearing seat. Retain the footprints, fitting each foot to
 // the local sheer rather than to the deck height between the two posts.
-export function helmStands(woods, wheel, shop, deckY) {
+export function helmStands(woods, wheel, shop, deckY, source = wheel) {
   const posts = woods.filter(
     ({ mid: [x, y, z], size: [w, h, d] }) =>
-      Math.abs(Math.abs(x - wheel[0]) - standOffset) < 0.002 &&
-      Math.abs(y - wheel[1] + 0.55) < 0.002 &&
+      Math.abs(Math.abs(x - source[0]) - standOffset) < 0.002 &&
+      Math.abs(y - source[1] + 0.55) < 0.002 &&
       Math.abs(z) < 0.002 &&
       Math.abs(w - 0.14) < 0.002 &&
       Math.abs(h - 1.2) < 0.002 &&
@@ -54,12 +55,13 @@ export function helmStands(woods, wheel, shop, deckY) {
   )
   const paint = [0.025, 0.022, 0.021]
   for (const {
-    mid: [x, , z],
+    mid: [original, , z],
     size: [w, , d],
     hi,
   } of posts) {
+    const x = original + wheel[0] - source[0]
     const base = deckY(x + w / 2, 7.25, d / 2) - 0.001
-    const top = hi[1]
+    const top = hi[1] + wheel[1] - source[1]
     const section = (bottom, end, width, breadth, radius) =>
       shop.box(x, (bottom + end) / 2, z, width, end - bottom, breadth, paint, radius, 'paint', 0.67)
     section(base, base + 0.103, w, d, 0.009)
@@ -78,7 +80,18 @@ export function helmFront(shop, lights, deckY) {
   const ochre = [0.42, 0.236, 0.079]
   const edge = [0.54, 0.335, 0.135]
   const rail = (x, y, z, w, h, d, color, bevel = 0.005) =>
-    shop.box(x, y, z, w, h, d, color, bevel, 'paint', 0.42)
+    shop.box(
+      x + (Math.abs(z) < 1 ? screenDX : 0),
+      y + (Math.abs(z) < 1 ? screenDY : 0),
+      z,
+      w,
+      h,
+      d,
+      color,
+      bevel,
+      'paint',
+      0.42
+    )
   for (const {
     mid: [, , z],
   } of lights) {
@@ -98,6 +111,57 @@ export function helmFront(shop, lights, deckY) {
       rail(-16.819, mid + s * (height / 2 - 0.08), z, 0.029, 0.018, 0.696, edge)
     }
     rail(-16.821, 9.842, z, 0.138, 0.036, 0.787, edge)
+  }
+  // Close the exposed ends of the two thwartship screens against
+  // the cabin sides. Leave the passage into each side cabin open.
+  for (const side of [-1, 1]) {
+    const z = side * 1.9
+    const frame = [0.42, 0.366, 0.261]
+    const dark = [0.12, 0.055, 0.018]
+    const post = (x, w, d, paint) => rail(x, deckY(x, 7.25, z) + 1.038, z, w, 2.142, d, paint)
+    post(-17.067, 0.294, 0.071, frame)
+    post(-16.99, 0.1, 0.143, ochre)
+    rail(screenX - 0.038, deckY(screenX, 7.25, z) + 1.038, side * doorZ, 0.22, 2.142, 0.17, frame)
+    for (const x of [-16.982, screenX - 0.038]) {
+      const at = x < -20 ? side * doorZ : z
+      const y = deckY(x, 7.25, at)
+      rail(x, y + 0.062, at, 0.136, 0.153, 0.176, ochre)
+      rail(x, y + 1.926, at, 0.148, 0.094, 0.178, edge)
+    }
+    const a = doorX,
+      height = doorY
+    // Both sides are in view from the cabins, so turn both panels.
+    for (const face of [-1, 1]) {
+      const depth = (t) => side * (doorZ + face * t)
+      const hinge = a - 0.356
+      for (const k of [-1, 1]) {
+        rail(a, height + k * 0.384, depth(0.028), 0.581, 0.632, 0.027, dark, 0.009)
+        rail(a, height + k * 0.384, depth(0.041), 0.542, 0.593, 0.023, ochre, 0.008)
+        if (face < 0) continue
+        shop.box(hinge, height + 0.61 * k, depth(0.032), 0.074, 0.093, 0.046, black, 0.004, 'metal', 0.29)
+        shop.box(
+          hinge + 0.065,
+          height + 0.61 * k,
+          depth(0.036),
+          0.153,
+          0.032,
+          0.014,
+          black,
+          0.004,
+          'metal',
+          0.29
+        )
+      }
+      shop.part(
+        'metal',
+        new T.SphereGeometry(0.027, 12, 8).translate(a + 0.327, height, depth(0.045)),
+        edge,
+        0.23,
+        0.62,
+        0.55
+      )
+      shop.box(a + 0.327, height, depth(0.028), 0.056, 0.119, 0.018, dark, 0.003, 'metal', 0.45)
+    }
   }
   for (const [x, dy, width, height] of [
     [-16.48, -0.101, 0.031, 0.36],

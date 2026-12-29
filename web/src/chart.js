@@ -1,11 +1,11 @@
 import { facsimile, releasePrints } from './bellin.js'
-import { cabinChart, seatPapers, levelChartTable, chartTableY, chartRise } from './cabinDetails.js'
+import { cabinChart, paperMesh, seatPapers, levelChartTable, chartTableY, chartRise } from './cabinDetails.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import * as T from 'three/webgpu'
 import {
-  texture,
+  materialReference,
   attribute,
-  uv,
+  select,
   vec3,
   normalize,
   normalWorld,
@@ -23,17 +23,27 @@ export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
   const props = [],
     papers = new Map(),
     volumes = []
+  // A fresh mask node makes Three rebuild the entire cabin lighting
+  // graph for each book board and instrument. Share within each lighting
+  // model only. interiorLight adds the port highlight above 0.3 metalness.
+  const timber = cutMask(),
+    brass = cutMask()
+  const fittingMask = (m) => (m.metalness > 0.3 ? brass : timber)
+  const ink = materialReference('map', 'texture')
+  const shade = attribute('pageShade', 'float')
+  const printed = ink.rgb.mul(0.86).mul(select(shade.lessThan(0), 1, shade))
   function paper(name) {
     if (papers.has(name)) return papers.get(name)
-    const ink = texture(undefined, uv())
-    facsimile(name).bind((t) => (ink.value = t))
     // Preserve the facsimile albedo. Direct sun, the moving ship shadow
     // and the actual room light also reach the paper and the turned leaf.
     const m = new T.MeshStandardNodeMaterial({ side: T.DoubleSide, roughness: 0.84 })
-    m.maskNode = cutMask()
-    m.colorNode = ink.rgb.mul(0.86)
+    m.maskNode = fittingMask(m)
+    m.name = 'Cabin printing'
+    // Read the current material's sheet on every draw. A turn or a
+    // higher-resolution scan changes the texture, not the shader.
+    facsimile(name).bind((t) => (m.map = t))
+    m.colorNode = printed
     illuminate(m)
-    if (name !== 'bellin') m.colorNode = m.colorNode.mul(attribute('fold', 'float'))
     m.userData.print = name
     papers.set(name, m)
     return m
@@ -133,7 +143,7 @@ export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
       leaves = []
     function board(w, h, d, y, color) {
       const m = new T.MeshStandardNodeMaterial({ color, roughness: 0.65 })
-      m.maskNode = cutMask()
+      m.maskNode = fittingMask(m)
       const o = new T.Mesh(new T.BoxGeometry(w, h, d), m)
       o.position.y = y
       book.add(o)
@@ -151,10 +161,9 @@ export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
         a.setY(i, 0.017 + 0.019 * Math.sin(Math.PI * u ** 0.71) ** 0.8 + lift)
         fold[i] = 0.97 - 0.48 * Math.exp(-u * 18) + 0.055 * Math.sin(u * 5.5)
       }
-      g.setAttribute('fold', new T.BufferAttribute(fold, 1))
       g.computeVertexNormals()
       g.translate(side * w * 0.5, 0, 0)
-      const leaf = new T.Mesh(g, paper(side < 0 ? spread : spread + 1))
+      const leaf = paperMesh(g, paper(side < 0 ? spread : spread + 1), fold)
       leaves.push(leaf)
       book.add(leaf)
     }
@@ -227,8 +236,8 @@ export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
       }
     edge.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
     const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide, color: 0x8a704f, roughness: 0.82 })
-    material.maskNode = cutMask()
-    const sheet = new T.Mesh(g, paper('bellin'))
+    material.maskNode = fittingMask(material)
+    const sheet = paperMesh(g, paper('bellin'))
     const edging = new T.Mesh(edge, material)
     illuminate(material)
     edging.receiveShadow = true
@@ -252,7 +261,6 @@ export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
   replaceParts(paint, list, (b) => erase.has(b))
   seatPapers(node, M, deckY)
   const floorChart = cabinChart(deckY, paper('bellin'), cutMask)
-  illuminate(floorChart.material)
   floorChart.receiveShadow = true
   body.add(floorChart)
   // Separate the original baked instruments, preserving their vertex material channels.
@@ -269,7 +277,7 @@ export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
     metalness: 0.52,
     side: T.DoubleSide,
   })
-  finish.maskNode = cutMask()
+  finish.maskNode = fittingMask(finish)
   const paired = new Set()
   for (const b of mugs) {
     const [x, , z] = b.mid
@@ -349,20 +357,19 @@ export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
     instances.instanceMatrix.setUsage(T.DynamicDrawUsage)
     body.add(instances)
     for (const cup of cups) cup.layers.set(2)
-    const frustum = new T.Frustum(),
-      matrix = new T.Matrix4(),
+    const matrix = new T.Matrix4(),
       sphere = new T.Sphere()
-    updateCups = (camera) => {
-      matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(body.matrixWorld)
-      frustum.setFromProjectionMatrix(matrix, camera.coordinateSystem, camera.reversedDepth)
+    updateCups = (frustum, blocked) => {
       let n = 0
       for (const cup of cups) {
         if (!cup.visible || !cup.parent.visible) continue
         cup.parent.updateMatrix()
         cup.updateMatrix()
         matrix.multiplyMatrices(cup.parent.matrix, cup.matrix)
-        if (frustum.intersectsSphere(sphere.copy(g.boundingSphere).applyMatrix4(matrix)))
-          instances.setMatrixAt(n++, matrix)
+        sphere.copy(g.boundingSphere).applyMatrix4(matrix)
+        if (!frustum.intersectsSphere(sphere)) continue
+        const { center: p, radius: r } = sphere
+        if (!blocked(p.x, p.y, p.z, r, r, r)) instances.setMatrixAt(n++, matrix)
       }
       instances.count = n
       instances.visible = n > 0
@@ -411,9 +418,9 @@ export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
   }
   for (const { name, i, pieces } of groups.values()) {
     const item = new T.Group()
-    if (name === 'Parallel rule') fitRule(item, cutMask, i ? 0.5 : -0.4)
-    else if (name === 'Inkwell and quill') fitInkstand(item, cutMask)
-    else if (name === 'Sextant') fitSextant(item, cutMask)
+    if (name === 'Parallel rule') fitRule(item, fittingMask, i ? 0.5 : -0.4)
+    else if (name === 'Inkwell and quill') fitInkstand(item, fittingMask)
+    else if (name === 'Sextant') fitSextant(item, fittingMask)
     else
       for (const [src, ids] of pieces) {
         const g = new T.BufferGeometry()
@@ -439,8 +446,9 @@ export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
       const lens = new T.MeshBasicNodeMaterial()
       lens.colorNode = vec3(0.007, 0.013, 0.014).add(vec3(0.46, 0.63, 0.71).mul(S.day).mul(gleam.add(0.078)))
       lens.maskNode = cutMask()
+      lens.name = 'Spyglass lens'
       const bezel = new T.MeshStandardNodeMaterial({ color: 0xa0793b, metalness: 0.53, roughness: 0.31 })
-      bezel.maskNode = cutMask()
+      bezel.maskNode = fittingMask(bezel)
       for (const [p, sign, r] of [
         [start, -1, 0.0295],
         [end, 1, 0.0198],
@@ -490,7 +498,7 @@ export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
     roll = new T.Group()
   const mat = (color, roughness = 0.84) => {
     const m = new T.MeshStandardNodeMaterial({ color, roughness, side: T.DoubleSide })
-    m.maskNode = cutMask()
+    m.maskNode = fittingMask(m)
     return m
   }
   const rag = mat(0xd5c3a6),
@@ -526,7 +534,7 @@ export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
     pts.setXYZ(i, r * Math.sin(t), r * Math.cos(t), 0.365 * (v - 0.5) + 0.002 * Math.sin(t))
   }
   spiral.computeVertexNormals()
-  roll.add(new T.Mesh(spiral, paper('bellin')))
+  roll.add(paperMesh(spiral, paper('bellin')))
   for (const dz of [-0.002, 0.002])
     roll.add(new T.Mesh(new T.TorusGeometry(0.0375, 0.002, 8, 56).translate(0, 0, dz), cord))
   roll.add(new T.Mesh(new T.SphereGeometry(0.005, 14, 9).translate(0, 0.039, 0), cord))
@@ -566,10 +574,10 @@ export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
 }
 // Match the two surveyed footprints. The links rotate about the
 // same centres as the round-headed pins, including when carried.
-function fitRule(item, cutMask, angle) {
+function fitRule(item, fittingMask, angle) {
   function mount(parts, color, metalness) {
     const mat = new T.MeshStandardNodeMaterial({ color, metalness, roughness: 0.39 })
-    mat.maskNode = cutMask()
+    mat.maskNode = fittingMask(mat)
     const mesh = new T.Mesh(mergeGeometries(parts), mat)
     mesh.castShadow = true
     item.add(mesh)
@@ -594,10 +602,10 @@ function fitRule(item, cutMask, angle) {
   mount(pins, 0xc49344, 0.68)
   item.rotation.y = angle
 }
-function fitInkstand(item, cutMask) {
+function fitInkstand(item, fittingMask) {
   const mount = (geo, color, metalness = 0, roughness = 0.48) => {
     const mat = new T.MeshStandardNodeMaterial({ color, metalness, roughness, side: T.DoubleSide })
-    mat.maskNode = cutMask()
+    mat.maskNode = fittingMask(mat)
     const o = new T.Mesh(geo, mat)
     o.castShadow = true
     item.add(o)
@@ -645,7 +653,7 @@ function fitInkstand(item, cutMask) {
 }
 // Assemble in local space. Both optics seats meet the frame at the
 // right radial arm. Batch hardware by finish before registering pickup.
-function fitSextant(item, cutMask) {
+function fitSextant(item, fittingMask) {
   const metal = [],
     ebony = [],
     glass = []
@@ -697,7 +705,7 @@ function fitSextant(item, cutMask) {
     [glass, 0x709297, 0.68, 0.14],
   ]) {
     const mat = new T.MeshStandardNodeMaterial({ color, metalness: m, roughness: r })
-    mat.maskNode = cutMask()
+    mat.maskNode = fittingMask(mat)
     const mesh = new T.Mesh(mergeGeometries(parts), mat)
     mesh.castShadow = true
     item.add(mesh)

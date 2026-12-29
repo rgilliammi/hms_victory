@@ -1,7 +1,9 @@
+import { binnacleX, bowlY } from './helmLayout.js'
 import { carriageShade, gunFittings } from './gunBay.js'
 import { bindTackle, drawTackle, looseFall } from './gunLines.js'
 import { northAngle, compassFace } from './bearing.js'
 import { compressedMaps } from './compressedMaps.js'
+import { blockFrames, blockShell } from './blockFrames.js'
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Voyage } from './voyage.js'
@@ -58,6 +60,20 @@ async function stream(url) {
     return target
   }
 }
+function movingBlocks(scene, blocks, material) {
+  const g = blockShell()
+  const { n, a, q, c } = blockFrames(blocks)
+  g.setAttribute('bP', new T.InstancedBufferAttribute(a, 4))
+  g.setAttribute('bQ', new T.InstancedBufferAttribute(q, 4))
+  g.setAttribute('bC', new T.InstancedBufferAttribute(c, 1))
+  g.instanceCount = n
+  const mesh = new T.Mesh(g, material)
+  mesh.name = 'Rigging blocks'
+  mesh.frustumCulled = false
+  scene.add(mesh)
+  return mesh
+}
+
 function rig(scene, src, count, material, guns) {
   const start = bindTackle(guns, src)
   const slots = []
@@ -244,6 +260,8 @@ export async function fit(scene, progress, renderer) {
   const data = JSON.parse(new TextDecoder().decode(await read(Uint8Array, size)))
   await read(Uint8Array, (4 - (size % 4)) % 4)
   if (data.workingSpaces) J.lamps = data.workingSpaces.lamps
+  const wheel = data.workingSpaces?.wheel
+  if (wheel) J.wheel = wheel
   const light = surfaces(scene, J, bones, sd.slice(0, 64), lighting, breadth),
     cells = [],
     parts = {},
@@ -291,7 +309,7 @@ export async function fit(scene, progress, renderer) {
     scene.add(glazing)
   }
   const detail = cabinDetails(scene, data, light.uniforms.day)
-  const walker = new Walker(bits, upper, !!data.workingSpaces, false)
+  const walker = new Walker(bits, upper, !!data.workingSpaces, !!data.workingSpaces?.roundhouses, !!wheel)
   J.bones.forEach((key, i) => (B[key] = i))
   for (const [key, s] of Object.entries(data.sails)) {
     const q = (sails[key] = {
@@ -421,6 +439,7 @@ export async function fit(scene, progress, renderer) {
   fittings.instanceMatrix.setUsage(T.DynamicDrawUsage)
   scene.add(fittings)
   batteries.push({ mesh: fittings, list: guns.filter((g) => g.k === 'gun') })
+  const blocks = movingBlocks(scene, data.blocks ?? J.blocks, light.block)
   const { ropes, tackle } = rig(
     scene,
     await read(Float32Array, data.ropes * 13),
@@ -431,15 +450,16 @@ export async function fit(scene, progress, renderer) {
   parts.rudderAxis = V(...J.rudder[1])
     .sub(V(...J.rudder[0]))
     .normalize()
-  const ship = { root: new T.Group(), J, sails, guns, lids, parts, node, B, tackle }
+  const ship = { root: new T.Group(), J, sails, guns, lids, parts, node, B, tackle, blocks, ropes }
   const sim = new Voyage(ship, wave, bones, simSD)
   const face = new T.CanvasTexture(compassFace())
   face.colorSpace = T.SRGBColorSpace
   const cardMat = new T.MeshBasicMaterial({ map: face })
+  const [cx, cy] = wheel ? [binnacleX, bowlY + 0.116] : [-13.1, 9.343]
   const cards = [
     [-25.862, 9.737, -0.312, 0.092],
-    [-13.1, 9.343, -0.55, 0.136],
-    [-13.1, 9.343, 0.55, 0.136],
+    [cx, cy, -0.55, 0.136],
+    [cx, cy, 0.55, 0.136],
   ].map(([x, y, z, r]) => {
     const card = new T.Mesh(new T.CircleGeometry(r, 48).rotateX(-Math.PI / 2), cardMat)
     card.name = 'Compass card'
@@ -517,6 +537,7 @@ export async function fit(scene, progress, renderer) {
         if (type === 'flag') mesh.matrixWorldNeedsUpdate = true
       }
     }
+    blocks.visible = top
     for (const { o, h } of ropes) o.visible = top ? h >= 0 : Math.abs(eye.y - (h + 0.5) * 4) < 5
     const views = vr ? eyes : camera ? [camera] : null
     if (views?.length) {

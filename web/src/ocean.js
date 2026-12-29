@@ -1,3 +1,4 @@
+import { cm, waveSweep } from './waveSweep.js'
 import { dispersive } from './dispersive.js'
 import { condition } from './kelvin.js'
 import { pressurePatch } from './fluid.js'
@@ -225,8 +226,7 @@ export function settle(dt) {
 const A = instancedArray(6 * NN, 'vec4'),
   B = instancedArray(6 * NN, 'vec4'),
   foam = instancedArray(3 * NN, 'float')
-const cm = (a, b) => vec2(a.x.mul(b.x).sub(a.y.mul(b.y)), a.x.mul(b.y).add(a.y.mul(b.x))),
-  ii = (v) => vec2(v.y.negate(), v.x)
+const ii = (v) => vec2(v.y.negate(), v.x)
 const evolve = Fn(() => {
   const h = h0.element(instanceIndex),
     k = kb.element(instanceIndex),
@@ -249,37 +249,8 @@ const evolve = Fn(() => {
     )
   )
 })().compute(3 * NN)
-const stage = (src, dst, Ns, col, size = N, fields = 6) =>
-  Fn(() => {
-    const i = instanceIndex.mod(size * size),
-      f = instanceIndex.sub(i),
-      x = i.mod(size),
-      y = i.div(size),
-      a = col ? y : x,
-      o = col ? x : y
-    const r = a.mod(2 * Ns),
-      k = r.mod(Ns),
-      j = a
-        .div(2 * Ns)
-        .mul(Ns)
-        .add(k),
-      at = (v) => (col ? f.add(v.mul(size)).add(o) : f.add(o.mul(size)).add(v))
-    const u = src.element(at(j)),
-      v = src.element(at(j.add(size / 2))),
-      th = float(r).mul(Math.PI / Ns),
-      w = vec2(cos(th), sin(th))
-    dst.element(instanceIndex).assign(u.add(vec4(cm(v.xy, w), cm(v.zw, w))))
-  })().compute(fields * (size * size))
-const passes = [evolve]
-{
-  let s = A,
-    d = B
-  for (const col of [0, 1])
-    for (let n = 1; n < N; n *= 2) {
-      passes.push(stage(s, d, n, col))
-      ;[s, d] = [d, s]
-    }
-}
+const passes = [evolve, waveSweep(A, B, N, 6), waveSweep(B, A, N, 6)]
+const transform = passes.slice()
 const stx = (n) => {
   const t = new THREE.StorageTexture(n, n)
   t.type = THREE.HalfFloatType
@@ -329,12 +300,17 @@ const offsets = new THREE.DataTexture(
 )
 offsets.minFilter = offsets.magFilter = THREE.LinearFilter
 offsets.needsUpdate = true
-const wetBeam = (x, y) => {
+// For the breaker and spindrift vertices the waterline is fixed at 12 cm.
+// Its vertical smoothstep is exactly zero. Emitting it with three literals
+// produces an abstract float that Firefox rejects in a vertex entry point.
+const wetBeam = (x, y = null) => {
+  const level = y ?? float(0.12)
   const fitted = texture(
     offsets,
-    vec2(x.add(30).mul(4).add(0.5).div(241), y.add(7.75).mul(8).add(0.5).div(67))
+    vec2(x.add(30).mul(4).add(0.5).div(241), level.add(7.75).mul(8).add(0.5).div(67))
   ).level(0).r
-  return mix(fitted, halfB(x, y), max(smoothstep(0.25, 0.84, y), smoothstep(26, 29, abs(x))))
+  const end = smoothstep(26, 29, abs(x))
+  return mix(fitted, halfB(x, level), y ? max(smoothstep(0.25, 0.84, y), end) : end)
 }
 export let hullTex
 export function setHull(arr) {
@@ -520,10 +496,17 @@ export function initWake(noiseTex, foam, cells, field) {
   rafts = cells
   tracer = foam
   noise = noiseTex
-  transient = dispersive(W, stx, stage, cm)
+  transient = dispersive(W, stx)
   patch = pressurePatch(W, wetBeam, stx, disp[0])
   nearWake = wakeField(64)
   farWake = wakeField(WS)
+}
+// Compile the spectrum and both FFT sweeps during assembly. They write
+// only scratch buffers overwritten in full by the next transform. Leave
+// all persistent foam, displacement and derivative passes to the real sea.
+export function prepareWaves(renderer) {
+  renderer.compute(transform)
+  performance.mark('victory:waves')
 }
 let nearTime = 0,
   farTime = 0
@@ -660,7 +643,7 @@ function bowSheets(sampleSea) {
     const ragged = texture(noise, vec2(phase.mul(0.124), W.time.mul(0.053)))
       .level(1)
       .x.sub(0.5)
-    const beam = wetBeam(x, float(0.12))
+    const beam = wetBeam(x)
     const foot = W.ship.mul(vec4(x, 0, beam.add(0.06).add(run.mul(0.065)).add(ragged.mul(0.36)).mul(side), 1))
     // Follow the changing elevation underneath each row, including the
     // outer edge as it folds down into the next trough.
@@ -756,9 +739,7 @@ function crestMist() {
     const center = vec3(start.x, 0, start.y).add(d.xyz)
     const dist = length(center.sub(cameraPosition))
     const ship = W.shipInv.mul(vec4(center, 1))
-    const outside = smoothstep(0.5, 3, abs(ship.z).sub(wetBeam(ship.x, float(0.12)))).max(
-      smoothstep(30, 35, abs(ship.x))
-    )
+    const outside = smoothstep(0.5, 3, abs(ship.z).sub(wetBeam(ship.x))).max(smoothstep(30, 35, abs(ship.x)))
     const load = smoothstep(0.08, 0.7, swell.w)
       .mul(smoothstep(-0.15, 0.9, d.y))
       .mul(smoothstep(77, 46, dist))

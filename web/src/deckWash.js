@@ -27,7 +27,7 @@ export const deckWash = Fn(([p, level, t, grain]) => {
   return wash
 })
 export function floodSystem(ship, floor, lace, day) {
-  const water = new BatteryWater(ship.J, floor)
+  const water = new BatteryWater({ decks: ship.J.decks, lids: ship.openings }, floor)
   const verts = [],
     indices = [],
     coords = [],

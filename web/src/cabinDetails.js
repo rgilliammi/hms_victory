@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { attribute, smoothstep, uv } from 'three/tsl'
+import { smoothstep, uv } from 'three/tsl'
 import { components } from './components.js'
 
 export const chartTableY = 7.4756
@@ -168,6 +168,15 @@ export function seatPapers(node, M, deckY) {
   }
 }
 
+// Give flat, rolled, curled and bound pages one vertex layout. Flat
+// sheets use a negative marker so their multiplier stays exactly one
+// even after perspective interpolation. Shaped pages interpolate folds
+// and contact shading, including any fully black contacts.
+export function paperMesh(g, material, shade = new Float32Array(g.attributes.position.count).fill(-1)) {
+  g.setAttribute('pageShade', new T.BufferAttribute(shade, 1))
+  return new T.Mesh(g, material)
+}
+
 export function cabinChart(deckY, print, cutMask) {
   const plane = (edge, w, h) =>
     new T.PlaneGeometry(1.15 + edge, 0.818 + edge, w, h)
@@ -188,13 +197,8 @@ export function cabinChart(deckY, print, cutMask) {
     p.setY(i, deckY(x, 5.1, z) + 0.0137 + curl)
     shade[i] = (0.64 + 0.095 * u - 0.035 * v) * (0.42 + 0.58 * T.MathUtils.smoothstep(distance, 0.073, 0.173))
   }
-  g.setAttribute('contact', new T.BufferAttribute(shade, 1))
   g.computeVertexNormals()
-  const mat = new T.MeshStandardNodeMaterial({ side: T.DoubleSide, roughness: 0.84 })
-  mat.maskNode = cutMask()
-  mat.colorNode = print.colorNode.mul(attribute('contact', 'float'))
-  mat.userData.print = print.userData.print
-  const sheet = new T.Mesh(g, mat)
+  const sheet = paperMesh(g, print, shade)
   // A narrow penumbra on the receiving floorcloth. Keep the textured paper
   // itself opaque and independent of the tabletop prints and interactive roll.
   const receiver = plane(0.04, 10, 8)

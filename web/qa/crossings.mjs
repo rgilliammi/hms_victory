@@ -25,10 +25,11 @@ export function crossings(portable) {
     for (let side of [1, -1]) {
       if (!w.put(9.75, 5.33, 1.022)) throw Error('No start')
       const start = { ...w.p }
+      // Pass outboard of the bit at x=22.5 before turning towards either doorway.
       const path = [
         [20.24, 1.022],
-        [20.24, 1.022 * side],
-        [24.2, 1.022 * side],
+        [20.24, 1.25 * side],
+        [24.2, 1.25 * side],
         [24.44, 1.48 * side],
         [27.39, 1.48 * side],
       ]
@@ -70,5 +71,54 @@ export function crossings(portable) {
       throw Error('Incomplete visit to forecastle')
     return { start, crest, rail, end: { ...w.p } }
   }
-  return { doors: transit(walker), forecastle: forecastle(walker, stairs) }
+  function roundhouses(w) {
+    return [-1, 1].map((side) => {
+      if (!w.put(9.75, 5.33, 1.022)) throw Error('No upper deck')
+      const start = { ...w.p }
+      const route = [
+        [20.24, 1.022],
+        [20.24, side * 1.25],
+        [23.98, side * 1.25],
+        [23.98, side * 3.15],
+      ]
+      for (const point of route) towards(w, ...point)
+      towards(w, 25.721, side * 3.15)
+      for (let j = 0; j < 30; j++) w.step(1 / 60, 0, 0, false)
+      const eye = w.p.y + w.eye
+      const position = { ...w.p }
+      if (w.crouch || w.p.x < 25.69 || Math.abs(eye - 8.375) > 0.055)
+        throw Error('Cannot see the roundhouse lights')
+      for (const point of route.reverse()) towards(w, ...point)
+      towards(w, start.x, start.z)
+      return { start, position, eye, end: { ...w.p } }
+    })
+  }
+  function helm(w) {
+    return [-1, 1].map((side) => {
+      const z = side * 1.354
+      if (!w.put(-12.86, 7.9, z)) throw Error('No approach to the helm')
+      const start = { ...w.p }
+      towards(w, -18.12, z)
+      const station = { ...w.p }
+      towards(w, -21.61, z)
+      const through = { ...w.p }
+      towards(w, start.x, start.z)
+      if (w.crouch || Math.abs(start.y - w.p.y) > 0.068) throw Error('Cannot return from the wheel')
+      return { start, station, through, end: { ...w.p } }
+    })
+  }
+  const saved = { ...walker, p: { ...walker.p } }
+  try {
+    walker.crouch = false
+    return {
+      doors: transit(walker),
+      forecastle: forecastle(walker, stairs),
+      roundhouses: roundhouses(walker),
+      helm: helm(walker),
+    }
+  } finally {
+    Object.assign(walker.p, saved.p)
+    saved.p = walker.p
+    Object.assign(walker, saved)
+  }
 }

@@ -2,57 +2,16 @@ import * as T from 'three/webgpu'
 import { clusterStream, casterVolume } from './clusterStream.js'
 import { earlyDepth } from './earlyDepth.js'
 import { batchSectors } from './batchSectors.js'
-import { MeshoptSimplifier as simplifier } from 'meshoptimizer/simplifier'
-import { boreMask } from './messBoards.js'
+import { trimOptics } from './glassBounds.js'
+import { behindShell } from './hold.js'
+import { weld } from './sectorData.js'
+import { prepareSurfaces, stageSurfaces } from './sectorJobs.js'
 
-// Hash positions, compare every component before welding. In particular UV0 and
-// UV1 hold irradiance and surface properties, not disposable texture coordinates.
-function compact(src, faces) {
-  const g = new T.BufferGeometry(),
-    attrs = Object.values(src.attributes)
-  const bits = new Uint32Array(
-    src.attributes.position.array.buffer,
-    src.attributes.position.array.byteOffset,
-    src.attributes.position.array.length
-  )
-  const count = faces.length * 3,
-    table = new Int32Array(2 ** Math.ceil(Math.log2(count * 1.35))).fill(-1)
-  const remap = new Uint32Array(count),
-    indices = new Uint32Array(count)
-  let n = 0,
-    k = 0
-  for (let i = 0; i < faces.length; i++)
-    for (let j = 0; j < 3; j++) {
-      const a = faces[i] + j,
-        s = 3 * a
-      let h =
-        (Math.imul(bits[s], 73856093) ^
-          Math.imul(bits[s + 1], 19349663) ^
-          Math.imul(bits[s + 2], 83492791)) >>>
-        0
-      h = (h ^ (h >>> 16)) & (table.length - 1)
-      lookup: while (table[h] >= 0) {
-        const b = remap[table[h]]
-        for (let t = 0; t < attrs.length; t++) {
-          const { array: v, itemSize: d } = attrs[t]
-          for (let l = 0; l < d; l++)
-            if (v[d * a + l] !== v[d * b + l]) {
-              h = (h + 1) & (table.length - 1)
-              continue lookup
-            }
-        }
-        break
-      }
-      if (table[h] === -1) {
-        remap[n] = a
-        table[h] = n++
-      }
-      indices[k++] = table[h]
-    }
-  for (const [key, { array: v, itemSize: d, normalized }] of Object.entries(src.attributes)) {
-    const buf = new v.constructor(n * d)
-    for (let i = 0; i < n; i++) for (let j = 0; j < d; j++) buf[i * d + j] = v[remap[i] * d + j]
-    g.setAttribute(key, new T.BufferAttribute(buf, d, normalized))
+function restore(attributes, { buffers, indices }) {
+  const g = new T.BufferGeometry()
+  for (const [name, array] of Object.entries(buffers)) {
+    const { itemSize, normalized } = attributes[name]
+    g.setAttribute(name, new T.BufferAttribute(array, itemSize, normalized))
   }
   index(g, indices)
   return g
@@ -60,53 +19,50 @@ function compact(src, faces) {
 function index(g, a) {
   g.setIndex(new T.BufferAttribute(g.attributes.position.count < 65535 ? new Uint16Array(a) : a, 1))
 }
-function simplify(src, stats, protect) {
-  if (!simplifier.supported || src.index.count < 3000) return src
-  const reduced = new T.BufferGeometry()
-  reduced.attributes = { ...src.attributes }
-  const positions = src.attributes.position.array
-  const ids32 = new Uint32Array(src.index.array)
-  const target = Math.floor((src.index.count * 0.32) / 3) * 3
-  const flags = ['ErrorAbsolute', 'LockBorder', 'Prune']
-  let pins
-  if (protect)
-    for (let i = 0; i < positions.length; i += 3) {
-      if (!protect(positions[i], positions[i + 1], positions[i + 2])) continue
-      pins ??= new Uint8Array(positions.length / 3)
-      pins[i / 3] = 1
-    }
-  const [ids, error] = pins
-    ? simplifier.simplifyWithAttributes(
-        ids32,
-        positions,
-        3,
-        new Float32Array(),
-        0,
-        [],
-        pins,
-        target,
-        0.012,
-        flags
-      )
-    : simplifier.simplify(ids32, positions, 3, target, 0.012, flags)
-  if (ids.length === 0 || ids.length > src.index.count * 0.86) return src
-  index(reduced, ids)
-  reduced.boundingBox = src.boundingBox
-  reduced.boundingSphere = src.boundingSphere
-  stats.reduced += (src.index.count - ids.length) / 3
-  stats.maxError = Math.max(stats.maxError, error)
-  return reduced
-}
 // These attributes are read as floats in both rendering and the fitted export.
 // Keep positions in metres. Leave animated data and out-of-range values alone.
 // Use signed normalized 16-bit normals and unsigned normalized light/finish.
-function packSurfaces(body, materials, stats) {
+export function surfacePacker(stats = { attributeBytesSaved: 0 }, rgbInput = false) {
   const seen = new Set(),
     encoded = new Map()
   function encode(name, a) {
     if (encoded.has(a)) return encoded.get(a)
     encoded.set(a, a)
     const v = a.array
+    // The imported spar colours are unorm8. Replicating the byte is
+    // exact in unorm16 and shares the workshop vertex layout.
+    if (
+      name === 'color' &&
+      a.normalized &&
+      (v instanceof Uint8Array || v instanceof Uint16Array) &&
+      !a.isInterleavedBufferAttribute &&
+      !a.isInstancedBufferAttribute &&
+      a.usage === T.StaticDrawUsage
+    ) {
+      // The imported opaque surfaces have a fourth channel. A vec4 input
+      // costs a second vertex program for every RGB workshop material.
+      // Only drop constant full opacity. Never strip a real alpha sample.
+      const byte = v instanceof Uint8Array
+      let size = a.itemSize
+      if (size === 4) {
+        size = 3
+        const full = byte ? 255 : 65535
+        for (let i = 3; i < v.length; i += 4)
+          if (v[i] !== full) {
+            size = 4
+            break
+          }
+      }
+      if (!byte && size === a.itemSize) return a
+      const pixels = new Uint16Array(size * a.count)
+      const factor = byte ? 257 : 1
+      for (let src = 0, dst = 0; src < v.length; src += a.itemSize)
+        for (let j = 0; j < size; j++) pixels[dst++] = v[src + j] * factor
+      const packed = new T.BufferAttribute(pixels, size, true)
+      encoded.set(a, packed)
+      stats.attributeBytesSaved += v.byteLength - pixels.byteLength
+      return packed
+    }
     if (
       a.isInterleavedBufferAttribute ||
       a.isInstancedBufferAttribute ||
@@ -118,22 +74,51 @@ function packSurfaces(body, materials, stats) {
     const signed = name === 'normal',
       limit = signed ? 32767 : 65535,
       min = signed ? -1 : 0
-    for (let i = 0; i < v.length; i++) if (!(v[i] >= min && v[i] <= 1)) return a
+    // Draco's quantized sky/lamp samples can overshoot white by two
+    // unorm16 steps. Clamp only this channel, never a rope's lay or
+    // the signed finish markers that also use texture coordinates.
+    const top = name === 'uv' ? 1 + 2 / 65535 : 1
+    for (let i = 0; i < v.length; i++) if (!(v[i] >= min && v[i] <= top)) return a
     const out = signed ? new Int16Array(v.length) : new Uint16Array(v.length)
-    for (let i = 0; i < v.length; i++) out[i] = Math.round(v[i] * limit)
-    const packed = new T.BufferAttribute(out, a.itemSize, true)
+    for (let i = 0; i < v.length; i++) out[i] = Math.round(Math.min(1, v[i]) * limit)
+    const raw = new T.BufferAttribute(out, a.itemSize, true)
+    const packed = name === 'color' ? colorView(raw) : raw
     encoded.set(a, packed)
     stats.attributeBytesSaved += v.byteLength - out.byteLength
     return packed
   }
-  function store(g) {
+  function colorView(c) {
+    // Only the six opaque hull finishes in ship.js read dye as vec3.
+    // Draco alpha can land one step below white. Keep all four samples
+    // in storage, but give those shaders the very same RGB input as the
+    // other sections, even on tiny fittings below the packing threshold.
+    if (
+      rgbInput &&
+      c?.itemSize === 4 &&
+      c.normalized &&
+      c.array instanceof Uint16Array &&
+      !c.isInstancedBufferAttribute &&
+      !c.isInterleavedBufferAttribute &&
+      c.usage === T.StaticDrawUsage
+    ) {
+      if (!encoded.has(c)) {
+        const buffer = new T.InterleavedBuffer(c.array, 4)
+        encoded.set(c, new T.InterleavedBufferAttribute(buffer, 3, 0, true))
+      }
+      return encoded.get(c)
+    }
+    return c
+  }
+  function store(g, spar = false) {
     if (seen.has(g)) return
     seen.add(g)
-    const p = g.attributes.position
-    if (!p || p.count < 300) return
+    const { position: p, color: c } = g.attributes
+    if (rgbInput && c?.itemSize === 4 && c.array instanceof Uint16Array) g.setAttribute('color', colorView(c))
+    if (!p || (!spar && p.count < 300)) return
     // Smaller workshop assemblies never went through the section welder.
     // Preserve the same geometry object, triangle order, groups and bounds.
     if (
+      !spar &&
       !g.index &&
       p.count % 3 === 0 &&
       !g.isInstancedBufferGeometry &&
@@ -149,7 +134,7 @@ function packSurfaces(body, materials, stats) {
     ) {
       const faces = new Uint32Array(p.count / 3)
       for (let i = 0; i < faces.length; i++) faces[i] = 3 * i
-      const welded = compact(g, faces)
+      const welded = restore(g.attributes, weld(g.attributes, faces))
       const stride = Object.values(g.attributes).reduce((s, a) => s + 4 * a.itemSize, 0)
       const saved = (p.count - welded.attributes.position.count) * stride - welded.index.array.byteLength
       if (saved > 0) {
@@ -163,9 +148,17 @@ function packSurfaces(body, materials, stats) {
       if (a) g.setAttribute(k, encode(k, a))
     }
   }
+  return store
+}
+function packSurfaces(body, node, materials, stats, live) {
+  const store = surfacePacker(stats, live)
   body.traverse((o) => {
     if (o.isMesh && materials.has(o.material) && !o.material.positionNode) store(o.geometry)
   })
+  for (const [name, group] of Object.entries(node))
+    if (name.startsWith('Spar_'))
+      for (const o of group.children)
+        if (o.isMesh && materials.has(o.material) && !o.material.positionNode) store(o.geometry, true)
   return store
 }
 // Distant anchor cables were always drawing every strand, even from shore.
@@ -206,58 +199,40 @@ function cableLevel(mesh) {
   const box = near.boundingBox,
     b = box.getCenter(new T.Vector3()),
     d = box.getSize(new T.Vector3()).multiplyScalar(0.5)
-  return (p, pixel, blocked) => {
-    const hide = blocked(b.x, b.y, b.z, d.x, d.y, d.z)
+  return (p, pixel, blocked, cut) => {
+    const hide = (box.max.y < 0.4 && behindShell(p, box, cut)) || blocked(b.x, b.y, b.z, d.x, d.y, d.z)
     mesh.layers.set(hide ? 2 : 0)
     const distant = box.distanceToPoint(p) * pixel > (mesh.geometry === far ? 0.006 : 0.008)
     mesh.geometry = hide || distant ? far : near
   }
 }
-export async function sectors(body, M, node, leads = []) {
-  const protect = boreMask(leads)
-  if (simplifier.supported) await simplifier.ready
-  const report = {
-    batches: 0,
-    sections: 0,
-    triangles: 0,
-    reduced: 0,
-    maxError: 0,
-    bytesSaved: 0,
-    hidden: 0,
-    queries: 0,
-    culled: 0,
-    far: 0,
+// Three r188 publishes a new WeakSet per completed GPU readback. isOccluded()
+// alone can repeat the same verdict for many frames during a queued turn or a
+// synchronous photo burst. Require separate results and fail open if the backend
+// stops exposing a generation, or if a readback stalls for four draws.
+export function observeOcclusion(cell, renderer) {
+  const context = renderer._currentRenderContext
+  const generation = context && renderer.backend?.getOcclusionData?.(context)?.occluded
+  if (!generation || !cell.generation || cell.camera !== context.camera) {
+    cell.camera = context?.camera
+    cell.score = cell.repeats = 0
+  } else if (generation === cell.generation) {
+    if (++cell.repeats >= 4) cell.score = 0
+    return
+  } else {
+    cell.repeats = 0
+    cell.score = renderer.isOccluded(cell.proxy) ? Math.min(4, cell.score + 1) : 0
   }
-  const eligible = new Set([M.paint, M.wood, M.metal, M.cloth, M.gold, M.carved])
-  const batches = new Map(),
-    cells = [],
-    v = new T.Vector3()
-  // Occlusion bounds are drawn after the opaque ship. They never write depth
-  // or colour. A hidden cell still gets a query, including when moving back.
-  const cube = new T.BoxGeometry(),
-    test = new T.MeshBasicNodeMaterial({ side: T.DoubleSide, colorWrite: false, depthWrite: false })
-  const add = (mesh, geo, low) => {
-    const box = geo.boundingBox,
-      center = box.getCenter(new T.Vector3()),
-      size = box.getSize(new T.Vector3())
-    mesh.userData.sectionGeometry = geo
-    const cell = { mesh, geo, low, box, center, size, score: 0, far: false }
-    cells.push(cell)
-    if (geo.index.count >= 240000 && size.y < 10) {
-      const proxy = (cell.proxy = new T.Mesh(cube, test))
-      proxy.name = 'Visibility bounds'
-      proxy.position.copy(center)
-      proxy.scale.copy(size).addScalar(0.86)
-      proxy.occlusionTest = true
-      proxy.renderOrder = 2000
-      proxy.raycast = () => {}
-      proxy.onAfterRender = (r) => {
-        cell.score = r.isOccluded(proxy) ? Math.min(6, cell.score + 1) : 0
-      }
-      mesh.parent.add(proxy)
-    }
-  }
-  for (const parent of [...body.children, ...node.Static_inside.children, ...node.Static_outside.children]) {
+  cell.generation = generation
+}
+
+export function visibilityTestMaterial() {
+  return new T.MeshBasicNodeMaterial({ side: T.DoubleSide, colorWrite: false, depthWrite: false })
+}
+
+function surfaceJobs(body, M, importedGroups, eligible) {
+  const sources = []
+  for (const parent of [...body.children, ...importedGroups]) {
     if (
       !parent.isMesh ||
       parent.isInstancedMesh ||
@@ -288,33 +263,96 @@ export async function sectors(body, M, node, leads = []) {
       )
     )
       continue
-    const bins = new Map(),
-      idx = src.index?.array,
-      count = idx?.length ?? p.count
-    for (let i = 0; i < count; i += 3) {
-      const a = idx ? idx[i] : i,
-        b = idx ? idx[i + 1] : i + 1,
-        c = idx ? idx[i + 2] : i + 2
-      const x = (p.getX(a) + p.getX(b) + p.getX(c)) / 3,
-        y = (p.getY(a) + p.getY(b) + p.getY(c)) / 3
-      const key = imported
-        ? Math.floor((x + 32) / 21) * 2 + (y < 5 ? 0 : 1)
-        : Math.floor((x + 32) / 14) * 4 + (y < 0.4 ? 0 : y < 4.9 ? 1 : y < 8 ? 2 : 3)
-      let list = bins.get(key)
-      if (!list) bins.set(key, (list = []))
-      if (imported) list.push(a, b, c)
-      else list.push(i)
+    sources.push({ parent, imported, protect: [M.metal, M.wood].includes(parent.material) })
+  }
+  return sources
+}
+
+export function stageFittings(body, M, leads) {
+  const fixed = surfaceJobs(body, M, [], new Set([M.cloth, M.wood]))
+  return stageSurfaces(fixed, leads)
+}
+
+export async function sectors(
+  body,
+  M,
+  node,
+  leads = [],
+  loading,
+  hold,
+  test = visibilityTestMaterial(),
+  staged
+) {
+  performance.mark('victory:fittings')
+  await loading?.(69, 'Joining the timbers')
+  const report = {
+    batches: 0,
+    sections: 0,
+    triangles: 0,
+    reduced: 0,
+    maxError: 0,
+    bytesSaved: 0,
+    sources: [],
+    hidden: 0,
+    queries: 0,
+    culled: 0,
+    far: 0,
+  }
+  const eligible = new Set([M.paint, M.wood, M.metal, M.cloth, M.gold, M.carved])
+  const batches = new Map(),
+    below = new Map(),
+    cells = [],
+    v = new T.Vector3()
+  // Occlusion bounds are drawn after the opaque ship. They never write depth
+  // or colour. A hidden cell still gets a query, including when moving back.
+  const cube = new T.BoxGeometry()
+  const add = (mesh, geo, low, enclosed = false) => {
+    const box = geo.boundingBox,
+      center = box.getCenter(new T.Vector3()),
+      size = box.getSize(new T.Vector3())
+    mesh.userData.sectionGeometry = geo
+    const cell = { mesh, geo, low, box, center, size, score: 0, far: false, enclosed }
+    if (enclosed) mesh.userData.belowSill = true
+    cells.push(cell)
+    if (geo.index.count >= 240000 && size.y < 10) {
+      const proxy = (cell.proxy = new T.Mesh(cube, test))
+      proxy.name = 'Visibility bounds'
+      proxy.position.copy(center)
+      proxy.scale.copy(size).addScalar(0.86)
+      proxy.occlusionTest = true
+      proxy.renderOrder = 2000
+      proxy.raycast = () => {}
+      proxy.onAfterRender = (r) => observeOcclusion(cell, r)
+      mesh.parent.add(proxy)
     }
-    // Coalesce tiny outliers to avoid submitting hundreds of small draws.
-    const small = []
-    for (const [key, list] of bins)
-      if (list.length < (imported ? 21000 : 7000)) {
-        small.push(...list)
-        bins.delete(key)
-      }
-    if (small.length) bins.set('rest', small)
+  }
+  const sources = surfaceJobs(
+    body,
+    M,
+    [...node.Static_inside.children, ...node.Static_outside.children],
+    eligible
+  )
+  const workshop = sources.filter((s) => !s.imported)
+  const prepared = staged
+    ? await staged(workshop, report)
+    : await prepareSurfaces(workshop, leads, !!loading, report)
+  performance.mark('victory:weld')
+  for (const { parent, imported } of sources) {
+    const src = parent.geometry,
+      p = src.attributes.position
+    const count = src.index?.count ?? p.count
+    const parts = imported ? splitImported(src) : prepared.get(parent)
     let sum = 0
-    for (const [key, faces] of bins) {
+    const source = {
+      name: parent.name || parent.parent.name || 'Fitting',
+      material: Object.keys(M).find((k) => M[k] === parent.material),
+      triangles: count / 3,
+      parts: [0, 0, 0, 0],
+      shadow: 0,
+    }
+    report.sources.push(source)
+    for (const part of parts) {
+      const { key, indices: faces, reduced } = part
       let geo
       if (imported) {
         geo = new T.BufferGeometry()
@@ -323,20 +361,36 @@ export async function sectors(body, M, node, leads = []) {
         geo.boundingBox = new T.Box3()
         for (const i of faces) geo.boundingBox.expandByPoint(v.fromBufferAttribute(p, i))
       } else {
-        geo = compact(src, faces)
+        geo = restore(src.attributes, part)
         geo.computeBoundingBox()
         for (const a of Object.values(geo.attributes))
           report.bytesSaved += (geo.index.count - a.count) * a.itemSize * a.array.BYTES_PER_ELEMENT
       }
       geo.boundingSphere = geo.boundingBox.getBoundingSphere(new T.Sphere())
-      const low = imported
-        ? geo
-        : simplify(geo, report, [M.metal, M.wood].includes(parent.material) ? protect : null)
+      let low = geo
+      if (reduced) {
+        low = new T.BufferGeometry()
+        low.attributes = { ...geo.attributes }
+        index(low, reduced.ids)
+        low.boundingBox = geo.boundingBox
+        low.boundingSphere = geo.boundingSphere
+        report.reduced += (geo.index.count - reduced.ids.length) / 3
+        report.maxError = Math.max(report.maxError, reduced.error)
+      }
 
       sum += geo.index.count
+      const highest = geo.boundingBox.max.y
+      source.parts[highest < 0.4 ? 0 : highest < 5 ? 1 : highest < 7.2 ? 2 : 3] += geo.index.count / 3
+      if (parent.castShadow && (imported || highest > 5)) source.shadow += low.index.count / 3
       if (!imported) {
-        let batch = batches.get(parent.material)
-        if (!batch) batches.set(parent.material, (batch = []))
+        // Separate vertex buffers, not just draw ranges. An exterior
+        // detail or shadow caster sharing a vertex stream uploads all of it.
+        // Only interior workshop parts, never skin, keel or rudder.
+        const { min, max } = geo.boundingBox
+        const store =
+          highest < 0.45 && min.x >= -25.3 && max.x <= 24.5 && min.z >= -7 && max.z <= 7 ? below : batches
+        let batch = store.get(parent.material)
+        if (!batch) store.set(parent.material, (batch = []))
         batch.push({ key, geo, low, cast: parent.castShadow && geo.boundingBox.max.y > 5 })
       } else {
         const mesh = new T.Mesh(geo, parent.material)
@@ -352,11 +406,17 @@ export async function sectors(body, M, node, leads = []) {
     report.batches++
     // Keep the mesh object as a group so parent visibility and picking survive.
     parent.layers.disableAll()
-    if (!imported) parent.geometry = new T.BufferGeometry()
+    if (!imported) {
+      parent.geometry = new T.BufferGeometry()
+      // Lantern fittings joined the ordinary opaque cells. The empty
+      // source has neither optics nor an independent range to cull.
+      delete parent.userData.opticalBounds
+      prepared.delete(parent)
+    }
   }
   // One vertex store per surface. Adjacent workshops sharing a surface use a
   // single index stream per cell. The sun uses one low-detail stream per surface.
-  for (const [mat, batch] of batches) {
+  for (const [mat, batch] of [...batches, ...below]) {
     const attrs = {},
       groups = new Map(),
       shadow = []
@@ -410,12 +470,15 @@ export async function sectors(body, M, node, leads = []) {
       mesh.name = 'Section ' + ++report.sections
       mesh.receiveShadow = true
       body.add(mesh)
-      add(mesh, geo, low)
+      add(mesh, geo, low, below.get(mat) === batch)
     }
   }
   batches.clear()
+  below.clear()
+  performance.mark('victory:batch')
+  await loading?.(75, 'Preparing the hull')
   report.attributeBytesSaved = 0
-  const store = packSurfaces(body, eligible, report)
+  const store = packSurfaces(body, node, eligible, report, !!loading)
   // Fixed rope returns span both sides and three batteries. Their custom
   // index stream bypasses the workshop welder above.
   const returns = body.children.find((o) => o.name === 'Breeching returns')
@@ -437,7 +500,11 @@ export async function sectors(body, M, node, leads = []) {
   const submit = batchSectors(cells, report)
   const casters = sunMeshes
     .filter((o) => o.geometry.index.count >= 60000)
-    .map((mesh) => ({ mesh, full: mesh.geometry, select: clusterStream(mesh.geometry, 384) }))
+    .map((mesh) => ({
+      mesh,
+      full: mesh.geometry,
+      select: clusterStream(mesh.geometry, 384, { depthOnly: true }),
+    }))
   const volume = new T.Frustum(),
     sunDir = new T.Vector3()
   const budget = { remaining: 0, trim: true },
@@ -492,13 +559,15 @@ export async function sectors(body, M, node, leads = []) {
     last = new T.Vector3(),
     forward = new T.Vector3(),
     dir = new T.Vector3()
-  const ballast = body.children.filter((o) => o.userData.shingle)
-  let stillFrames = 0
+  const projection = new T.Matrix4()
+  let stillFrames = 0,
+    opening = !!loading
   function step(camera, p, cut, blocked) {
     budget.indices = budget.fallback = sunBudget.indices = sunBudget.fallback = 0
     shellDepth(cut)
     matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(body.matrixWorld)
     frustum.setFromProjectionMatrix(matrix, camera.coordinateSystem, camera.reversedDepth)
+    hold?.step(p, cut, frustum)
     camera.getWorldDirection(dir).transformDirection(matrix.copy(body.matrixWorld).invert())
     const travel = last.distanceToSquared(p),
       facing = dir.dot(forward)
@@ -508,12 +577,13 @@ export async function sectors(body, M, node, leads = []) {
     stillFrames = travel < 0.000025 && facing > 0.9999995 ? stillFrames + 1 : 0
     budget.remaining = stillFrames >= 3 ? 4200 : 0
     sunBudget.remaining = stillFrames >= 3 ? 4800 : 0
-    const reset = cut || travel > 0.012 || facing < 0.999
+    const reset = cut || travel > 0.012 || facing < 0.999 || !projection.equals(camera.projectionMatrix)
+    projection.copy(camera.projectionMatrix)
     last.copy(p)
     forward.copy(dir)
-    report.hidden = report.culled = report.far = report.queries = 0
+    report.hidden = report.culled = report.far = report.queries = report.belowSkipped = 0
     const pixel = (2 * Math.tan((camera.fov * Math.PI) / 360)) / Math.max(1, innerHeight)
-    for (const update of cables) update(p, pixel, blocked)
+    for (const update of cables) update(p, pixel, blocked, cut)
     const canSeePane = (box) => {
       if (!frustum.intersectsBox(box)) return false
       const { min: a, max: b } = box
@@ -528,19 +598,25 @@ export async function sectors(body, M, node, leads = []) {
     }
     for (const { mesh, panes } of windows) mesh.layers.set(panes.some(canSeePane) ? 0 : 2)
     for (const mesh of optics) {
-      const { center: b, extent: d, box, panes } = mesh.userData.opticalBounds
+      const { center: b, extent: d, box } = mesh.userData.opticalBounds
       mesh.visible =
         frustum.intersectsBox(box) &&
         !blocked(b.x, b.y, b.z, d.x, d.y, d.z) &&
-        (!panes || panes.some(canSeePane))
+        trimOptics(mesh, canSeePane, cut)
     }
     for (const c of cells) {
       const { mesh, geo, low, box, center: b, size: d, proxy } = c
       const dist = box.distanceToPoint(p)
-      const reject = !frustum.intersectsBox(box) || blocked(b.x, b.y, b.z, d.x * 0.5, d.y * 0.5, d.z * 0.5)
+      const closed = c.enclosed && behindShell(p, box, cut)
+      if (closed) report.belowSkipped += geo.index.count / 3
+      const reject =
+        closed || !frustum.intersectsBox(box) || blocked(b.x, b.y, b.z, d.x * 0.5, d.y * 0.5, d.z * 0.5)
       if (proxy) {
         proxy.visible = !cut && !reject && dist > 1.15 && dist < 50
-        if (!proxy.visible || reset) c.score = 0
+        if (!proxy.visible || reset) {
+          c.score = 0
+          c.generation = null
+        }
         if (proxy.visible) report.queries++
       }
       const hidden = reject || c.score >= 4
@@ -563,14 +639,42 @@ export async function sectors(body, M, node, leads = []) {
     }
     report.cameraFallback = budget.fallback
     report.cameraIndices = budget.indices
-    submit(cut, stillFrames < 3)
-    for (const o of ballast) {
-      const s = o.boundingSphere
-      o.visible =
-        frustum.intersectsSphere(s) &&
-        s.distanceToPoint(p) < (o.visible ? 7 : 5.8) &&
-        !blocked(s.center.x, -6.15, s.center.z, s.radius, 0.35, s.radius)
-    }
+    submit(cut, stillFrames < 3, opening)
+    opening = false
+    if (hold?.stats.stonesActive)
+      for (const o of hold.ballast) {
+        const s = o.boundingSphere
+        o.visible =
+          frustum.intersectsSphere(s) &&
+          s.distanceToPoint(p) < (o.visible ? 7 : 5.8) &&
+          !blocked(s.center.x, -6.15, s.center.z, s.radius, 0.35, s.radius)
+      }
   }
-  return { report, step, updateCasters }
+  return { report, step, updateCasters, frustum }
+}
+
+// Imported meshes retain the original attribute streams and pick IDs.
+function splitImported(src) {
+  const p = src.attributes.position,
+    idx = src.index.array,
+    bins = new Map()
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = idx[i],
+      b = idx[i + 1],
+      c = idx[i + 2]
+    const x = (p.getX(a) + p.getX(b) + p.getX(c)) / 3
+    const y = (p.getY(a) + p.getY(b) + p.getY(c)) / 3
+    const key = Math.floor((x + 32) / 21) * 2 + (y < 5 ? 0 : 1)
+    let list = bins.get(key)
+    if (!list) bins.set(key, (list = []))
+    list.push(a, b, c)
+  }
+  const small = []
+  for (const [key, list] of bins)
+    if (list.length < 21000) {
+      small.push(...list)
+      bins.delete(key)
+    }
+  if (small.length) bins.set('rest', small)
+  return [...bins].map(([key, indices]) => ({ key, indices }))
 }

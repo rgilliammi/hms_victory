@@ -38,16 +38,93 @@ export function casterVolume(volume, frustum, light) {
   }
   return volume
 }
-export function clusterStream(source, block = 128) {
+
+// Only the separate opaque shadow pass can change triangle order. Keep
+// surviving blocks in their previous slots. Fill holes with new blocks or
+// the displaced end of a shrinking list. A partial block must stay last.
+// No vertex remap, new draws or change to the camera's face ordering.
+function shadowSlots(ids, stride, mask) {
+  const order = new Int32Array(mask.length).fill(-1)
+  const resident = new Uint8Array(mask.length)
+  const full = Math.floor(ids.length / stride)
+  const tail = ids.length % stride
+  let previous = 0
+  return (g, count, budget) => {
+    const { index } = g
+    const short = tail && mask[full]
+    const slots = count - short
+    const length = slots * stride + (short ? tail : 0)
+    resident.fill(0)
+    for (let i = 0; i < slots; i++) {
+      const block = order[i]
+      if (i < previous && block >= 0 && mask[block]) resident[block] = 1
+      else order[i] = -1
+    }
+    let hole = 0,
+      writes = 0
+    // Three creates the first GPU buffer from the complete typed array.
+    // Later submissions can be skipped by culling. Keep all pending dirty
+    // ranges until the backend consumes them, including on a camera cut.
+    const fresh = index.version === 0
+    function put(j, block, size) {
+      const offset = j * stride,
+        start = block * stride
+      index.array.set(ids.subarray(start, start + size), offset)
+      if (!fresh) index.addUpdateRange(offset, size)
+      writes += size
+    }
+    for (let block = 0; block < full; block++) {
+      if (!mask[block] || resident[block]) continue
+      while (order[hole] !== -1) hole++
+      put(hole, block, stride)
+      order[hole++] = block
+    }
+    if (short && (previous !== slots || order[slots] !== full)) {
+      put(slots, full, tail)
+      order[slots] = full
+    }
+    if (!short && tail) order[slots] = -1
+    previous = slots
+    if (index.updateRanges.length > 64) {
+      index.clearUpdateRanges()
+      index.addUpdateRange(0, length)
+    }
+    g.setDrawRange(0, length)
+    if (writes) index.needsUpdate = true
+    if (budget) budget.indices = (budget.indices || 0) + writes
+    return g
+  }
+}
+
+export function clusterStream(source, block = 128, { depthOnly = false } = {}) {
   const ids = source.index.array,
     p = source.attributes.position
   const stride = block * 3
   const chunks = [],
     v = new Vector3()
+  const xyz = p.itemSize === 3 && !p.normalized && !p.isInterleavedBufferAttribute ? p.array : null
   for (let start = 0; start < ids.length; start += stride) {
     const bounds = new Box3()
     const end = Math.min(start + stride, ids.length)
-    for (let k = start; k < end; k++) bounds.expandByPoint(v.fromBufferAttribute(p, ids[k]))
+    if (xyz) {
+      let x = Infinity,
+        y = Infinity,
+        z = Infinity,
+        X = -Infinity,
+        Y = -Infinity,
+        Z = -Infinity
+      for (let k = start; k < end; k++) {
+        const i = ids[k] * 3
+        x = Math.min(x, xyz[i])
+        X = Math.max(X, xyz[i])
+        y = Math.min(y, xyz[i + 1])
+        Y = Math.max(Y, xyz[i + 1])
+        z = Math.min(z, xyz[i + 2])
+        Z = Math.max(Z, xyz[i + 2])
+      }
+      bounds.min.set(x, y, z)
+      bounds.max.set(X, Y, Z)
+    } else for (let k = start; k < end; k++) bounds.expandByPoint(v.fromBufferAttribute(p, ids[k]))
     chunks.push(bounds.expandByScalar(0.16))
   }
   // During a turn trim contiguous invisible ends directly in drawRange.
@@ -86,6 +163,7 @@ export function clusterStream(source, block = 128) {
     return windowGeo
   }
   const mask = new Uint8Array(chunks.length)
+  const packShadow = depthOnly ? shadowSlots(ids, stride, mask) : null
   let current = null,
     last = null,
     saved
@@ -162,6 +240,10 @@ export function clusterStream(source, block = 128) {
       current.boundingBox = source.boundingBox
       current.boundingSphere = source.boundingSphere
       current.setIndex(new BufferAttribute(new ids.constructor(ids.length), 1))
+    }
+    if (packShadow) {
+      saved = packShadow(current, count, budget)
+      return saved
     }
     const index = current.index
     let n = 0

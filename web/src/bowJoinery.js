@@ -66,13 +66,27 @@ export function grateBars(emit) {
             [1.92, w],
           ]
         : [[-w, w]]
-    for (const [a, b] of spans) emit(point(x, a), point(x, b), 0.064, 0.102)
+    // The roundhouse sole is slightly below the head gratings. End both
+    // sets of bars against its framing, including the seat trunk.
+    for (const [a, b] of spans) {
+      if (x > 26.32 || (a >= -2 && b <= 2)) emit(point(x, a), point(x, b), 0.064, 0.102)
+      else {
+        const side = Math.sign(a)
+        emit(point(x, side * 1.92), point(x, side * 2.77), 0.064, 0.102)
+        if (w > 3.54) emit(point(x, side * 3.53), point(x, side * w), 0.064, 0.102)
+      }
+    }
     if (!i) continue
     const prev = x - 0.1495
     for (let j = -27; j <= 27; j++) {
       const z = j * 0.15
       if (Math.abs(z) > width(prev) - 0.04) continue
-      const from = doors.some((d) => Math.abs(z - d) < 0.48) ? Math.max(prev, 26.88) : prev
+      const start = doors.some((d) => Math.abs(z - d) < 0.48)
+        ? 26.88
+        : Math.abs(Math.abs(z) - 3.15) < 0.415
+          ? 26.32
+          : prev
+      const from = Math.max(prev, start)
       if (from >= x) continue
       const to =
         Math.abs(z) <= w - 0.025

@@ -1,6 +1,13 @@
 {
   "files": {
-    "includes": ["src/**/*.js", "qa/**/*.mjs", "vite.config.js", "!!src/woolD.js", "!!src/canvasD.js"]
+    "includes": [
+      "src/**/*.js",
+      "qa/**/*.mjs",
+      "vite.config.js",
+      "pack-fields.mjs",
+      "!!src/woolD.js",
+      "!!src/canvasD.js"
+    ]
   },
   "formatter": {
     "enabled": true,

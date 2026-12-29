@@ -65,6 +65,31 @@ test('each cable has a framed opening at the manger', () => {
   )
 })
 
+// The sampling count depends on the length of the lead through the bow.
+// Compare the buried runs in metres. A wrong sample index can both miss
+// a damaged tier and flag a legitimate change to the turn over the lip.
+function fixedTier(m, saved) {
+  const { n, k } = m.userData.cableGrid
+  const { path } = m.geometry.parameters
+  let row = 0
+  if (path.points[0].y > 0) {
+    while (row < n && path.getPointAt(row / n).y >= 0.235) row++
+    const p = path.getPointAt(row / n)
+    assert(
+      Math.abs(p.x - 6.95) < 0.05 && Math.abs(Math.abs(p.z) - 0.81) < 0.04 && p.y > 0.19 && p.y < 0.235,
+      'cable must descend through the main hatch before joining the tier'
+    )
+    assert(path.getLength() * (1 - row / n) > 85, 'missing cable runs below the hatch')
+  }
+  const stride = 3 * (k + 1)
+  const current = m.geometry.attributes.position.array
+  assert.equal(current.length, saved.length)
+  for (let j = row * stride; j < saved.length; j++) {
+    if (current[j] !== saved[j])
+      assert.fail('cable tier moved at row ' + Math.floor(j / stride) + ', coordinate ' + (j % stride))
+  }
+}
+
 test('the two cables clear the main coaming without moving the tiers', () => {
   assert.equal(stats.cables, 2)
   let gap = Infinity
@@ -88,15 +113,12 @@ test('the two cables clear the main coaming without moving the tiers', () => {
     }
   }
   for (const [i, m] of cables.entries()) {
-    const { position: p, color, uv1 } = m.geometry.attributes
+    const { color, uv1 } = m.geometry.attributes
     const { n, k } = m.userData.cableGrid
     assert.equal(m.geometry.index.count, 6 * (n * k + k - 2))
-    if (m.geometry.parameters.path.points[0].y < 0) {
-      assert.deepEqual(p.array, original[i])
-      continue
-    }
+    fixedTier(m, original[i])
+    if (m.geometry.parameters.path.points[0].y < 0) continue
     check(m.geometry)
-    assert.deepEqual(p.array.subarray(740 * (k + 1) * 3), original[i].subarray(740 * (k + 1) * 3))
     assert(color.array.every(Number.isFinite) && uv1.array.every(Number.isFinite))
     for (let row = 0; row < 650; row++) {
       const j = row * (k + 1)

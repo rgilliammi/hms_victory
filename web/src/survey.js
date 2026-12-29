@@ -1,5 +1,10 @@
+import { textureContext } from './texels.js'
+import { BALLAST } from './hold.js'
+import { plankDepth } from './deckLevel.js'
+import { binnacleX, binnacleBase } from './helmLayout.js'
 import { finishes } from './finishes.js'
 import { chairDrape } from './cabinDetails.js'
+import { clothProbe } from './axisProbe.js'
 import { openCockpit } from './orlopJoinery.js'
 import { cotRecess, slungCots } from './slungCots.js'
 import { cotShell, leafCenter, diningLinen, diningSurface } from './cabinFit.js'
@@ -51,7 +56,7 @@ export function lanternLeads(f) {
   if (seats.length !== hangers.length) throw Error('Missing suspended lanterns')
   return seats
 }
-export function survey({ body, node, M, J, deckY, cutMask, U }) {
+export function survey({ body, node, M, J, deckY, cutMask, U, paintings, hold }) {
   const { part, finish } = workshop(),
     stats = { posts: [], pillars: 0, messes: 0, buckets: 0, chairs: 0 },
     labels = []
@@ -163,12 +168,23 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
       ],
       c
     )
-    // The exported shaft stops 300 mm below the nominal deck whether a beam crosses it or not.
-    const ceiling = base + h + 0.3
-    box(x, ceiling - 0.148, station, 0.193, 0.308, 0.193, c)
-    box(x, ceiling - 0.064, station, 0.39, 0.134, 0.245, c)
-    box(x, ceiling - 0.13, station, 0.3, 0.031, 0.22, pitch)
-    stats.posts.push({ x, z: station, lo: base })
+    // The master leaves 300 mm to the *top* of the next deck. Fit
+    // both the head and its wider bearer to the rising underside.
+    const floor = base + h + 0.3
+    const level = [0.62, 2.9, 5.1, 7.25].find((t) => Math.abs(deckY(x, t) - floor) < 0.005)
+    if (level === undefined) throw Error('Check post head level at ' + x)
+    const head = (width, depth, drop) => {
+      const g = box(x, floor - drop / 2, station, width, drop, depth, c)
+      const p = g.attributes.position
+      for (let i = 0; i < p.count; i++)
+        if (p.getY(i) > floor - 0.001) {
+          p.setY(i, deckY(p.getX(i), level, p.getZ(i)) - plankDepth + 0.012)
+        }
+    }
+    head(0.193, 0.193, 0.302)
+    head(0.39, 0.245, 0.131)
+    box(x, floor - 0.13, station, 0.3, 0.031, 0.22, pitch)
+    stats.posts.push({ x, z: station, lo: base, level })
     stats.pillars++
 
     return true
@@ -245,7 +261,7 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
   // Rows of black leather buckets on iron hooks with a painted crown and royal cypher.
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 256
-  const ctx = canvas.getContext('2d')
+  const ctx = textureContext(canvas)
   ctx.fillStyle = ctx.strokeStyle = '#d6a853'
   // Interlaced brush strokes below the crown, with a long returning tail.
   ctx.lineCap = 'round'
@@ -293,6 +309,7 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
   const map = new T.CanvasTexture(canvas)
   map.colorSpace = T.SRGBColorSpace
   map.anisotropy = 8
+  paintings?.set('bucket', map)
   function bucket(x, y, z, across = false) {
     lathe(
       x,
@@ -945,14 +962,8 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
       else fabric(g, palette[kind])
     }
     // Probe the finished front from outside. Every button and braid shares that surface.
-    const probe = new T.Mesh(dress, new T.MeshBasicMaterial({ side: T.DoubleSide }))
-    const ray = new T.Raycaster()
-    const surface = (x, drop, lift) => {
-      ray.set(V(...cut(x, -drop, 0.5)), V().setComponent(across, -dir))
-      const hit = ray.intersectObject(probe, false)[0]
-      if (!hit) return null
-      return hit.point.setComponent(across, hit.point.getComponent(across) + dir * lift).toArray()
-    }
+    const probe = clothProbe(dress, across, dir)
+    const surface = (x, drop, lift) => probe(cut(x, -drop, 0.5), lift)
     if (!chair) {
       // The hanging loop actually wraps the end of the peg. Cabin screens
       // have no original pegs, so extend a hardwood pin from the partition.
@@ -994,7 +1005,6 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
         stats.buttons++
       }
     }
-    probe.material.dispose()
     stats.coats++
   }
   replaceParts(hardware, goldParts, (o) => retired.has(o))
@@ -1329,14 +1339,9 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
   // Orlop cockpit. Finish the bulkheads around the existing cubicles.
   sky = 0.021
   stats.openGrilles = openCockpit(painted)
-  // Shingle ballast follows the triangulated bed. Fixed seed for stable close views.
-  const stones = new T.DodecahedronGeometry(1, 0),
-    rock = workshop()
-  rock.part('paint', stones, [0.371, 0.302, 0.239], 0.93, 0, 0.025)
-  const geo = rock.finish()[0][1],
-    locations = []
-  let seed = 1765
-  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  // Later fitting operations replace the index streams. Keep only the
+  // small bed footprint, in the original order for deterministic scatter.
+  const bed = []
   for (const o of inside) {
     const { position: p } = o.geometry.attributes,
       idx = o.geometry.index.array
@@ -1344,65 +1349,17 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
       const a = idx[j],
         b = idx[j + 1],
         c = idx[j + 2]
-      if ([a, b, c].some((i) => Math.abs(p.getY(i) + 6.13) > 0.21) || Math.abs(p.getX(a) - p.getX(b)) > 0.48)
+      if (
+        Math.abs(p.getY(a) + 6.13) > 0.21 ||
+        Math.abs(p.getY(b) + 6.13) > 0.21 ||
+        Math.abs(p.getY(c) + 6.13) > 0.21 ||
+        Math.abs(p.getX(a) - p.getX(b)) > 0.48
+      )
         continue
-      const A = V().fromBufferAttribute(p, a),
-        B = V().fromBufferAttribute(p, b).sub(A),
-        C = V().fromBufferAttribute(p, c).sub(A)
-      const area = Math.abs(B.x * C.z - C.x * B.z) * 0.5
-      if (area < 0.014 || area > 0.145) continue
-      for (let k = 0; k < area * 89; k++) {
-        let u = rand(),
-          v = rand()
-        if (u + v > 1) {
-          u = 1 - u
-          v = 1 - v
-        }
-        locations.push(A.clone().addScaledVector(B, u).addScaledVector(C, v))
-      }
+      for (const i of [a, b, c]) bed.push(p.getX(i), p.getY(i), p.getZ(i))
     }
   }
-  if (locations.length) {
-    const n = locations.length,
-      light = new Float32Array(n * 2)
-    geo.setAttribute('iLight', new T.InstancedBufferAttribute(light, 2))
-    const im = new T.InstancedMesh(geo, M.paintI, n)
-    const t = new T.Object3D()
-    locations.forEach((p, i) => {
-      const r = 0.045 + 0.043 * rand()
-      t.position.copy(p)
-      t.rotation.set(rand() * 0.26, rand() * 6.28, rand() * 0.25)
-      t.scale.set(r, r * 0.47, r * 0.8)
-      t.updateMatrix()
-      im.setMatrixAt(i, t.matrix)
-      light[i * 2] = 0.45 + rand() * 0.55
-    })
-    // Spatially coherent bins instead of a single ship-length bounding sphere.
-    const groups = new Map()
-    locations.forEach((p, i) => {
-      const k = Math.floor(p.x / 3.6)
-      if (!groups.has(k)) groups.set(k, [])
-      groups.get(k).push(i)
-    })
-    const matrix = new T.Matrix4()
-    for (const batch of groups.values()) {
-      const g = geo.clone(),
-        o = new T.InstancedMesh(g, M.paintI, batch.length)
-      const weights = new T.InstancedBufferAttribute(new Float32Array(batch.length * 2), 2)
-      g.setAttribute('iLight', weights)
-      batch.forEach((i, j) => {
-        im.getMatrixAt(i, matrix)
-        o.setMatrixAt(j, matrix)
-        weights.setXY(j, light[i * 2], light[i * 2 + 1])
-      })
-      o.name = 'Shingle'
-      o.receiveShadow = true
-      o.userData.shingle = o.userData.decorative = true
-      o.computeBoundingSphere()
-      body.add(o)
-    }
-  }
-  stats.stones = locations.length
+  hold.add((group) => scatterBed(group, M, bed, stats), BALLAST)
   // Round the original mast partners without covering up the new iron eyes.
   for (const o of node.Static_outside.children) {
     const g = o.geometry
@@ -1590,8 +1547,8 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
     }
   }
   box(-24.5, roof + 1.132, 0, 3.03, 0.079, 0.095, dark)
-  const X = J.wheel[0] + 2,
-    H = deckY(X - 2, 7.25)
+  const X = binnacleX,
+    H = binnacleBase
   for (const s of [-1, 1]) {
     for (const q of [-1, 0, 1]) {
       const z = q * 0.552
@@ -1871,4 +1828,76 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
   }
   for (const [type, g] of finish()) attach(g, M[type])
   return stats
+}
+
+function scatterBed(body, M, bed, stats) {
+  // Shingle ballast follows the triangulated bed. Fixed seed for stable close views.
+  const stones = new T.DodecahedronGeometry(1, 0),
+    rock = workshop()
+  rock.part('paint', stones, [0.371, 0.302, 0.239], 0.93, 0, 0.025)
+  const geo = rock.finish()[0][1],
+    locations = []
+  let seed = 1765
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  for (let j = 0; j < bed.length; j += 9) {
+    const A = V().fromArray(bed, j),
+      B = V()
+        .fromArray(bed, j + 3)
+        .sub(A),
+      C = V()
+        .fromArray(bed, j + 6)
+        .sub(A)
+    const area = Math.abs(B.x * C.z - C.x * B.z) * 0.5
+    if (area < 0.014 || area > 0.145) continue
+    for (let k = 0; k < area * 89; k++) {
+      let u = rand(),
+        v = rand()
+      if (u + v > 1) {
+        u = 1 - u
+        v = 1 - v
+      }
+      locations.push(A.clone().addScaledVector(B, u).addScaledVector(C, v))
+    }
+  }
+  if (locations.length) {
+    const n = locations.length,
+      light = new Float32Array(n * 2)
+    geo.setAttribute('iLight', new T.InstancedBufferAttribute(light, 2))
+    const im = new T.InstancedMesh(geo, M.paintI, n)
+    const t = new T.Object3D()
+    locations.forEach((p, i) => {
+      const r = 0.045 + 0.043 * rand()
+      t.position.copy(p)
+      t.rotation.set(rand() * 0.26, rand() * 6.28, rand() * 0.25)
+      t.scale.set(r, r * 0.47, r * 0.8)
+      t.updateMatrix()
+      im.setMatrixAt(i, t.matrix)
+      light[i * 2] = 0.45 + rand() * 0.55
+    })
+    // Spatially coherent bins instead of a single ship-length bounding sphere.
+    const groups = new Map()
+    locations.forEach((p, i) => {
+      const k = Math.floor(p.x / 3.6)
+      if (!groups.has(k)) groups.set(k, [])
+      groups.get(k).push(i)
+    })
+    const matrix = new T.Matrix4()
+    for (const batch of groups.values()) {
+      const g = geo.clone(),
+        o = new T.InstancedMesh(g, M.paintI, batch.length)
+      const weights = new T.InstancedBufferAttribute(new Float32Array(batch.length * 2), 2)
+      g.setAttribute('iLight', weights)
+      batch.forEach((i, j) => {
+        im.getMatrixAt(i, matrix)
+        o.setMatrixAt(j, matrix)
+        weights.setXY(j, light[i * 2], light[i * 2 + 1])
+      })
+      o.name = 'Shingle'
+      o.receiveShadow = true
+      o.userData.shingle = o.userData.decorative = true
+      o.computeBoundingSphere()
+      body.add(o)
+    }
+  }
+  stats.stones = locations.length
 }

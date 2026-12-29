@@ -1,3 +1,4 @@
+import { fitViewport } from './viewport.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { tracking, miniature } from './tracking.js'
 import * as T from 'three'
@@ -245,8 +246,12 @@ async function boot() {
     if (renderer.xr.isPresenting) return
     camera.aspect = innerWidth / innerHeight
     camera.updateProjectionMatrix()
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.7, Math.sqrt(1750000 / (innerWidth * innerHeight))))
-    renderer.setSize(innerWidth, innerHeight, false)
+    fitViewport(
+      renderer,
+      innerWidth,
+      innerHeight,
+      Math.min(devicePixelRatio, 1.7, Math.sqrt(1750000 / (innerWidth * innerHeight)))
+    )
   }
   addEventListener('resize', resize)
   resize()
