@@ -87,7 +87,8 @@ async function review() {
       return ['/src/materials/' + name + '.bin', readFileSync(file)]
     })
   )
-  const save = captureWriter(join(out, proof))
+  // A candidate archive and the disposable comparison have separate lifetimes.
+  const save = captureWriter(join(process.env.VICTORY_REVIEW_ROOT || out, proof))
   const used = new Set()
   const server = await createServer({
     root: web,

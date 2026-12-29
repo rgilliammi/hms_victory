@@ -236,7 +236,7 @@ async function prepare(ship,T,opt,catalog,meta){
 }
 
 import {loadShip} from './ship.js'
-import {boreMask} from './messBoards.js'
+import {boreMask} from './sectorData.js'
 import * as T from 'three/webgpu'
 import {MeshoptSimplifier as opt} from 'meshoptimizer/simplifier'
 async function exportShip(){
