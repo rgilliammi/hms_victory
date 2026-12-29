@@ -2539,7 +2539,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
       P.push(a.x, a.y, a.z, r)
       Q.push(b.x, b.y, b.z, sag)
       X.push(j / n, (j + 1) / n)
-      Y.push(0, 0, 1, 0)
+      Y.push(0, 0, 4, 0)
     }
   })
   bindNets(F, (a, b) => {

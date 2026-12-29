@@ -613,7 +613,7 @@ export function surfaces(scene, J, bones, sd, [map, occ, bytes, lighting, tow], 
          :(t*length(b-a)/max(.02,3.45*A.w)+position.y*.52);
        p+=(b-a)/max(.0001,length(b-a))*(position.x-.5)*A.w;
        p+=side*position.y*max(A.w,.00048*distance(cameraPosition,p));
-       shade=dye==1.||dye==6.?vec3(.04,.027,.015):vec3(.32,.213,.116);
+       shade=dye==1.||dye==6.?vec3(.04,.027,.015):dye==4.?vec3(.17,.125,.075):vec3(.32,.213,.116);
        if(dye< -3.){
           vec4 f=textureLod(field,(p.xzy+vec3(33.,8.,7.))/vec3(64.,16.,20.),0.);
           f*=f;

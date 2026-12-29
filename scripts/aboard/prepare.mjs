@@ -222,8 +222,8 @@ async function prepare(ship,T,opt,catalog,meta){
  // The portable runtime lays the loose fall after decoding the moving lines.
  for(let i=0;i<ship.guns[0].first+52*ship.guns.length;i++){
    const {rP:P,rQ:Q,rX:X,rY:Y}=attrs
-   // Preserve the diamond mesh between hammock cranes even at portable quality.
-   if((P.getW(i)<.009&&Y.getZ(i)!==2)||Y.getX(i)>=60||Y.getY(i)>=60)continue
+   // Keep the hammock mesh and fine untarred ratlines at portable quality.
+   if((P.getW(i)<.009&&Y.getZ(i)!==2&&Y.getZ(i)!==4)||Y.getX(i)>=60||Y.getY(i)>=60)continue
    rope.push(...P.array.subarray(i*4,i*4+4),...Q.array.subarray(i*4,i*4+4),X.getX(i),X.getY(i),Y.getX(i),Y.getY(i),Y.getZ(i))
  }
  header.ropes=rope.length/13

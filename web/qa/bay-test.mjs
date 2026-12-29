@@ -17,6 +17,7 @@ import { battery, mount, carriageOchre } from '../src/battery.js'
 import { shell, outerCorners, courseLeads, headEyes, anchorCables } from '../src/broadside.js'
 import { counterFascia } from '../src/transom.js'
 import { channels } from '../src/channels.js'
+import { shroudBanks } from '../src/shrouds.js'
 import { ratlines, bindNets, lashBoats, fairCanvas, seatSwab } from '../src/exterior.js'
 import { deckY } from '../src/deckLevel.js'
 
@@ -374,21 +375,49 @@ test('ratlines stay pinned between shrouds with shallow sag at the mastheads', (
   const f = new Float32Array(
     Uint8Array.from(readFileSync(new URL('../public/ship/ropes.bin', import.meta.url))).buffer
   )
-  let n = 0,
-    ties = 0
+  const rows = new Map()
+  let ties = 0
   const skip = ratlines(f, (a, b, r, sag, count) => {
     if (count === 1) {
       ties++
       assert.ok(Math.abs(a.distanceTo(b) - 0.044) < 1e-6)
       return
     }
-    n++
-    assert.ok(sag > 0 && sag <= 0.076 && r < 0.013)
-    assert.ok(count === 4 || (a.y >= 16 && count === 2))
+    assert.ok(sag > 0 && sag <= 0.076 && count === (a.y < 16 ? 4 : 2))
+    assert(Math.abs(2 * Math.PI * r - 0.0381) < 0.0001, 'Check ratline circumference')
+    assert.equal(a.y.toFixed(5), b.y.toFixed(5))
+    const mast = a.x > 10 ? 'fore' : a.x < -12 ? 'mizzen' : 'main'
+    const key = mast + '/' + Math.sign(a.z) + (a.y > 24.5 ? '/top' : '')
+    if (!rows.has(key)) rows.set(key, new Map())
+    const bank = rows.get(key),
+      y = a.y.toFixed(5)
+    if (!bank.has(y)) bank.set(y, [a])
+    const pts = bank.get(y)
+    assert(pts.at(-1).distanceTo(a) < 0.0001)
+    pts.push(b)
   })
-  assert.equal(n, 2662)
-  assert.equal(skip.size, n * 2)
-  assert.ok(ties > 1000)
+  assert.equal(skip.size, 5324, 'Each original half of a rung must be removed')
+  assert(ties > 1200)
+  assert.equal(rows.size, 12)
+  for (const [key, { legs, top }] of shroudBanks(f)) {
+    const levels = [...rows.get(key).values()].sort((a, b) => a[0].y - b[0].y)
+    assert(levels.length >= 30)
+    for (const [i, row] of levels.entries()) {
+      const y = row[0].y
+      const gap = !top && (i < 6 || i >= levels.length - 6) ? 1 : 0
+      assert.equal(row.length, legs.length - 2 * gap)
+      if (i) assert(Math.abs(y - levels[i - 1][0].y - 0.3302) < 0.0001)
+      for (const [k, point] of row.entries()) {
+        const { a, b } = legs[k + gap]
+        assert(
+          a
+            .clone()
+            .lerp(b, (point.y - a.y) / (b.y - a.y))
+            .distanceTo(point) < 0.0001
+        )
+      }
+    }
+  }
 })
 
 test('all hammock nets have continuous bound edges and meet their headropes', () => {
