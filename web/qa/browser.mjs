@@ -1,7 +1,7 @@
 // Local production smoke test. The browser only visits the ephemeral loopback server.
 import { strict as assert } from 'node:assert'
 import { crossings } from './crossings.mjs'
-import { checkHeads } from './fit-clearance.mjs'
+import { checkHeads, checkHelm } from './fit-clearance.mjs'
 import { inspectBilge } from './inner-envelope.mjs'
 import { checkFrame } from './frame.mjs'
 import { preview } from 'vite'
@@ -278,6 +278,32 @@ try {
               return { night, day, aligned, sparks, flash }
             })
             assert.deepEqual(report, { night: true, day: true, aligned: true, sparks: true, flash: true })
+            // Use the default station and real pick ray. The grip can be
+            // correctly drawn yet unselectable under a relocated beam.
+            const start = await page.evaluate(async () => {
+              const a = window.victory
+              document.activeElement?.blur()
+              a.go('helm')
+              await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+              return { x: a.fp.p.x, z: a.fp.p.z }
+            })
+            assert(Math.abs(start.x + 17.05) < 0.02 && Math.abs(start.z - 1.33) < 0.02)
+            await page.keyboard.press('e')
+            assert(await page.evaluate(() => window.victory.fp.helm), 'No wheel pick from the helm station')
+            const dir = await page.evaluate(() => (window.victory.sim.wheel > 0.25 ? -1 : 1))
+            const key = dir > 0 ? 'd' : 'a'
+            const before = await page.evaluate(() => window.victory.ship.parts.wheel.rotation.x)
+            await page.keyboard.down(key)
+            try {
+              await page.waitForFunction(
+                ([a, d]) => d * (window.victory.ship.parts.wheel.rotation.x - a) > 0.12,
+                [before, dir]
+              )
+            } finally {
+              await page.keyboard.up(key)
+            }
+            await page.keyboard.press('e')
+            assert(!(await page.evaluate(() => window.victory.fp.helm)), 'Cannot release helm')
           }
 
           assert.equal(await page.locator('#lens').inputValue(), mode)
@@ -348,6 +374,7 @@ try {
         const routes = await page.evaluate(crossings, portable)
         if (!portable) {
           await checkHeads(page, routes.roundhouses)
+          await checkHelm(page)
           await page.evaluate(inspectBilge)
         }
         // Exercise a complete round trip on each renderer's own loaded

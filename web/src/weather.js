@@ -1,3 +1,4 @@
+import { binnacleX, binnacleBase, bowlY } from './helmLayout.js'
 import * as T from 'three/webgpu'
 import { workshop } from './battery.js'
 import { components, replaceParts } from './components.js'
@@ -17,7 +18,20 @@ const oak = [0.209, 0.092, 0.027],
   dark = [0.081, 0.029, 0.012],
   hemp = [0.434, 0.328, 0.212],
   pale = [0.595, 0.506, 0.347]
-export function weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, liningAt, paintings }) {
+export function weatherDeck({
+  J,
+  F,
+  node,
+  M,
+  body,
+  parts,
+  deckY,
+  cutMask,
+  U,
+  liningAt,
+  paintings,
+  sourceWheel,
+}) {
   const shop = workshop(),
     bell = workshop(),
     stats = { pins: 0, falls: 0, eyes: 0, lashings: 0 },
@@ -74,17 +88,106 @@ export function weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, lin
     (b) =>
       b.faces.length === 20 && Math.abs(b.size[1] - 0.48) < 0.006 && b.mid[1] > 8 && Math.abs(b.mid[2]) < 1.21
   )
-  // Keep the compass bowl seats and the traverse board at the original
-  // height, but land the cap on the cabinet and ease its exposed arrises.
+  // The binnacle straddles the poop break. Move the chest, its cap,
+  // the loose instruments, both gimbals and both live cards as one unit.
+  const chest = woods.find(
+    (b) =>
+      Math.abs(b.mid[0] + 13.1) < 0.003 &&
+      Math.abs(b.mid[1] - 8.556) < 0.005 &&
+      Math.abs(b.size[2] - 1.7) < 0.005
+  )
   const lid = woods.find(
     (b) =>
       Math.abs(b.mid[0] + 13.1) < 0.003 &&
       Math.abs(b.mid[1] - 9.195) < 0.003 &&
       Math.abs(b.size[2] - 1.8) < 0.002
   )
-  if (lid) box(-13.1, 9.192, 0, 0.68, 0.076, 1.8, [0.13, 0.045, 0.02], 'wood', 0.009)
-  const posts = helmStands(woods, J.wheel, shop, deckY)
-  replaceParts(wood, [...pins, ...posts, ...(lid ? [lid] : [])], () => true)
+  if (!chest || !lid) throw Error('Check master binnacle position')
+  const posts = helmStands(woods, J.wheel, shop, deckY, sourceWheel)
+  if (posts.length !== 2) throw Error('Check axle standards')
+  replaceParts(wood, [...pins, ...posts, lid, chest], () => true)
+  box(binnacleX, binnacleBase + 0.6, 0, 0.6, 1.2, 1.7, [0.089, 0.026, 0.012], 'wood', 0.012)
+  box(binnacleX, binnacleBase + 1.236, 0, 0.68, 0.076, 1.8, [0.13, 0.045, 0.02], 'wood', 0.009)
+  for (const s of [-1, 1]) {
+    // survey() seats the cabinet feet and bronze shoes on the camber.
+    // Each guy reeves through the end ring and an eyebolt in the deck.
+    // The short return and seizing close the eye at each end.
+    const a = V(binnacleX + 0.204, binnacleBase + 0.919, s * 0.879)
+    const b = V(binnacleX + 0.56, deckY(binnacleX + 0.56, 7.25, 1.182) + 0.043, s * 1.182)
+    rod(a.clone().addScaledVector(Z, -s * 0.056), a, 0.019, brass)
+    rod(b.clone().addScaledVector(Y, -0.064), b, 0.018, brass)
+    const u = b.clone().sub(a).normalize(),
+      v = u.clone().cross(Y).normalize()
+    const point = (p, t, k) => p.clone().addScaledVector(u, t).addScaledVector(v, k)
+    for (const [p, t] of [
+      [a, 1],
+      [b, -1],
+    ]) {
+      ring(p, v, 0.043, 0.009, brass)
+      line(
+        [
+          point(p, 0.18 * t, -0.013),
+          point(p, 0.066 * t, -0.016),
+          point(p, 0.043 * t, -0.021),
+          point(p, 0.025 * t, 0),
+          point(p, 0.044 * t, 0.019),
+          point(p, 0.092 * t, 0.01),
+        ],
+        0.011,
+        hemp,
+        'cloth',
+        14
+      )
+      for (let n = 0; n < 6; n++)
+        ring(point(p, t * (0.107 + 0.008 * n), -0.002), u, 0.021, 0.0043, dark, 'cloth', 12)
+    }
+    rod(point(a, 0.08, 0.01), point(b, -0.08, 0.01), 0.011, hemp, 'cloth', 8)
+  }
+  // A copper flue from the central lamp chamber, clear of the
+  // instruments on the lid. A spun cap shelters the opening.
+  {
+    const x = binnacleX + 0.427,
+      copper = [0.43, 0.161, 0.064]
+    line(
+      [
+        V(binnacleX + 0.27, bowlY - 0.141, 0),
+        V(x - 0.039, bowlY - 0.141, 0),
+        V(x, bowlY - 0.102, 0),
+        V(x, bowlY + 0.091, 0),
+      ],
+      0.039,
+      copper,
+      'metal',
+      12
+    )
+    ring(V(x, bowlY + 0.086, 0), Y, 0.041, 0.007, brass)
+    turn(
+      x,
+      bowlY,
+      0,
+      [
+        [0, 0.09],
+        [0.039, 0.09],
+        [0.039, 0.092],
+        [0, 0.092],
+      ],
+      black
+    )
+    for (const q of [-1, 1]) rod(V(x, bowlY + 0.08, q * 0.037), V(x, bowlY + 0.14, q * 0.037), 0.005, copper)
+    turn(
+      x,
+      bowlY,
+      0,
+      [
+        [0, 0.124],
+        [0.066, 0.124],
+        [0.067, 0.132],
+        [0.025, 0.16],
+        [0, 0.166],
+      ],
+      copper
+    )
+  }
   for (const x of [-20.9, -18.5, -4.4, -2, 20, 22.4]) {
     const list = pins.filter((b) => Math.abs(b.mid[0] - x) < 0.01).sort((a, b) => a.mid[2] - b.mid[2])
     const falls = []
@@ -341,7 +444,7 @@ export function weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, lin
       seen = new Set()
     for (const b of components(g)) {
       const [x, y, z] = b.mid
-      if (Math.abs(x + 13.1) > 0.307 || Math.abs(z) > 0.34 || y < 9.109 || y > 9.32 || b.size[2] > 0.5)
+      if (Math.abs(x + 13.1) > 0.307 || Math.abs(z) > 0.51 || y < 9.109 || y > 9.32 || b.size[2] > 0.5)
         continue
       const scope = g === metal || (x > -12.94 && Math.abs(y - 9.15) < 0.014 && b.size[2] > 0.2)
       const big = x < -13.24
@@ -354,8 +457,8 @@ export function weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, lin
           if (!seen.has(i)) {
             p.setXYZ(
               i,
-              p.getX(i) + dx,
-              p.getY(i) + dy - (big ? (p.getZ(i) + 0.232) * 0.146 : 0),
+              p.getX(i) + dx + binnacleX + 13.1,
+              p.getY(i) + dy + binnacleBase - 7.9554 - (big ? (p.getZ(i) + 0.232) * 0.146 : 0),
               p.getZ(i) + dz
             )
             seen.add(i)
@@ -363,6 +466,8 @@ export function weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, lin
         }
     }
     p.needsUpdate = true
+    g.computeBoundingBox()
+    g.computeBoundingSphere()
   }
   // Lid frame, strap hinges, velvet divisions, corner shoes and drop handles.
   const bx = -11.6
@@ -428,9 +533,9 @@ export function weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, lin
     (b) => Math.abs(b.mid[0] + 13.1) < 0.01 && Math.abs(b.mid[1] - 9.345) < 0.01 && b.faces.length === 156
   )
   for (const s of [-1, 1]) {
-    const x = -13.1,
+    const x = binnacleX,
       z = s * 0.55,
-      y = 9.227
+      y = bowlY
     turn(
       x,
       y,
@@ -487,9 +592,9 @@ export function weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, lin
     ball(V(x, y + 0.119, z), 0.007)
   }
   for (const s of [-1, 1]) {
-    for (const q of [-1, 1]) ball(V(-13.1 + s * 0.302, 9.232, q * 0.86), 0.013)
-    for (const h of [8.22, 9.057]) {
-      const x = -13.1 + s * 0.32
+    for (const q of [-1, 1]) ball(V(binnacleX + s * 0.302, bowlY + 0.005, q * 0.86), 0.013)
+    for (const h of [binnacleBase + 0.265, binnacleBase + 1.102]) {
+      const x = binnacleX + s * 0.32
       rod(V(x, h, -0.843), V(x, h, 0.843), 0.014, brass)
       for (const q of [-1, 1]) {
         const z = q * 0.831

@@ -1,3 +1,4 @@
+import { screenDX, screenDY, doorX, doorY, doorZ } from './helmLayout.js'
 import * as T from 'three/webgpu'
 import { components, replaceParts } from './components.js'
 import { helmFront } from './steering.js'
@@ -199,7 +200,51 @@ export function apertures(body, node, M, shop, panes, returns, deckY) {
   if (wheel.length !== 10 || bow.length !== 6 || roof.length !== 2) throw Error('Unexpected glazing layout')
   helmFront(shop, wheel, deckY)
   // Replace the three solid bays and the solid skylight curb with framed openings.
-  const panels = components(paint).filter(
+  const timbers = components(paint)
+  // The outer bays remain by the ladders. Move the centre lights and
+  // passage doors aft as a complete screen behind the wheel and mizzen.
+  const pScreen = paint.attributes.position,
+    moved = new Set()
+  let drops = 0
+  for (const {
+    mid: [x, y, z],
+    size: [w, h],
+    faces,
+  } of timbers) {
+    const k = Math.abs(z)
+    const leaf =
+      Math.abs(x + 17.37) < 0.003 &&
+      Math.abs(k - 1.917) < 0.003 &&
+      Math.abs(w - 0.78) < 0.003 &&
+      Math.abs(h - 1.78) < 0.003
+    const sill = Math.abs(x + 16.83) < 0.025 && k < 1.05 && y > 8.8 && y < 9.825
+    const jamb = Math.abs(x + 16.87) < 0.005 && Math.abs(y - 9.073) < 0.005 && k < 1.1
+    const lintel = Math.abs(x + 16.95) < 0.005 && Math.abs(y - 10.003) < 0.005 && Math.abs(k - 1.466) < 0.005
+    if (!(leaf || sill || jamb || lintel)) continue
+    drops++
+    for (const f of faces)
+      for (let j = 0; j < 3; j++) {
+        const i = paint.index.getX(f + j)
+        if (moved.has(i)) continue
+        moved.add(i)
+        pScreen.setXYZ(
+          i,
+          pScreen.getX(i) + (leaf ? doorX - x : screenDX),
+          pScreen.getY(i) + (leaf ? doorY - y : screenDY),
+          pScreen.getZ(i) +
+            (leaf
+              ? Math.sign(z) * doorZ - z
+              : lintel && Math.abs(pScreen.getZ(i)) > 1.75
+                ? Math.sign(z) * 0.044
+                : 0)
+        )
+      }
+  }
+  if (drops !== 23) throw Error('Check helm screen joinery')
+  pScreen.needsUpdate = true
+  paint.computeBoundingBox()
+  paint.computeBoundingSphere()
+  const panels = timbers.filter(
     ({ mid: [x, y], size: [w, h] }) =>
       (Math.abs(x + 16.95) < 0.005 && Math.abs(h - 2.05) < 0.005 && w < 0.13) ||
       (Math.abs(x + 24.5) < 0.005 && Math.abs(y - 11.169) < 0.01 && w > 2.99)
@@ -211,25 +256,28 @@ export function apertures(body, node, M, shop, panes, returns, deckY) {
     size: [w, h, d],
   } of panels) {
     if (x < -20) continue
+    const dx = Math.abs(z) < 0.1 ? screenDX : 0,
+      dy = Math.abs(z) < 0.1 ? screenDY : 0
+    const fitBox = (a, b, ...rest) => box(a + dx, b + dy, ...rest)
     const sill = 8.901,
       head = 9.745,
       lo = y - h / 2,
       hi = y + h / 2
-    box(x, (lo + sill) / 2, z, w, sill - lo, d, trim)
-    box(x, (hi + head) / 2, z, w, hi - head, d, trim)
+    fitBox(x, (lo + sill) / 2, z, w, sill - lo, d, trim)
+    fitBox(x, (hi + head) / 2, z, w, hi - head, d, trim)
     let edge = z - d / 2
     for (const b of wheel.filter((b) => Math.abs(b.mid[2] - z) < d / 2).sort((a, b) => a.mid[2] - b.mid[2])) {
       const k = b.mid[2],
         left = k - 0.269
-      box(x, 9.323, (edge + left) / 2, w, 0.85, left - edge, trim)
+      fitBox(x, 9.323, (edge + left) / 2, w, 0.85, left - edge, trim)
       edge = k + 0.269
-      plane([-16.85, 9.323, k], [0, 0, 0.276], [0, 0.426, 0])
+      plane([-16.85 + dx, 9.323 + dy, k], [0, 0, 0.276], [0, 0.426, 0])
       for (const sign of [-1, 1]) {
-        box(-16.93, 9.323, k + sign * 0.281, 0.197, 0.889, 0.034, oak)
-        box(-16.93, 9.323 + sign * 0.432, k, 0.2, 0.035, 0.597, oak)
+        fitBox(-16.93, 9.323, k + sign * 0.281, 0.197, 0.889, 0.034, oak)
+        fitBox(-16.93, 9.323 + sign * 0.432, k, 0.2, 0.035, 0.597, oak)
       }
     }
-    box(x, 9.323, (edge + z + d / 2) / 2, w, 0.85, z + d / 2 - edge, trim)
+    fitBox(x, 9.323, (edge + z + d / 2) / 2, w, 0.85, z + d / 2 - edge, trim)
   }
   const cuts = []
   for (const {

@@ -1,3 +1,4 @@
+import { wheelX } from './helmLayout.js'
 import * as T from 'three/webgpu'
 
 // Local anchors live inside the surviving half of the hull.
@@ -8,7 +9,7 @@ const plates = [
     74,
     [
       ['Poop deck', -24, 10.9, 'The raised deck above the cabins.'],
-      ['Quarterdeck', -13.1, 8.5, 'The wheel and binnacle stand here.'],
+      ['Quarterdeck', wheelX, 9.12, 'The wheel stands under the poop, just aft of the binnacle.'],
       ['Waist', 5, 7.9, 'Boats are stowed over the open waist.'],
       ['Forecastle', 21, 8.8, 'The forward working deck.'],
       ['Orlop', -15, -0.6, 'The surgeon worked below the waterline.'],

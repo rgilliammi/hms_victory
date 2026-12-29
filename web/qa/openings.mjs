@@ -31,7 +31,7 @@ async function sightlines(mode) {
             : 'stern'
           : x > 25
             ? 'bow'
-            : x > -18
+            : x > -18 || (Math.abs(x + 20.22) < 0.02 && Math.abs(z) < 1 && y > 9)
               ? 'helm'
               : y > 11
                 ? 'skylight'

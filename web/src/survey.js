@@ -1,3 +1,5 @@
+import { plankDepth } from './deckLevel.js'
+import { binnacleX, binnacleBase } from './helmLayout.js'
 import { finishes } from './finishes.js'
 import { chairDrape } from './cabinDetails.js'
 import { clothProbe } from './axisProbe.js'
@@ -164,12 +166,23 @@ export function survey({ body, node, M, J, deckY, cutMask, U, paintings, hold })
       ],
       c
     )
-    // The exported shaft stops 300 mm below the nominal deck whether a beam crosses it or not.
-    const ceiling = base + h + 0.3
-    box(x, ceiling - 0.148, station, 0.193, 0.308, 0.193, c)
-    box(x, ceiling - 0.064, station, 0.39, 0.134, 0.245, c)
-    box(x, ceiling - 0.13, station, 0.3, 0.031, 0.22, pitch)
-    stats.posts.push({ x, z: station, lo: base })
+    // The master leaves 300 mm to the *top* of the next deck. Fit
+    // both the head and its wider bearer to the rising underside.
+    const floor = base + h + 0.3
+    const level = [0.62, 2.9, 5.1, 7.25].find((t) => Math.abs(deckY(x, t) - floor) < 0.005)
+    if (level === undefined) throw Error('Check post head level at ' + x)
+    const head = (width, depth, drop) => {
+      const g = box(x, floor - drop / 2, station, width, drop, depth, c)
+      const p = g.attributes.position
+      for (let i = 0; i < p.count; i++)
+        if (p.getY(i) > floor - 0.001) {
+          p.setY(i, deckY(p.getX(i), level, p.getZ(i)) - plankDepth + 0.012)
+        }
+    }
+    head(0.193, 0.193, 0.302)
+    head(0.39, 0.245, 0.131)
+    box(x, floor - 0.13, station, 0.3, 0.031, 0.22, pitch)
+    stats.posts.push({ x, z: station, lo: base, level })
     stats.pillars++
 
     return true
@@ -1532,8 +1545,8 @@ export function survey({ body, node, M, J, deckY, cutMask, U, paintings, hold })
     }
   }
   box(-24.5, roof + 1.132, 0, 3.03, 0.079, 0.095, dark)
-  const X = J.wheel[0] + 2,
-    H = deckY(X - 2, 7.25)
+  const X = binnacleX,
+    H = binnacleBase
   for (const s of [-1, 1]) {
     for (const q of [-1, 0, 1]) {
       const z = q * 0.552

@@ -140,3 +140,116 @@ export async function checkHeads(page, visits) {
   }
   return results
 }
+
+// Project each actual triangle through the thickness of a wheel. The
+// nearest point to its axle over this slab bounds contact for every
+// possible rotation, including the small interval between sampled poses.
+export function wheelClearance(rows, origin, radius) {
+  const [x, y, z] = origin
+  const axial = (polygon, limit, sign) => {
+    const output = []
+    for (let i = 0; i < polygon.length; i++) {
+      const a = polygon[i],
+        b = polygon[(i + 1) % polygon.length]
+      const h = sign * (a.x - limit),
+        k = sign * (b.x - limit)
+      if (h >= 0) output.push(a)
+      if (h < 0 !== k < 0) output.push(a.clone().lerp(b, h / (h - k)))
+    }
+    return output
+  }
+  const p = new Vector3(),
+    q = new Vector3(),
+    r = new Vector3()
+  const d = new Vector3()
+  const result = []
+  for (const sign of [-1, 1]) {
+    const u = x + sign * 0.42,
+      lo = u - 0.063,
+      hi = u + 0.063
+    let min = Infinity,
+      hit
+    for (const { object, material, vertices } of rows) {
+      const bytes = Buffer.from(vertices, 'base64')
+      const f = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4)
+      for (let j = 0; j < f.length; j += 9) {
+        if (Math.min(f[j], f[j + 3], f[j + 6]) > hi || Math.max(f[j], f[j + 3], f[j + 6]) < lo) continue
+        const polygon = axial(
+          axial([p.fromArray(f, j), q.fromArray(f, j + 3), r.fromArray(f, j + 6)], lo, 1),
+          hi,
+          -1
+        )
+        let winding = 0
+        for (let i = 0; i < polygon.length; i++) {
+          const a = polygon[i],
+            b = polygon[(i + 1) % polygon.length]
+          const h = a.y - y,
+            k = a.z - z,
+            v = b.y - a.y,
+            w = b.z - a.z
+          const t = Math.min(1, Math.max(0, -(h * v + k * w) / (v * v + w * w || 1)))
+          if (h > 0 !== b.y > y && k - (w * h) / v > 0) winding++
+          const re = Math.hypot(h + v * t, k + w * t)
+          if (re < min) {
+            min = re
+            hit = { object, material, at: d.copy(a).lerp(b, t).toArray() }
+          }
+        }
+        if (winding % 2) throw Error('Structure inside wheel hub ' + object)
+      }
+    }
+    if (!hit || min - radius < 0.055)
+      throw Error('Wheel strikes fittings ' + JSON.stringify({ u, min, radius, hit }))
+    result.push({ x: u, clearance: min - radius, hit })
+  }
+  return result
+}
+
+export async function checkHelm(page) {
+  const { origin, radius, cards } = await page.evaluate(() => {
+    const { ship } = window.victory
+    const wheel = ship.parts.wheel
+    const inverse = wheel.matrixWorld.clone().invert()
+    const v = wheel.position.clone()
+    let radius = 0
+    wheel.traverse((o) => {
+      if (!o.isMesh) return
+      const matrix = inverse.clone().multiply(o.matrixWorld)
+      const p = o.geometry.attributes.position,
+        ix = o.geometry.index?.array
+      for (let i = 0; i < (ix?.length ?? p.count); i++) {
+        v.fromBufferAttribute(p, ix ? ix[i] : i).applyMatrix4(matrix)
+        radius = Math.max(radius, Math.hypot(v.y, v.z))
+      }
+    })
+    const cards = ship.weather.cards.map((o) => o.position.toArray())
+    return { origin: wheel.position.toArray(), radius, cards }
+  })
+  const [x, y, z] = origin
+  if (
+    cards.length !== 2 ||
+    cards.some(
+      ([a, b, c]) =>
+        Math.abs(a + 16.55) > 0.002 || Math.abs(b - 9.48) > 0.055 || Math.abs(Math.abs(c) - 0.55) > 0.003
+    )
+  )
+    throw Error('Detached compass ' + JSON.stringify(cards))
+  if (x > -17.7 || x < -18.35 || Math.abs(radius - 0.88265) > 0.002)
+    throw Error('Exposed or oversized wheel ' + JSON.stringify({ origin, radius }))
+  const rows = await page.evaluate(fittedPatch, [x - 0.8, 7.94, -1.2, x + 0.8, 10.6, 1.2])
+  const swept = wheelClearance(rows, origin, radius)
+  const cast = probeSite(rows)
+  for (const side of [-1, 1]) {
+    const cover = cast([x + 0.42 * side, y + radius, z], [x + 0.42 * side, 10.6, z])[0]
+    if (!cover || cover.material !== 'deck') throw Error('No roof above the helm')
+  }
+  // No raised rectangles from furniture in the compartment below.
+  for (let i = -3; i <= 3; i++)
+    for (let j = -2; j <= 2; j++) {
+      const a = x + i * 0.08,
+        b = z + j * 0.026
+      const floor = cast([a, 8.36, b], [a, 7.94, b])[0]
+      if (floor?.material !== 'deck') throw Error('Clipped quarterdeck ' + JSON.stringify({ a, b, floor }))
+    }
+  return { origin, radius, cards, swept }
+}

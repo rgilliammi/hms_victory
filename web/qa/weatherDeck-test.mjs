@@ -14,6 +14,7 @@ import { deskShift, fittedLamp, onCockpitDesk, looseStock } from '../src/cockpit
 import { components } from '../src/components.js'
 import { deckY } from '../src/deckLevel.js'
 import { bindNets } from '../src/exterior.js'
+import { wheelPivot, wheelRadius, screenDX, screenDY } from '../src/helmLayout.js'
 import { wheelRims } from '../src/joinery.js'
 import { bindRolls, poopFalls } from '../src/poop.js'
 import { helmFront, helmStands, leadSeat, tillerLine } from '../src/steering.js'
@@ -282,25 +283,34 @@ test('both wheels turn above the deck while the helm line stays between them and
   const original = new T.Group()
   original.name = 'Wheel'
   const g = load('W_wood', 'Wheel')
+  const delta = new T.Vector3(...wheelPivot).sub(new T.Vector3(...J.wheel))
+  g.translate(...delta.toArray())
   original.add(new T.Mesh(g))
   wheel.add(original)
-  const n = g.index.count
-  wheelRims(wheel, {}, J, new T.Group(), deckY)
-  assert.equal(n - g.index.count, 4 * 512 * 3)
+  wheelRims(wheel, {}, { wheel: wheelPivot }, new T.Group(), deckY)
+  // Only the 52-face axle is retained. Count referenced faces rather
+  // than vertices because indices discard the original handgrips.
+  assert.equal(g.index.count, 52 * 3)
+  const reaches = [0, 0]
   // Sweep the whole circle about X, including the turned handgrips.
   for (const o of wheel.children.filter((o) => o.isMesh)) {
     const p = o.geometry.attributes.position
     for (let i = 0; i < p.count; i++) {
-      const low = J.wheel[1] - Math.hypot(p.getY(i), p.getZ(i))
-      assert(low > deckY(J.wheel[0] + p.getX(i), J.decks.QD) + 0.07)
+      const reach = Math.hypot(p.getY(i), p.getZ(i))
+      const side = p.getX(i) > 0 ? 1 : 0
+      reaches[side] = Math.max(reaches[side], reach)
+      const low = wheelPivot[1] - reach
+      assert(wheelPivot[1] + reach < deckY(wheelPivot[0] + p.getX(i), 9.45) - 0.206)
+      assert(low > deckY(wheelPivot[0] + p.getX(i), J.decks.QD) + 0.07)
     }
   }
-  const rope = tillerLine(J.wheel, deckY)
+  for (const r of reaches) assert(Math.abs(r - wheelRadius) < 0.001)
+  const rope = tillerLine(wheelPivot, deckY)
   const p = rope.attributes.position
   const out = new T.Box3().setFromBufferAttribute(p)
-  assert(out.min.x > J.wheel[0] - 0.16 && out.max.x < J.wheel[0] + 0.16)
+  assert(out.min.x > wheelPivot[0] - 0.16 && out.max.x < wheelPivot[0] + 0.16)
   for (const side of [-1, 1]) {
-    const [x, z] = leadSeat(J.wheel, side)
+    const [x, z] = leadSeat(wheelPivot, side)
     const y = deckY(x, J.decks.QD, z)
     let seated = false
     for (let i = 0; i < p.count; i++) {
@@ -312,12 +322,14 @@ test('both wheels turn above the deck while the helm line stays between them and
   }
 })
 
-test('helm standards stay inside their original timber footprints and still land on the deck', () => {
+test('both shifted helm standards meet the axle and land on the new deck camber', () => {
   const shop = workshop()
-  const stands = helmStands(components(load('W_wood')), J.wheel, shop, deckY)
+  const stands = helmStands(components(load('W_wood')), wheelPivot, shop, deckY, J.wheel)
   assert.equal(stands.length, 2)
   const boxes = stands.map((b) =>
-    new T.Box3(new T.Vector3(...b.lo).setY(7.9), new T.Vector3(...b.hi)).expandByScalar(1e-5)
+    new T.Box3(new T.Vector3(...b.lo).setY(7.9), new T.Vector3(...b.hi))
+      .translate(new T.Vector3(...wheelPivot).sub(new T.Vector3(...J.wheel)))
+      .expandByScalar(1e-5)
   )
   const contact = new Set()
   const v = new T.Vector3()
@@ -339,11 +351,19 @@ test('helm mouldings clear every light and the full width of both passage openin
   const panes = components(load('W_glass')).filter((b) => Math.abs(b.mid[0] + 16.85) < 0.02)
   assert.equal(panes.length, 10)
   const openings = panes.map((b) =>
-    new T.Box3().setFromCenterAndSize(new T.Vector3(...b.mid), new T.Vector3(0.5, 0.84, 0.53))
+    new T.Box3().setFromCenterAndSize(
+      new T.Vector3(...b.mid).add(
+        Math.abs(b.mid[2]) < 1 ? new T.Vector3(screenDX, screenDY, 0) : new T.Vector3()
+      ),
+      new T.Vector3(0.5, 0.84, 0.53)
+    )
   )
   for (const s of [-1, 1]) {
     openings.push(
-      new T.Box3().setFromCenterAndSize(new T.Vector3(-16.7, 8.97, s * 1.466), new T.Vector3(1.3, 1.85, 0.84))
+      new T.Box3().setFromCenterAndSize(
+        new T.Vector3(-16.7 + screenDX, 8.97 + screenDY, s * 1.466),
+        new T.Vector3(1.3, 1.85, 0.84)
+      )
     )
   }
   const shop = workshop()

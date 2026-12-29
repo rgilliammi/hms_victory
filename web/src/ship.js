@@ -1,3 +1,4 @@
+import { wheelPivot } from './helmLayout.js'
 import { output, normalView, roughness as surfaceRoughness } from 'three/tsl'
 import { finishes, stock as finishClass } from './finishes.js'
 import { roomSpecular } from './roomLight.js'
@@ -2206,6 +2207,12 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   for (const k in byName)
     if (!k.startsWith('Sail_') && !k.startsWith('Gun_')) grp(k, k.startsWith('Spar_') ? rig : body)
   clearBatteryScreens(node.Static_inside, M, deckY)
+  // Translate the master before installing the new pivot. Wheel, turned
+  // grips, moving shadow, pick volume and portable export then share an axis.
+  const sourceWheel = J.wheel
+  const offsetWheel = V3(wheelPivot).sub(V3(sourceWheel))
+  for (const mesh of node.Wheel.children) mesh.geometry.translate(...offsetWheel.toArray())
+  J.wheel = [...wheelPivot]
   // pivots: wheel, bell, capstans turn about their own axes
   const pivot = (k, p) => {
     const g = node[k],
@@ -2496,7 +2503,20 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
     }
   }
   const innerSkin = lining(node, M),
-    weather = weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, liningAt: innerSkin, paintings })
+    weather = weatherDeck({
+      J,
+      F,
+      node,
+      M,
+      body,
+      parts,
+      deckY,
+      cutMask,
+      U,
+      liningAt: innerSkin,
+      paintings,
+      sourceWheel,
+    })
   const mop = seatSwab(F, deckY)
   performance.mark('victory:weatherDeck')
   const gripes = new Map()

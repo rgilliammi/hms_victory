@@ -1,3 +1,5 @@
+import { plankDepth } from './deckLevel.js'
+import { binnacleX, screenX } from './helmLayout.js'
 import { finishes } from './finishes.js'
 import { fitLeaf } from './cabinFit.js'
 import { leadSeat, standOffset } from './steering.js'
@@ -669,7 +671,7 @@ export function planking(node, M, body, stats) {
       return out
     }
     for (const b of parts) {
-      const thickness = 0.054,
+      const thickness = plankDepth,
         back = new Map(),
         edges = new Map()
       const lower = (i) => {
@@ -951,10 +953,10 @@ export function cabinetShadows(node, M, deckY, texture, stats, helm, rope, mop) 
     bearing(helm[0] + side * 0.42, 0, 0.23, 1.48, 2)
     bearing(helm[0] + side * standOffset, 0, 0.14, 0.4, 0)
     bearing(...leadSeat(helm, side), 0.16, 0.16, 0)
-    for (const direction of [-1, 1]) bearing(helm[0] + 2 + side * 0.254, direction * 0.777, 0.141, 0.145, 0)
+    for (const direction of [-1, 1]) bearing(binnacleX + side * 0.254, direction * 0.777, 0.141, 0.145, 0)
   }
   // The helm bulkhead ends at the two passage openings.
-  for (const z of [-2.69, 0, 2.69]) bearing(-16.89, z, 0.27, z === 0 ? 2.1 : 1.6, 0)
+  for (const z of [-2.69, 0, 2.69]) bearing(z === 0 ? screenX : -16.89, z, 0.27, z === 0 ? 2.1 : 1.6, 0)
   bearing(-16.55, 2.5, 0.146, 0.15, 0)
   for (const i of mop) {
     const path = layers[2][0]

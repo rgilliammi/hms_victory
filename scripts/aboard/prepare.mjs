@@ -35,7 +35,7 @@ async function prepare(ship,T,opt,catalog,meta){
  const sash=catalog.find(o=>o.name==='Galley sash glass')
  if(!sash||!ship.yard.stats.gratingBeds?.cuts.soffit||!ship.yard.stats.beakhead?.doors||!ship.yard.stats.beakhead.heads?.soffit)throw Error('Incomplete working spaces')
  const pane=sash.geometry.toNonIndexed().attributes.position
- header.workingSpaces={roundhouses:true,lamps:ship.J.lamps,sash:Array.from(pane.array,v=>Math.round(v*10000)/10000)}
+ header.workingSpaces={roundhouses:true,wheel:J.wheel,lamps:ship.J.lamps,sash:Array.from(pane.array,v=>Math.round(v*10000)/10000)}
  for(const [name,s] of Object.entries(sails)){
     const {b,area,centre,axis,tackV,ang0}=s
     header.sails[name]={b,area,centre:centre.toArray(),axis:axis?.toArray(),tackV:tackV?.toArray(),ang0}

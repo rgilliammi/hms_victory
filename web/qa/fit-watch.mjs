@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core'
 import { captureWriter } from '../../scripts/capture-budget.mjs'
 import { inspectBilge } from './inner-envelope.mjs'
 import { crossings } from './crossings.mjs'
-import { checkHeads } from './fit-clearance.mjs'
+import { checkHeads, checkHelm } from './fit-clearance.mjs'
 
 const [out, ...selected] = process.argv.slice(2)
 const save = captureWriter(out)
@@ -31,6 +31,15 @@ const poses = {
   helmFace: { deck: 'QD', p: [-8.84, 9.34, 0.51], q: [-16.21, 9.13, 0] },
   helmSide: { deck: 'QD', p: [-13.9, 9.16, -3.4], q: [-16, 8.86, 0] },
   wheel: { deck: 'QD', p: [-11.8, 9.28, 1.62], q: [-16.2, 9.04, 0] },
+  helmBreak: { deck: 'QD', p: [-10.41, 9.31, -0.02], q: [-17.64, 9.32, 0] },
+  helmClose: { deck: 'QD', p: [-15.34, 9.438, -1.792], q: [-18.1, 9.28, 0] },
+  helmHands: { deck: 'QD', p: [-18.11, 9.634, 1.463], q: [-18.03, 9.024, 0] },
+  helmAft: { deck: 'QD', p: [-21.916, 9.697, -1.224], q: [-17.33, 9.149, -0.822] },
+  helmBox: { deck: 'QD', p: [-14.083, 9.198, 0.911], q: [-16.57, 8.719, 0] },
+  oldCard: { deck: 'QD', p: [-11.85, 9.368, 1.34], q: [-13.12, 8.839, 0] },
+  helmkit: {},
+  binnacle: {},
+  helm: {},
   belfry: { deck: 'QD', p: [11.9, 10, -1.89], q: [14.39, 8.88, 0] },
   skid: { deck: 'QD', p: [4, 12, 2.6], q: [8.6, 8.73, 0] },
   afterBitts: { deck: 'POOP', p: [-22.7, 12.26, 3.72], q: [-18.62, 10.77, 0] },
@@ -160,7 +169,9 @@ try {
   const routes = await page.evaluate(crossings, false)
   const heads = await checkHeads(page, routes.roundhouses)
   console.log('Roundhouse clearances', heads)
-  save('fit.json', JSON.stringify({ device, viewport, shots, errors, bilge, routes, heads }, null, 2))
+  const helm = await checkHelm(page)
+  console.log('Wheel clearances', helm)
+  save('fit.json', JSON.stringify({ device, viewport, shots, errors, bilge, routes, heads, helm }, null, 2))
   if (errors.length) throw Error(errors.join('\n'))
 } finally {
   await browser?.close()

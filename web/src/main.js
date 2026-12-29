@@ -1,3 +1,4 @@
+import { binnacleX, bowlY, binnacleBase, wheelX } from './helmLayout.js'
 import { floodSystem } from './deckWash.js'
 import { studding } from './studding.js'
 import { tempest } from './tempest.js'
@@ -373,7 +374,7 @@ async function boot() {
     canvas: detail('Hammock lashings', 'MGD', 5.02, 4.85, 2.38, 6.17, 4.54, 3.27),
     dunnage: detail('Cask stowage', 'HOLD', 6.32, -4.84, 0.1, 8.21, -4.73, 1.48),
     trucks: detail('Gun carriage', 'MGD', 2.17, 3.38, 3.98, 3.1, 3.49, 5.75),
-    helmkit: detail('Compass cards', 'QD', -13.27, 10.12, 0, -13.1, 9.25, 0),
+    helmkit: detail('Compass cards', 'QD', binnacleX - 0.54, 9.99, 0, binnacleX, bowlY + 0.068, 0),
     forepeak: detail('Forepeak lining', 'ORL', 21.96, -0.03, 0.49, 22.76, -0.08, 0),
     bows: detail('Forward bulkhead', 'MGD', 22.67, 4.85, 1.06, 25.9, 4.78, 0),
     oil: detail('Marine painting', 'UGD', -20.1, 7.36, 2.87, -18.95, 7.33, 2.88),
@@ -387,7 +388,16 @@ async function boot() {
     marine: detail('Marine coat', 'MGD', -16.6, 4.97, 1.158, -16.6, 4.914, 0.18),
     armslocker: detail('Quarterdeck chest', 'QD', -11.54, 8.99, 2.39, -11.6, 8.2, 3.11),
     foresheet: detail('Foremast falls', 'QD', 18.37, 9.32, 0.63, 20, 8.67, 0.05),
-    binnacle: detail('Binnacle', 'QD', -11.85, 9.368, 1.34, -13.12, 8.839, 0),
+    binnacle: detail(
+      'Binnacle',
+      'QD',
+      binnacleX + 1.25,
+      bowlY + 0.14,
+      1.34,
+      binnacleX - 0.02,
+      binnacleBase + 0.884,
+      0
+    ),
     hatchNet: detail('Hatch netting', 'UGD', -6.38, 6.71, 2.11, -8.35, 6.02, 0.67),
     portIron: detail('Gunport lids', 'MGD', 2.54, 3.37, 9.86, 1.3, 4.35, 7.28),
     sternMess: detail('Aft windows', 'MGD', -27.45, 6.07, 1.64, -31, 6.19, 0),
@@ -437,7 +447,7 @@ async function boot() {
     steercompass: { g: 'deck', t: 'Helm compasses', b: [-14.12, 'QD', 0.55], y: 0, x: -21 },
     belfry: { g: 'deck', t: 'Ship’s bell', b: [14.65, 'QD', 1.5], y: 142, x: 14 },
     skylight: { g: 'deck', t: 'Skylight', b: [-21.6, 'POOP', 1.7], y: 160, x: -16 },
-    helm: { g: 'deck', t: 'At the wheel', b: [-12.84, 'QD', 1.28], y: 160, x: -10, n: 'Quarterdeck' },
+    helm: { g: 'deck', t: 'At the wheel', b: [wheelX + 1.07, 'QD', 1.33], y: 129, x: -15, n: 'Quarterdeck' },
     qd: { g: 'deck', t: 'Quarterdeck', b: [-13.4, 'QD', 2.7], y: -6, x: 6 },
     waist: { g: 'deck', t: 'Gangway and boats', b: [11.6, 'QD', -5.3], y: -158, x: -4 },
     fcsle: { g: 'deck', t: 'Forecastle', b: [23.25, 'QD', -2.1], y: 171, x: 12 },
@@ -819,7 +829,7 @@ async function boot() {
       picks.push({ m, ...o })
     },
     J = ship.J
-  box(V(...J.wheel), [1.5, 2.2, 2.5], {
+  box(V(...J.wheel), [1.5, 1.88, 1.92], {
     t: 'Ship’s wheel. Drag to steer',
     wheel: 1,
     r: 30,

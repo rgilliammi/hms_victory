@@ -15,7 +15,7 @@ import { checkFrame } from './frame.mjs'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const web = join(root, 'web')
 const host = '127.0.0.1'
-const [folder, option, proof = 'review'] = process.argv.slice(2)
+const [folder, option, proof = process.env.VICTORY_PROOF || 'review'] = process.argv.slice(2)
 assert(folder, 'Supply an unused folder outside the checkout')
 assert(!option || option === '--review', 'Unknown bake option')
 assert(/^[a-zA-Z0-9_-]+$/.test(proof), 'Supply a plain run name')
@@ -225,6 +225,28 @@ async function review() {
       return { start, end: { ...w.p }, climbing, deck: nav.deck() }
     })
     report.crossings = await page.evaluate(crossings, true)
+    report.helm = await page.evaluate(() => {
+      const { ship, sim } = window.aboard.game
+      const wheel = ship.parts.wheel
+      const p = wheel.children[0].geometry.attributes.position
+      const center = wheel.position
+      let radius = 0
+      for (let i = 0; i < p.count; i++)
+        radius = Math.max(radius, Math.hypot(p.getY(i) / 450 - center.y, p.getZ(i) / 450 - center.z))
+      const before = sim.wheel
+      sim.wheel = 0.31
+      sim.pose(0)
+      const angle = wheel.rotation.x
+      sim.wheel = before
+      sim.pose(0)
+      return { center: center.toArray(), angle, radius }
+    })
+    assert(
+      Math.abs(report.helm.center[0] + 18.12) < 0.003 &&
+        Math.abs(report.helm.radius - 0.883) < 0.024 &&
+        Math.abs(report.helm.angle - 0.31 * Math.PI * 2.2) < 0.01,
+      JSON.stringify(report.helm)
+    )
     console.log(report.ladder, report.crossings, errors)
     save('report.json', JSON.stringify(report, null, 2))
     assert(report.ladder.climbing && report.ladder.end.y - report.ladder.start.y > 2)

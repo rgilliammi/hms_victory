@@ -1,3 +1,4 @@
+import { binnacleX, bowlY } from './helmLayout.js'
 import { carriageShade, gunFittings } from './gunBay.js'
 import { bindTackle, drawTackle, looseFall } from './gunLines.js'
 import { northAngle, compassFace } from './bearing.js'
@@ -244,6 +245,8 @@ export async function fit(scene, progress, renderer) {
   const data = JSON.parse(new TextDecoder().decode(await read(Uint8Array, size)))
   await read(Uint8Array, (4 - (size % 4)) % 4)
   if (data.workingSpaces) J.lamps = data.workingSpaces.lamps
+  const wheel = data.workingSpaces?.wheel
+  if (wheel) J.wheel = wheel
   const light = surfaces(scene, J, bones, sd.slice(0, 64), lighting, breadth),
     cells = [],
     parts = {},
@@ -291,7 +294,7 @@ export async function fit(scene, progress, renderer) {
     scene.add(glazing)
   }
   const detail = cabinDetails(scene, data, light.uniforms.day)
-  const walker = new Walker(bits, upper, !!data.workingSpaces, !!data.workingSpaces?.roundhouses)
+  const walker = new Walker(bits, upper, !!data.workingSpaces, !!data.workingSpaces?.roundhouses, !!wheel)
   J.bones.forEach((key, i) => (B[key] = i))
   for (const [key, s] of Object.entries(data.sails)) {
     const q = (sails[key] = {
@@ -436,10 +439,11 @@ export async function fit(scene, progress, renderer) {
   const face = new T.CanvasTexture(compassFace())
   face.colorSpace = T.SRGBColorSpace
   const cardMat = new T.MeshBasicMaterial({ map: face })
+  const [cx, cy] = wheel ? [binnacleX, bowlY + 0.116] : [-13.1, 9.343]
   const cards = [
     [-25.862, 9.737, -0.312, 0.092],
-    [-13.1, 9.343, -0.55, 0.136],
-    [-13.1, 9.343, 0.55, 0.136],
+    [cx, cy, -0.55, 0.136],
+    [cx, cy, 0.55, 0.136],
   ].map(([x, y, z, r]) => {
     const card = new T.Mesh(new T.CircleGeometry(r, 48).rotateX(-Math.PI / 2), cardMat)
     card.name = 'Compass card'

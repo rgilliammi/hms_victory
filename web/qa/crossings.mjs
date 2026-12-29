@@ -93,6 +93,20 @@ export function crossings(portable) {
       return { start, position, eye, end: { ...w.p } }
     })
   }
+  function helm(w) {
+    return [-1, 1].map((side) => {
+      const z = side * 1.354
+      if (!w.put(-12.86, 7.9, z)) throw Error('No approach to the helm')
+      const start = { ...w.p }
+      towards(w, -18.12, z)
+      const station = { ...w.p }
+      towards(w, -21.61, z)
+      const through = { ...w.p }
+      towards(w, start.x, start.z)
+      if (w.crouch || Math.abs(start.y - w.p.y) > 0.068) throw Error('Cannot return from the wheel')
+      return { start, station, through, end: { ...w.p } }
+    })
+  }
   const saved = { ...walker, p: { ...walker.p } }
   try {
     walker.crouch = false
@@ -100,6 +114,7 @@ export function crossings(portable) {
       doors: transit(walker),
       forecastle: forecastle(walker, stairs),
       roundhouses: roundhouses(walker),
+      helm: helm(walker),
     }
   } finally {
     Object.assign(walker.p, saved.p)
