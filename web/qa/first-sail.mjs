@@ -711,7 +711,7 @@ try {
     if (flags.length < 2 || flags.some((row) => row[4] > timeline.get('victory:prime')))
       errors.push('Flag textures submitted after shader work')
     if (
-      primed < 46 ||
+      primed < 49 ||
       ['clouds', 'waves', 'filters'].some(
         (k) => !(timeline.get('victory:' + k) <= timeline.get('victory:prime'))
       ) ||
@@ -721,7 +721,6 @@ try {
       !(timeline.get('victory:primed') <= timeline.get('victory:ship'))
     )
       errors.push('Common shader setup slipped out of parallel assembly')
-    if (pipelines.length > 96) errors.push('Check for duplicate cold-start pipelines')
     if (sailPipelines > 4) errors.push('Canvas is compiling per-sail pipelines again')
     // Exercise actual browser submissions. A mock can miss a renderer version
     // which routes every object around the shared uniform pages.
@@ -736,9 +735,23 @@ try {
     // Inspect actual shader creations at camera changes. These formats
     // used to stall the first gun deck, cabin or quarterdeck frame.
     const late = runs.flatMap((r) => r.events.flatMap((e) => e.render || []))
+    // Count the opening 96 plus the three first-visit pipelines as a
+    // single budget. Moving work earlier must not compile it twice.
+    if (pipelines.length + late.length > 99) errors.push('Check for duplicate viewer pipelines')
+    if (count >= 60) {
+      const unused = result.startup?.createRenderPipelineAsync?.pipelines?.filter((p) => !p[6].calls) || []
+      if (unused.length) errors.push('Unused primed shaders ' + unused.map((p) => p[6].label))
+    }
+    const firstVisit = [
+      'Bow spill',
+      'Laid breeching',
+      'Joinery flame',
+      'Visibility bounds',
+      'Moving truck contacts',
+      'Loose fall contact',
+    ]
     for (const [, source] of late)
-      if (['Bow spill', 'Laid breeching', 'Joinery flame'].includes(source?.[1]))
-        errors.push('Late pipeline for ' + source[1])
+      if (firstVisit.includes(source?.[1])) errors.push('Late pipeline for ' + source[1])
     if (result.coldHold?.loaded) errors.push('Opening exterior built the hold')
   }
   if (

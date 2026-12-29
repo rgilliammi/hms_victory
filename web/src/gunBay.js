@@ -85,11 +85,19 @@ export function carriageShade(T, parent, guns) {
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
   parent.add(mesh)
   let fall
-  return (eye) => {
+  // The fall depends on the fitted tackle. Wait for that layout before
+  // measuring it even when precompiling the first gun deck view.
+  function prepare() {
     if (fall === undefined) {
       fall = fallContact(T, guns)
-      if (fall) parent.add(fall)
+      if (fall) {
+        fall.visible = false
+        parent.add(fall)
+      }
     }
+  }
+  function update(eye) {
+    prepare()
     if (fall) fall.visible = eye.y > 2.85 && eye.y < 5.4
     let count = 0
     for (const g of guns) {
@@ -102,6 +110,8 @@ export function carriageShade(T, parent, guns) {
     mesh.visible = count > 0
     mesh.instanceMatrix.needsUpdate = count > 0
   }
+  update.prepare = prepare
+  return update
 }
 
 // Eye for the inhaul tackle, bolted through the rear transom. The

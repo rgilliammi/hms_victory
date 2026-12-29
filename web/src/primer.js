@@ -39,7 +39,7 @@ function formatOf(source) {
   return g
 }
 
-function examples({ body, rig, sails, ropes, flags, props }, add) {
+function examples({ body, rig, sails, ropes, flags, props, probeMaterial }, add) {
   const seen = new Set()
   function sample(o, key) {
     if (!o || seen.has(key)) return
@@ -55,9 +55,15 @@ function examples({ body, rig, sails, ropes, flags, props }, add) {
     if (o.geometry?.attributes.bP) sample(o, 'blocks')
     if (o.isInstancedMesh && o.material.isMeshStandardNodeMaterial && !o.receiveShadow) sample(o, 'turns')
   })
+  // First approach to the guns enables depth queries and contact shading.
+  add(probeMaterial, layout(false, false, false), false)
   body.traverse((o) => {
     const m = o.material
-    if (o.geometry?.attributes.hookIndex) {
+    if (
+      o.geometry?.attributes.hookIndex ||
+      o.name === 'Moving truck contacts' ||
+      o.name === 'Loose fall contact'
+    ) {
       sample(o, o.id)
       return
     }
@@ -126,7 +132,14 @@ export async function primeShip(renderer, scene, pass, M, fittings, horizon = []
     add('paint', fine)
   }
   function release() {
-    for (const o of group.children) if (o.isInstancedMesh) o.dispose()
+    // Release the instance buffers like the geometry attributes below.
+    // Disposing the object drops the last use of an off-camera pipeline
+    // in r188. Leave that cache entry with the material until its disposal.
+    for (const o of group.children)
+      if (o.isInstancedMesh) {
+        o.instanceMatrix.dispose()
+        o.instanceColor?.dispose()
+      }
     for (const g of formats) g.dispose()
   }
   scene.add(group)

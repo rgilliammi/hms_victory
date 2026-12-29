@@ -181,7 +181,11 @@ function cableLevel(mesh) {
     mesh.geometry = hide || distant ? far : near
   }
 }
-export async function sectors(body, M, node, leads = [], loading, hold) {
+export function visibilityTestMaterial() {
+  return new T.MeshBasicNodeMaterial({ side: T.DoubleSide, colorWrite: false, depthWrite: false })
+}
+
+export async function sectors(body, M, node, leads = [], loading, hold, test = visibilityTestMaterial()) {
   performance.mark('victory:fittings')
   await loading?.(69, 'Joining the timbers')
   const report = {
@@ -204,8 +208,7 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
     v = new T.Vector3()
   // Occlusion bounds are drawn after the opaque ship. They never write depth
   // or colour. A hidden cell still gets a query, including when moving back.
-  const cube = new T.BoxGeometry(),
-    test = new T.MeshBasicNodeMaterial({ side: T.DoubleSide, colorWrite: false, depthWrite: false })
+  const cube = new T.BoxGeometry()
   const add = (mesh, geo, low, enclosed = false) => {
     const box = geo.boundingBox,
       center = box.getCenter(new T.Vector3()),
@@ -484,7 +487,8 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
     last = new T.Vector3(),
     forward = new T.Vector3(),
     dir = new T.Vector3()
-  let stillFrames = 0
+  let stillFrames = 0,
+    opening = !!loading
   function step(camera, p, cut, blocked) {
     budget.indices = budget.fallback = sunBudget.indices = sunBudget.fallback = 0
     shellDepth(cut)
@@ -558,7 +562,8 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
     }
     report.cameraFallback = budget.fallback
     report.cameraIndices = budget.indices
-    submit(cut, stillFrames < 3)
+    submit(cut, stillFrames < 3, opening)
+    opening = false
     if (hold?.stats.stonesActive)
       for (const o of hold.ballast) {
         const s = o.boundingSphere

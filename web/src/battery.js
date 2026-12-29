@@ -840,5 +840,6 @@ export function battery(J, body, M, deckY, fitting = null) {
     }
   }
   const contacts = carriageShade(T, body, guns)
+  guns.prepareContacts = contacts.prepare
   return guns
 }

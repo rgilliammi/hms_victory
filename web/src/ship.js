@@ -28,7 +28,7 @@ import { canvasDetail, reliefMap } from './relief.js'
 import { dressBattery } from './batteryJoinery.js'
 import { seatTimbers } from './seating.js'
 import { releaseWelds } from './components.js'
-import { sectors, surfacePacker } from './sectors.js'
+import { sectors, surfacePacker, visibilityTestMaterial } from './sectors.js'
 import { pendantDraws } from './pendantDraws.js'
 import { chisel, finishCarvings } from './carving.js'
 import { hatches } from './hatches.js'
@@ -3297,10 +3297,12 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   const shading = {}
   cabinetShadows(node, M, deckY, maps.contacts, shading, J.wheel, F, mop)
   const lamps = renderer && loading ? pendantDraws(body, lightwork.pendants, surfacePacker()) : null
+  const probeMaterial = visibilityTestMaterial()
   if (prime) {
+    guns.prepareContacts()
     const props = new Set(litProps)
     for (const value of Object.values(M)) props.delete(value)
-    prime(M, { body, rig, sails, ropes, flags, props })
+    prime(M, { body, rig, sails, ropes, flags, props, probeMaterial })
   }
   performance.mark('victory:cabinet')
   await loading?.(57, 'Preparing the sails')
@@ -3344,7 +3346,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   yard.stats.bowPorts = fitBowPorts({ body, node, M, lids })
   yard.stats.braceGear = fitBraceGear({ body, node, M }, rigging)
   releaseWelds()
-  const spatial = await sectors(body, M, node, measured.messLeads, loading, hold)
+  const spatial = await sectors(body, M, node, measured.messLeads, loading, hold, probeMaterial)
   performance.mark('victory:sectors')
   // The paintings are first used by the complete scene. Publish their
   // maps after worker assembly, when the compiler has had time to run.

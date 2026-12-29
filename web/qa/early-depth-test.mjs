@@ -87,3 +87,42 @@ test('batching permits no stale triangles after a cut, mask change or partial re
   step(false, 2)
   assert.ok(!batch.visible && !depth.visible)
 })
+
+test('Opening batches upload only far indices and release them on the first larger draw', () => {
+  const { body, cells } = setup()
+  for (const c of cells) {
+    c.low = new T.BufferGeometry().setAttribute('position', c.geo.attributes.position)
+    c.low.setIndex([...c.geo.index.array.slice(0, 3)])
+    c.mesh.geometry = c.low
+  }
+  const report = {}
+  const submit = batchSectors(cells, report)
+  const batch = body.getObjectByName('Sector batch')
+  submit(false, true, true)
+  assert(batch.visible)
+  const first = batch.geometry.index
+  assert.equal(first.count, 12)
+  assert.deepEqual(
+    [...first.array],
+    cells.flatMap((c) => [...c.low.index.array])
+  )
+  let released = 0
+  first.addEventListener('dispose', () => released++)
+  for (const level of ['geo', 'low', 'geo']) {
+    for (let i = 0; i < 3; i++) {
+      for (const c of cells) {
+        c.mesh.geometry = c[level]
+        c.mesh.layers.set(0)
+      }
+      submit(false)
+      assert.equal(batch.visible, i === 2)
+    }
+    const g = batch.geometry
+    assert.deepEqual(
+      [...g.index.array.slice(0, g.drawRange.count)],
+      cells.flatMap((c) => [...c[level].index.array])
+    )
+    assert.equal(g.index.count, 24)
+    assert.equal(released, 1)
+  }
+})
