@@ -1,6 +1,7 @@
 import { screenDX, screenDY, doorX, doorY, doorZ } from './helmLayout.js'
 import * as T from 'three/webgpu'
 import { components, replaceParts } from './components.js'
+import { registerOpenings } from './deckSight.js'
 import { helmFront } from './steering.js'
 
 // The two aftermost upper battery carriages run directly through the
@@ -305,6 +306,7 @@ export function apertures(body, node, M, shop, panes, returns, deckY) {
   }
   pierce(paint, cuts)
   const deckCut = volume([-24.5, 10.86, 0], 1.385, 0.254, 0.89)
+  registerOpenings(body, [[deckCut.min, deckCut.max]])
   for (const g of [
     geometry('deck'),
     ...body.children.filter((o) => o.name === 'Planking soffit and hatch reveals').map((o) => o.geometry),

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { BufferAttribute } from 'three'
 import { shell } from '../src/broadside.js'
 import { acrossDeck } from '../src/deckSight.js'
-import { acrossSide, beam, planks, top } from '../src/sideSight.js'
+import { acrossSide, beam, planks, top, quarters } from '../src/sideSight.js'
 import { deckY } from '../src/deckLevel.js'
 
 // Read the finished floor meshes, after all of the shipwrights have cut them.
@@ -74,11 +74,26 @@ function checkSides(xyz, ids) {
           n++
         }
     assert(n > 500 * scale * scale, 'Side visibility test is no longer exercising broadside cover')
+    for (const [x0, x1, y0, y1, z0, z1] of quarters) {
+      let aft = 0
+      for (let i = Math.ceil(x0 * scale); i <= x1 * scale; i++) {
+        for (let j = Math.ceil(y0 * scale); j <= y1 * scale; j++) {
+          const x = i / scale,
+            y = j / scale
+          if (!acrossSide({ x, y, z: sign * 48 }, x, y, 0, 0, 0, 0)) continue
+          const z = at(x, y, sign)
+          if (z < z0 || z > z1) assert.fail('Stern opening at ' + [x, y, sign, z, z0, z1])
+          aft++
+        }
+      }
+      assert(aft > 8 * scale * scale, 'Missing after planking coverage')
+    }
   }
 }
 
 const scale = 20,
-  width = 54 * scale,
+  half = 33,
+  width = 2 * half * scale,
   depth = 16 * scale
 function cover(hits, vertices, deck) {
   const p = vertices
@@ -96,13 +111,13 @@ function cover(hits, vertices, deck) {
       c = p[i + 8]
     const det = (u - x) * (c - z) - (w - z) * (a - x)
     if (!det) continue
-    const left = Math.max(0, Math.floor((27 + Math.min(x, u, a)) * scale))
-    const right = Math.min(width, Math.ceil((27 + Math.max(x, u, a)) * scale))
+    const left = Math.max(0, Math.floor((half + Math.min(x, u, a)) * scale))
+    const right = Math.min(width, Math.ceil((half + Math.max(x, u, a)) * scale))
     const bottom = Math.max(0, Math.floor((8 + Math.min(z, w, c)) * scale))
     const top = Math.min(depth, Math.ceil((8 + Math.max(z, w, c)) * scale))
     for (let j = left; j < right; j++)
       for (let k = bottom; k < top; k++) {
-        const dx = (j + 0.5) / scale - 27 - x,
+        const dx = (j + 0.5) / scale - half - x,
           dz = (k + 0.5) / scale - 8 - z
         const s = (dx * (c - z) - dz * (a - x)) / det,
           t = (dz * (u - x) - dx * (w - z)) / det
@@ -115,7 +130,13 @@ export async function checkPlanking(page) {
   const { plan, meshes, xyz, ids } = await page.evaluate(fittedPlanks)
   checkSides(xyz, ids)
   const triangles = meshes.map((b64) => floats(b64))
-  assert.equal(plan.length, 5)
+  assert.equal(plan.filter((d) => !d.aft).length, 5)
+  assert.equal(plan.filter((d) => d.aft).length, 4)
+  const poop = plan.find((d) => d.h === 9.45)
+  assert(
+    poop.cuts.some(([x, , z, X, , Z]) => x < -24.5 && X > -24.5 && z < 0 && Z > 0),
+    'Missing skylight sightline'
+  )
   return plan.map((deck) => {
     const hits = new Uint8Array(width * depth)
     for (const p of triangles) cover(hits, p, deck)
@@ -123,13 +144,13 @@ export async function checkPlanking(page) {
     let blocked = 0
     for (let i = 0; i < width; i++)
       for (let j = 0; j < depth; j++) {
-        const x = (i + 0.5) / scale - 27,
+        const x = (i + 0.5) / scale - half,
           z = (j + 0.5) / scale - 8
         if (!acrossDeck(slab, { x, y: deck.high + 0.23, z }, x, deck.low - 0.27, z, 0, 0, 0)) continue
         if (!hits[i * depth + j]) assert.fail(`Culled through open deck at x=${x}, deck=${deck.h}, z=${z}`)
         blocked++
       }
-    assert(blocked > 300 * scale * scale, 'Occlusion unexpectedly disabled')
+    assert(blocked > (deck.aft ? 56 : 300) * scale * scale, 'Occlusion unexpectedly disabled')
     return { level: deck.h, openings: deck.cuts.length, blocked }
   })
 }

@@ -62,6 +62,24 @@ export function deckPlan(body) {
     if (h === 7.25) holes.push([0, 13, -9, 9])
     return { h, low: h - 0.06, high: h + rise, extents, holes, cuts: [] }
   })
+  // Short, steep after sections. Extending the flat runs to the stern
+  // would make their vertical guard too tall to be useful amidships.
+  // The poop is pierced at the actual glazed skylight in apertures.js.
+  for (const [h, end, start, width, low, high] of [
+    [9.45, -31.1, -17.05, 4.47, 0.57, 2.21],
+    [7.25, -29.78, -20.75, 4.92, 0.84, 2.06],
+    [5.1, -28.65, -20.75, 5.39, 0.84, 1.96],
+    [2.9, -26.83, -20.75, 5.52, 0.84, 1.82],
+  ])
+    levels.push({
+      h,
+      low: h + low,
+      high: h + high,
+      extents: [[end, start, width]],
+      holes: [],
+      cuts: [],
+      aft: true,
+    })
   plans.set(body, levels)
   return levels
 }
@@ -103,6 +121,7 @@ export function acrossDeck(plan, p, x, y, z, rx, ry, rz, guard = 0) {
     const deck = plan[i],
       low = deck.low - guard,
       high = deck.high + guard
+    if (deck.aft && x - rx - guard > -17 && p.x - guard > -17) break
     let a, b
     if (p.y > high && y + ry < low) {
       a = (p.y - high) / (ry - dy)

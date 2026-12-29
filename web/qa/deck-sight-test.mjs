@@ -101,3 +101,22 @@ test('A new through hatch also wakes the right cargo in a narrow camera cone', (
   assert(h.step(camera.position, false, f))
   assert.equal(called, 1)
 })
+
+test('After decks follow the sheer without hiding a view through the glazed skylight', () => {
+  const body = {}
+  const plan = deckPlan(body)
+  const sight = (x, z, r = 0.01) => acrossDeck(plan, { x, y: 15, z }, x, 9.7, z, r, r, r)
+  assert(sight(-26.7, 0))
+  assert(sight(-24.5, 0))
+  registerOpenings(body, [
+    [
+      [-25.885, 10.606, -0.89],
+      [-23.115, 11.114, 0.89],
+    ],
+  ])
+  assert(!sight(-24.5, 0))
+  assert(!sight(-26.3, 0, 0.52))
+  assert(sight(-26.7, 0))
+  assert(!sight(-26.7, 5.8))
+  assert(!sight(-16.6, 0))
+})

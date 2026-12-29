@@ -22,6 +22,7 @@ import { binaryAsset } from './packedField.js'
 import ropesURL from '/ship/ropes.bin?url'
 import { originalCotLine } from './cabinFit.js'
 import { shadowAtlas, cabinetShadows } from './applied.js'
+import { propSight } from './propSight.js'
 import { weatherDeck } from './weather.js'
 import { lining, anchorSegment, anchorCables } from './broadside.js'
 import { canvasDetail, reliefMap } from './relief.js'
@@ -3369,10 +3370,12 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
     ropesNear(camera)
   }
   yard.stats.sectors = spatial.report
+  const propsInSight = renderer && loading ? propSight(desk.props) : null
   passage.visibility = (camera, p, cut, blocked) => {
     spatial.step(camera, p, cut, blocked)
     lamps?.(p, cut, blocked, spatial.frustum)
     desk.updateCups(spatial.frustum, blocked)
+    if (propsInSight) spatial.report.propSkips = propsInSight(blocked, cut)
   }
   const detail = canvasDetail(sails, bones)
   // Compile extra outputs only for an explicit inspection run.

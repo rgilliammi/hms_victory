@@ -46,3 +46,15 @@ test('Allow a projected corner, an oblique view and cached motion around an open
     assert(!acrossSide(eye, x, y, -3 * sign, 0, 0, 0))
   }
 })
+
+test('Raised quarters leave the aftermost port and the full stern gallery clear', () => {
+  for (const side of [-1, 1]) {
+    const at = (x, y, r = 0.015) => acrossSide({ x, y, z: side * 40 }, x, y, 0, r, r, r)
+    assert(at(-27.17, 9.69))
+    assert(at(-26.52, 6.25))
+    assert(!at(-25.9, 8.35 + sheer(-25.9)))
+    assert(!at(-24.2, 6.1 + sheer(-24.2)))
+    assert(!at(-27.17, 9.69, 1.05))
+    assert(!at(-29.56, 9.64))
+  }
+})
