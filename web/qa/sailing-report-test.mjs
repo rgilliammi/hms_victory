@@ -6,6 +6,8 @@ function trip(control = false) {
   const leg = (ms, map) => ({ view: 'beam', times: [508, ...Array(35).fill(16), ms, ms], map })
   return {
     agent: 'Firefox',
+    mode: '?render=standard',
+    coldHold: control ? undefined : { instances: 0, loaded: false, casksLoaded: false, stonesLoaded: false },
     buffer: [2265, 1274],
     ready: 340,
     first: 470,
@@ -27,6 +29,26 @@ test('moving trials preserve the repeated broadside and separate first visits', 
   assert.equal(before.cameras[0].fps, 100)
   assert.equal(before.cameras[2].kind, 'exterior')
   assert.deepEqual(before, after)
+})
+test('desktop startup rejects eager cargo even when the exterior still looks empty', () => {
+  const current = trip()
+  const empty = current.coldHold
+  for (const state of [
+    undefined,
+    {},
+    { ...empty, instances: 1 },
+    { ...empty, loaded: true },
+    { ...empty, casksLoaded: true },
+    { ...empty, stonesLoaded: true },
+  ]) {
+    current.coldHold = state
+    assert.throws(() => compareSails([trip(true), current]), /warm hold/)
+  }
+  const old = trip(true)
+  old.mode = '?render=aboard'
+  current.mode = '?render=aboard'
+  delete current.coldHold
+  assert.doesNotThrow(() => compareSails([old, current]))
 })
 test('startup-only trials cannot invent frame rates', () => {
   const trials = [trip(), trip(true)]

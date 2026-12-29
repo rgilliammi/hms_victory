@@ -6,6 +6,17 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const warm = 36
+
+// The ordinary route must start outside before anything has visited a
+// hatchway. Missing telemetry cannot establish that work was deferred.
+export function emptyOpeningHold(cargo) {
+  return (
+    cargo?.instances === 0 &&
+    cargo.loaded === false &&
+    cargo.casksLoaded === false &&
+    cargo.stonesLoaded === false
+  )
+}
 function mean(values) {
   return values.reduce((s, v) => s + v, 0) / values.length
 }
@@ -86,6 +97,8 @@ export function compareSails(trials) {
     if (trial.baseline) {
       assert.equal(trial.baseline.commit, commit, 'Mixed revisions')
       assert.deepEqual(trial.baseline.compatibility, compatibility, 'Mixed compatibility controls')
+    } else if (trial.mode !== '?render=aboard') {
+      assert(emptyOpeningHold(trial.coldHold), 'Missing or warm hold on the opening exterior')
     }
     for (const r of trial.runs) {
       assert(

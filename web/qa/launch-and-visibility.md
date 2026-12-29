@@ -29,7 +29,7 @@ Run the control, then the candidate twice, then the control again. Keep the brow
 node qa/sailing-report.mjs "$p/A1" "$p/B2" "$p/B3" "$p/A4"
 ```
 
-The report checks browser, viewport, drawing buffer, network settings, route, compatibility fixes and sample counts. Confirm the same physical GPU and display refresh separately, especially when Firefox leaves the adapter fields empty. The baseline has a Git ID. The candidate is the current build, so record its revision and keep the files unchanged across the series.
+The report checks browser, viewport, drawing buffer, network settings, route, compatibility fixes and sample counts. A new desktop trial must show zero loose cargo instances at the initial exterior and both cargo groups still unbuilt. Missing counters also fail. A legacy control can predate those counters. The portable mesh has its own geometry checks. Confirm the same physical GPU and display refresh separately, especially when Firefox leaves the adapter fields empty. The baseline has a Git ID. The candidate is the current build, so record its revision and keep the files unchanged across the series.
 
 The entry column averages each trial's longest initial gap at that stop. The other frame statistics pool measured intervals after the first 36 callbacks at each stop. `over25` counts intervals over 25 ms. The map groups exclude the five ordinary route legs. The camera list preserves repeated broadsides in order. Startup-only trials report no frame rate. Resource sizes are encoded response bodies visible to Resource Timing at the start button. Worker fetches, the HTML document and later requests are outside that figure.
 

@@ -6,6 +6,7 @@ import { previousViewer } from './previous-viewer.mjs'
 import os from 'node:os'
 import { readFileSync } from 'node:fs'
 import { mapCameras } from './camera-filter.mjs'
+import { emptyOpeningHold } from './sailing-report.mjs'
 import { runFirefox } from './firefox.mjs'
 import { captureWriter } from '../../scripts/capture-budget.mjs'
 
@@ -696,6 +697,7 @@ try {
     const hulls = resources.filter(([name, , , bytes]) => name === 'ship.glb' && bytes > 0)
     if (hulls.length !== (mode === 'aboard' ? 0 : 1)) errors.push('Unexpected desktop hull transfers')
     if (mode !== 'aboard') {
+      if (!emptyOpeningHold(result.coldHold)) errors.push('Missing or warm hold on the opening exterior')
       if (!(timeline.get('victory:requestHull') <= timeline.get('victory:device')))
         errors.push('Hull request postponed until after renderer setup')
       const decoder = resources.find(([name]) => name === 'draco_decoder.wasm')
@@ -831,14 +833,6 @@ try {
     ]
     for (const [, source] of late)
       if (firstVisit.includes(source?.[1])) errors.push('Late pipeline for ' + source[1])
-    if (
-      !result.coldHold ||
-      result.coldHold.loaded ||
-      result.coldHold.instances ||
-      result.coldHold.casksLoaded ||
-      result.coldHold.stonesLoaded
-    )
-      errors.push('Missing or warm hold on the opening exterior')
   }
   if (
     result.mode !== '?render=' + mode ||
