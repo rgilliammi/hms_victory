@@ -18,10 +18,14 @@ import { checkHeads, checkHelm } from './fit-clearance.mjs'
 // preserve exposure and temporal history without keeping duplicate stills.
 const visibility = process.argv[2] === '--visibility'
 const compare = process.argv[2] === '--compare'
-const [out, ...selected] = process.argv.slice(compare ? 3 : 2)
+// Use --pair <commit> [poses...] for strict same-camera checks without
+// storing a second set of captures. Each pass receives a fresh profile.
+const pair = process.argv[2] === '--pair'
+const [out, ...selected] = process.argv.slice(compare || pair ? 3 : 2)
+if (pair && !out) throw Error('Supply a revision to compare')
 const baseline = compare ? JSON.parse(readFileSync(join(out, 'fit.json'), 'utf8')) : null
 if (compare && selected.length) throw Error('Compare the complete original camera sequence')
-const save = compare || visibility ? null : captureWriter(out)
+const save = compare || visibility || pair ? null : captureWriter(out)
 if (compare) selected.push(...baseline.shots.map((s) => s.name))
 const viewport = { width: 1600, height: 900 }
 const poses = {
@@ -95,7 +99,8 @@ const poses = {
 }
 async function comparePixels(pair) {
   const pixels = async (data) => {
-    const blob = await (await fetch('data:image/webp;base64,' + data)).blob()
+    const format = data.startsWith('iVBOR') ? 'png' : 'webp'
+    const blob = await (await fetch('data:image/' + format + ';base64,' + data)).blob()
     const bitmap = await createImageBitmap(blob)
     const { width, height } = bitmap
     const canvas = new OffscreenCanvas(width, height)
@@ -165,7 +170,7 @@ function cargoBounds() {
   return result
 }
 
-async function snapshot({ name, pose, inspect }) {
+async function snapshot({ name, pose, inspect, lossless }) {
   const a = window.victory
   // Keep the same map and book scans while the GPU catches up. The full
   // Bellin chart can otherwise arrive between reads in the great cabin.
@@ -248,7 +253,7 @@ async function snapshot({ name, pose, inspect }) {
     }
     samples = { queued, hidden, burst: diff(burst), settled: diff(settled) }
   }
-  const image = inspect ? null : canvas.toDataURL('image/webp', 0.96).split(',')[1]
+  const image = inspect ? null : canvas.toDataURL(lossless ? 'image/png' : 'image/webp', 0.96).split(',')[1]
   const local = a.ship.root.matrixWorld.clone().invert()
   const center = a.camera.position.clone().applyMatrix4(local)
   return {
@@ -269,149 +274,165 @@ async function snapshot({ name, pose, inspect }) {
 }
 
 for (const name of selected) if (!Object.hasOwn(poses, name)) throw Error('Unknown camera ' + name)
-const control =
-  visibility && process.env.VICTORY_FIT_COMMIT ? await previousViewer(process.env.VICTORY_FIT_COMMIT) : null
-const server = await preview({
-  plugins: control ? [control.plugin] : [],
-  preview: { host: '127.0.0.1', port: 0, open: false },
-})
-let browser
-try {
-  browser = await chromium.launch({ channel: 'chrome', headless: true })
-  const page = await browser.newPage({ viewport })
-  const errors = []
-  page.on('pageerror', (e) => errors.push(e.message))
-  page.on('console', (m) => {
-    if (m.type() === 'error') errors.push(m.text().slice(0, 300))
+const originals = new Map()
+for (const revision of pair ? [out, null] : [visibility && process.env.VICTORY_FIT_COMMIT]) {
+  const control = revision ? await previousViewer(revision) : null
+  const server = await preview({
+    plugins: control ? [control.plugin] : [],
+    preview: { host: '127.0.0.1', port: 0, open: false },
   })
-  page.setDefaultTimeout(180000)
-  await page.addInitScript(() =>
-    Object.defineProperty(window, 'victory', {
-      configurable: true,
-      set(a) {
-        Object.defineProperty(window, 'victory', { value: a, configurable: true, writable: true })
-        a.paused = true
-      },
+  let browser
+  try {
+    browser = await chromium.launch({ channel: 'chrome', headless: true })
+    const page = await browser.newPage({ viewport })
+    const errors = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('console', (m) => {
+      if (m.type() === 'error') errors.push(m.text().slice(0, 300))
     })
-  )
-  await page.goto(server.resolvedUrls.local[0] + '?render=standard')
-  await page.locator('#go').waitFor()
-  await page.evaluate(() => window.victory.quality(2))
-  await page.click('#go')
-  await page.locator('#load').waitFor({ state: 'hidden' })
-  const device = await page.evaluate(async () => {
-    const a = window.victory
-    a.renderer.setAnimationLoop(null)
-    a.renderer.frameAutoUpdate = false
-    a.drift = false
-    a.fixed = 1 / 60
-    a.weather({ ...a.w, time: 840, wind: 21, cloud: 0.16 })
-    await document.fonts.ready
-    return {
-      agent: navigator.userAgent,
-      gpu: a.renderer.backend.device.adapterInfo.vendor,
-      time: a.w.time,
-      wind: a.w.wind,
-      cloud: a.w.cloud,
-      quality: a.q,
-    }
-  })
-  const bilge = await page.evaluate(inspectBilge)
-  console.log('Hull clearance', bilge)
-  const shots = []
-  for (const name of selected.length ? selected : Object.keys(poses)) {
-    const { image, ...shot } = await page.evaluate(snapshot, { name, pose: poses[name], inspect: visibility })
-    const data = image && Buffer.from(image, 'base64')
-    if (visibility) {
-      const { queued, burst, settled } = shot.samples
-      // Measured 4x MSAA control redraws differed at isolated pixels by
-      // up to 12 levels. Report those differences too. Always reject
-      // a stale skip, a bright point or a cluster, regardless of image mean.
-      const mismatch = ({ changed, peak }) => changed > 5 || peak > 12
-      const message = 'Visibility at ' + name + ' ' + JSON.stringify(shot.samples)
-      if (queued || mismatch(burst) || mismatch(settled)) errors.push(message)
-      else if (burst.changed || settled.changed) console.log(message)
-    } else if (!image || image.length < 4000) throw Error('Empty capture ' + name)
-    else if (compare) {
-      const previous = readFileSync(join(out, name + '.webp'))
-      if (!data.equals(previous)) {
-        const change = await page.evaluate(comparePixels, [previous.toString('base64'), image])
-        if (change.changed) errors.push('Different pixels at ' + name + ' ' + JSON.stringify(change))
+    page.setDefaultTimeout(180000)
+    await page.addInitScript(() =>
+      Object.defineProperty(window, 'victory', {
+        configurable: true,
+        set(a) {
+          Object.defineProperty(window, 'victory', { value: a, configurable: true, writable: true })
+          a.paused = true
+        },
+      })
+    )
+    await page.goto(server.resolvedUrls.local[0] + '?render=standard')
+    await page.locator('#go').waitFor()
+    await page.evaluate(() => window.victory.quality(2))
+    await page.click('#go')
+    await page.locator('#load').waitFor({ state: 'hidden' })
+    const device = await page.evaluate(async () => {
+      const a = window.victory
+      a.renderer.setAnimationLoop(null)
+      a.renderer.frameAutoUpdate = false
+      a.drift = false
+      a.fixed = 1 / 60
+      a.weather({ ...a.w, time: 840, wind: 21, cloud: 0.16 })
+      await document.fonts.ready
+      return {
+        agent: navigator.userAgent,
+        gpu: a.renderer.backend.device.adapterInfo.vendor,
+        time: a.w.time,
+        wind: a.w.wind,
+        cloud: a.w.cloud,
+        quality: a.q,
       }
-    } else save(name + '.webp', data)
-    shots.push(shot)
-    if (shot.hold) {
-      if (shots.length === 1 && ['portrait', 'beam'].includes(name) && shot.hold.loaded)
-        errors.push('Hold assembled for the opening exterior')
-      if (
-        ['hold', 'ballast', 'slice'].includes(name) &&
-        (!shot.hold.active ||
-          !shot.hold.loaded ||
-          !(shot.stones > 20000) ||
-          shot.hold.instances <= shot.stones)
+    })
+    const bilge = await page.evaluate(inspectBilge)
+    console.log('Hull clearance', bilge)
+    const shots = []
+    for (const name of selected.length ? selected : Object.keys(poses)) {
+      const { image, ...shot } = await page.evaluate(snapshot, {
+        name,
+        pose: poses[name],
+        inspect: visibility,
+        lossless: pair,
+      })
+      const data = image && Buffer.from(image, 'base64')
+      if (visibility) {
+        const { queued, burst, settled } = shot.samples
+        // Measured 4x MSAA control redraws differed at isolated pixels by
+        // up to 12 levels. Report those differences too. Always reject
+        // a stale skip, a bright point or a cluster, regardless of image mean.
+        const mismatch = ({ changed, peak }) => changed > 5 || peak > 12
+        const message = 'Visibility at ' + name + ' ' + JSON.stringify(shot.samples)
+        if (queued || mismatch(burst) || mismatch(settled)) errors.push(message)
+        else if (burst.changed || settled.changed) console.log(message)
+      } else if (!image || image.length < 4000) throw Error('Empty capture ' + name)
+      else if (pair && control) originals.set(name, data)
+      else if (compare || pair) {
+        const previous = pair ? originals.get(name) : readFileSync(join(out, name + '.webp'))
+        if (pair) originals.delete(name)
+        if (!data.equals(previous)) {
+          const change = await page.evaluate(comparePixels, [previous.toString('base64'), image])
+          if (change.changed) errors.push('Different pixels at ' + name + ' ' + JSON.stringify(change))
+        }
+      } else save(name + '.webp', data)
+      shots.push(shot)
+      if (shot.hold) {
+        if (shots.length === 1 && ['portrait', 'beam'].includes(name) && shot.hold.loaded)
+          errors.push('Hold assembled for the opening exterior')
+        if (
+          ['hold', 'ballast', 'slice'].includes(name) &&
+          (!shot.hold.active ||
+            !shot.hold.loaded ||
+            !(shot.stones > 20000) ||
+            shot.hold.instances <= shot.stones)
+        )
+          errors.push('Incomplete cargo at ' + name)
+        if (
+          ['portrait', 'beam', 'quarter', 'high', 'helm', 'cabin', 'return'].includes(name) &&
+          shot.hold.active
+        )
+          errors.push('Hidden cargo activated at ' + name)
+        if (
+          name === 'hatchDown' &&
+          !(
+            shot.hold.stonesActive &&
+            shot.hold.casksActive &&
+            shot.hold.casksLoaded &&
+            shot.hold.stonesLoaded
+          )
+        )
+          errors.push('Missing cargo under hatch')
+      }
+      console.log(
+        name,
+        Math.round(shot.triangles / 1000),
+        shot.calls,
+        shot.hold?.loaded,
+        shot.hold?.active,
+        shot.stones
       )
-        errors.push('Incomplete cargo at ' + name)
-      if (
-        ['portrait', 'beam', 'quarter', 'high', 'helm', 'cabin', 'return'].includes(name) &&
-        shot.hold.active
-      )
-        errors.push('Hidden cargo activated at ' + name)
-      if (
-        name === 'hatchDown' &&
-        !(shot.hold.stonesActive && shot.hold.casksActive && shot.hold.casksLoaded && shot.hold.stonesLoaded)
-      )
-        errors.push('Missing cargo under hatch')
     }
-    console.log(
-      name,
-      Math.round(shot.triangles / 1000),
-      shot.calls,
-      shot.hold?.loaded,
-      shot.hold?.active,
-      shot.stones
+    const planks = await checkPlanking(page)
+    const cargo = await page.evaluate(cargoBounds)
+    if (
+      !containsCargo(cargo) ||
+      (shots.some((r) => r.hold?.stonesLoaded) && !cargo.stones) ||
+      (shots.some((r) => r.hold?.casksLoaded) && !cargo.casks)
     )
-  }
-  const planks = await checkPlanking(page)
-  const cargo = await page.evaluate(cargoBounds)
-  if (
-    !containsCargo(cargo) ||
-    (shots.some((r) => r.hold?.stonesLoaded) && !cargo.stones) ||
-    (shots.some((r) => r.hold?.casksLoaded) && !cargo.casks)
-  )
-    errors.push('Hold sight bounds do not cover the fitted cargo')
-  const routes = await page.evaluate(crossings, false)
-  const heads = await checkHeads(page, routes.roundhouses)
-  console.log('Roundhouse clearances', heads)
-  const helm = await checkHelm(page)
-  console.log('Wheel clearances', helm)
-  const braces = await checkBraces(page)
-  console.log('Brace clearances', braces)
-  const bow = await checkBow(page)
-  console.log('Bow clearances', bow)
-  if (visibility) {
-    const active = shots.filter((s) => s.samples.hidden > 0)
-    if (!selected.length && !active.length) errors.push('No active GPU occlusion across the ship')
-    console.log(
-      'Visibility',
-      shots.length,
-      'cameras',
-      active.length,
-      'with GPU skips',
-      errors.length,
-      'failures'
-    )
-  } else if (compare) console.log('Compared', shots.length, 'views in memory. Differences', errors.length)
-  else
-    save(
-      'fit.json',
-      JSON.stringify(
-        { device, viewport, shots, errors, bilge, cargo, planks, routes, heads, helm, bow, braces },
-        null,
-        2
+      errors.push('Hold sight bounds do not cover the fitted cargo')
+    const routes = await page.evaluate(crossings, false)
+    const heads = await checkHeads(page, routes.roundhouses)
+    console.log('Roundhouse clearances', heads)
+    const helm = await checkHelm(page)
+    console.log('Wheel clearances', helm)
+    const braces = await checkBraces(page)
+    console.log('Brace clearances', braces)
+    const bow = await checkBow(page)
+    console.log('Bow clearances', bow)
+    if (visibility) {
+      const active = shots.filter((s) => s.samples.hidden > 0)
+      if (!selected.length && !active.length) errors.push('No active GPU occlusion across the ship')
+      console.log(
+        'Visibility',
+        shots.length,
+        'cameras',
+        active.length,
+        'with GPU skips',
+        errors.length,
+        'failures'
       )
-    )
-  if (errors.length) throw Error(errors.join('\n'))
-} finally {
-  await browser?.close()
-  await server.close()
+    } else if (pair && control) console.log('Recorded', shots.length, 'reference views in memory')
+    else if (compare || pair)
+      console.log('Compared', shots.length, 'views in memory. Differences', errors.length)
+    else
+      save(
+        'fit.json',
+        JSON.stringify(
+          { device, viewport, shots, errors, bilge, cargo, planks, routes, heads, helm, bow, braces },
+          null,
+          2
+        )
+      )
+    if (errors.length) throw Error(errors.join('\n'))
+  } finally {
+    await browser?.close()
+    await server.close()
+  }
 }
