@@ -1,5 +1,8 @@
 // Local production smoke test. The browser only visits the ephemeral loopback server.
 import { strict as assert } from 'node:assert'
+import { crossings } from './crossings.mjs'
+import { checkHeads } from './fit-clearance.mjs'
+import { inspectBilge } from './inner-envelope.mjs'
 import { checkFrame } from './frame.mjs'
 import { preview } from 'vite'
 import { chromium } from 'playwright-core'
@@ -341,6 +344,11 @@ try {
             coamingsRemoved: 7,
             cabinFit: { frame: 3, telescope: 6, letters: 4, table: 3, cutlery: 50 },
           })
+        }
+        const routes = await page.evaluate(crossings, portable)
+        if (!portable) {
+          await checkHeads(page, routes.roundhouses)
+          await page.evaluate(inspectBilge)
         }
         // Exercise a complete round trip on each renderer's own loaded
         // collision data, independently of the menu's camera teleports.

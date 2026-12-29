@@ -3291,7 +3291,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   })
   yard.stats.rangeLayout = rangeLayout({ node, M, body, lightwork })
   performance.mark('victory:range')
-  yard.stats.beakhead = beakhead(node.Static_outside, M, body)
+  yard.stats.beakhead = beakhead(node, M, body)
   yard.stats.galley = galley({ node, M, body, cutMask, U })
   yard.stats.gratingBeds = gratingBeds({ node, M, body })
   yard.stats.openHatches = openHatches({ node, M, body }, hatches)

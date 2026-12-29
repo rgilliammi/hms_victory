@@ -1,8 +1,7 @@
 // Hold the camera relative to the deck while the ship moves. Record the
 // actual render, then redraw at the same instant without the water and
 // without spray. Analyse pixels before the movie encoder ever sees them.
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
+import { encoder } from './movie.mjs'
 import { preview } from 'vite'
 import { chromium } from 'playwright-core'
 import { captureWriter } from '../../scripts/capture-budget.mjs'
@@ -41,58 +40,6 @@ const views = {
   broadside: { view: 'beam' },
   forward: station('LGD', 0.62, 18, 23, -0.82, 1.01, 1.14, -0.25, 24),
 }
-function encoder() {
-  const child = spawn(
-    'ffmpeg',
-    [
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-f',
-      'image2pipe',
-      '-framerate',
-      String(fps),
-      '-vcodec',
-      'mjpeg',
-      '-i',
-      'pipe:0',
-      '-c:v',
-      'libx264',
-      '-crf',
-      '15',
-      '-pix_fmt',
-      'yuv420p',
-      '-preset',
-      'fast',
-      '-threads',
-      '4',
-      '-movflags',
-      'frag_keyframe+empty_moov',
-      '-f',
-      'mp4',
-      'pipe:1',
-    ],
-    { windowsHide: true }
-  )
-  const chunks = []
-  child.stdout.on('data', (b) => chunks.push(b))
-  child.stderr.pipe(process.stderr, { end: false })
-  const closed = once(child, 'close')
-  return {
-    async write(bytes) {
-      if (!child.stdin.write(bytes)) await once(child.stdin, 'drain')
-    },
-    async finish() {
-      child.stdin.end()
-      if ((await closed)[0] !== 0) throw Error('Video encoding failed')
-      return Buffer.concat(chunks)
-    },
-    stop() {
-      if (child.exitCode === null) child.kill()
-    },
-  }
-}
-
 function setup({ width, height, fps, diagnose }) {
   const a = window.victory
   const sea = a.scene.getObjectByName('Sea')
@@ -336,7 +283,7 @@ try {
   for (const id of selection.length ? selection : Object.keys(views)) {
     if (!Object.hasOwn(views, id)) throw Error('Unknown watch station')
     await page.evaluate((pose) => window.station(pose), views[id])
-    const video = encoder()
+    const video = encoder(fps)
     const records = []
     let last,
       top = 0,

@@ -42,6 +42,12 @@ test('deep open grating leaves both stairs clear', () => {
     assert(depth >= 0.08 && width < 0.15 && Number.isFinite(a.distanceTo(b)))
     if (a.x === b.x) across++
     else along++
+    if (Math.min(a.x, b.x) < 26.32)
+      for (const z of [-3.15, 3.15])
+        assert(
+          Math.max(a.z, b.z) + width / 2 < z - 0.34 || Math.min(a.z, b.z) - width / 2 > z + 0.34,
+          'Grating enters a roundhouse'
+        )
     if (Math.min(a.x, b.x) < 26.88)
       for (const z of [-1.48, 1.48])
         assert(Math.max(a.z, b.z) + width / 2 < z - 0.39 || Math.min(a.z, b.z) - width / 2 > z + 0.39)

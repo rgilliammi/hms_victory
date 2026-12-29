@@ -4,6 +4,8 @@ import { preview } from 'vite'
 import { chromium } from 'playwright-core'
 import { captureWriter } from '../../scripts/capture-budget.mjs'
 import { inspectBilge } from './inner-envelope.mjs'
+import { crossings } from './crossings.mjs'
+import { checkHeads } from './fit-clearance.mjs'
 
 const [out, ...selected] = process.argv.slice(2)
 const save = captureWriter(out)
@@ -21,6 +23,11 @@ const poses = {
   forecastle: { deck: 'UGD', p: [22.84, 7.93, 0.1], q: [25.41, 7.61, 3] },
   door: { deck: 'UGD', p: [23.82, 7.93, 3.14], q: [25.87, 7.58, 3.15] },
   roundhouse: { deck: 'UGD', p: [25.84, 8.37, -3.13], q: [26.83, 8.25, -4.19] },
+  headSteps: { deck: 'UGD', p: [23.981, 7.496, -3.15], q: [25.14, 6.87, -3.15] },
+  headSeat: { deck: 'UGD', p: [25.39, 7.85, 3.108], q: [26.085, 7.28, 3.19] },
+  headLight: { deck: 'UGD', p: [25.769, 8.382, 3.13], q: [26.38, 8.35, 3.22] },
+  headOut: { deck: 'UGD', p: [25.771, 8.382, -3.137], q: [24.82, 7.31, -3.15] },
+  headTop: { deck: 'QD', p: [23.3, 9.516, 2.78], q: [25.8, 8.51, 3.15] },
   helmFace: { deck: 'QD', p: [-8.84, 9.34, 0.51], q: [-16.21, 9.13, 0] },
   helmSide: { deck: 'QD', p: [-13.9, 9.16, -3.4], q: [-16, 8.86, 0] },
   wheel: { deck: 'QD', p: [-11.8, 9.28, 1.62], q: [-16.2, 9.04, 0] },
@@ -150,7 +157,10 @@ try {
       shot.stones
     )
   }
-  save('fit.json', JSON.stringify({ device, viewport, shots, errors, bilge }, null, 2))
+  const routes = await page.evaluate(crossings, false)
+  const heads = await checkHeads(page, routes.roundhouses)
+  console.log('Roundhouse clearances', heads)
+  save('fit.json', JSON.stringify({ device, viewport, shots, errors, bilge, routes, heads }, null, 2))
   if (errors.length) throw Error(errors.join('\n'))
 } finally {
   await browser?.close()

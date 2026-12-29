@@ -291,7 +291,7 @@ export async function fit(scene, progress, renderer) {
     scene.add(glazing)
   }
   const detail = cabinDetails(scene, data, light.uniforms.day)
-  const walker = new Walker(bits, upper, !!data.workingSpaces, false)
+  const walker = new Walker(bits, upper, !!data.workingSpaces, !!data.workingSpaces?.roundhouses)
   J.bones.forEach((key, i) => (B[key] = i))
   for (const [key, s] of Object.entries(data.sails)) {
     const q = (sails[key] = {
