@@ -17,11 +17,23 @@ test('native skips supersampling and switching back restores High and Auto', (t)
       else delete globalThis[name]
     })
   }
-  let ratio
+  let ratio,
+    width,
+    height,
+    changes = 0
+  const domElement = {}
   const meter = telemetry(
     {
       backend: { device: { limits: { maxTextureDimension2D: 16384 } } },
+      domElement,
+      getSize: (target) => target.set(width, height),
+      getPixelRatio: () => ratio,
       setDrawingBufferSize: (w, h, r) => {
+        changes++
+        width = w
+        height = h
+        domElement.width = Math.floor(w * r)
+        domElement.height = Math.floor(h * r)
         ratio = r
       },
     },
@@ -39,6 +51,18 @@ test('native skips supersampling and switching back restores High and Auto', (t)
   meter.select(2, true)
   assert.equal(ratio, 1.18)
   assert.equal(meter.m.native, false)
+  const before = changes
+  meter.select(2, false)
+  meter.fit()
+  assert.equal(changes, before)
+  domElement.width = 1440
+  meter.fit()
+  assert.equal(changes, before + 1)
+  assert.equal(domElement.width, Math.floor(3840 * 1.18))
+  globalThis.innerHeight = 1670
+  meter.fit()
+  assert.equal(changes, before + 2)
+  assert.equal(domElement.height, Math.floor(1670 * 1.18))
 })
 
 // On either axis, a comparison sampler interpolates two binary depth

@@ -1,3 +1,4 @@
+import { fitViewport } from './viewport.js'
 import { aboardPowder } from './aboardPowder.js'
 import { tempest } from './tempest.js'
 import { gangways } from './gangway.js'
@@ -311,8 +312,12 @@ async function start() {
     camera.aspect = innerWidth / innerHeight
     camera.fov = camera.aspect < 1 ? 84 : 72
     camera.updateProjectionMatrix()
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2, Math.sqrt(cap / (innerWidth * innerHeight))))
-    renderer.setSize(innerWidth, innerHeight, false)
+    fitViewport(
+      renderer,
+      innerWidth,
+      innerHeight,
+      Math.min(devicePixelRatio, 2, Math.sqrt(cap / (innerWidth * innerHeight)))
+    )
   }
   addEventListener('resize', resize)
   function tier(value) {

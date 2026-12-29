@@ -284,7 +284,15 @@ try {
               fittings.shield > 4500 && fittings.lamps === 27 && fittings.bundles === 6,
               JSON.stringify(fittings)
             )
-            const centres = await page.evaluate(() => {
+            const { centres, resized } = await page.evaluate(() => {
+              const watch = new MutationObserver(() => {})
+              watch.observe(window.victory.renderer.domElement, {
+                attributes: true,
+                attributeFilter: ['width', 'height'],
+              })
+              document.querySelector('#b-hide').click()
+              document.querySelector('#b-show').click()
+              window.victory.size()
               const centre = () => window.victory.camera.projectionMatrix.elements[8]
               const samples = [centre()]
               for (const tab of document.querySelectorAll('#tabs [aria-controls]')) {
@@ -294,8 +302,11 @@ try {
                 samples.push(centre())
               }
               document.querySelector('#tabs [aria-expanded=true]')?.click()
-              return samples
+              const resized = watch.takeRecords().length
+              watch.disconnect()
+              return { centres: samples, resized }
             })
+            assert.equal(resized, 0, 'An overlay reset the display buffer')
             assert(centres.length > 3 && centres.every((x) => x === 0), 'Panel shifted the camera')
             await page.locator('[aria-controls="p-sails"]').click()
             await page.locator('#studding').check()
