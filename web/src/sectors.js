@@ -21,7 +21,7 @@ function index(g, a) {
 // These attributes are read as floats in both rendering and the fitted export.
 // Keep positions in metres. Leave animated data and out-of-range values alone.
 // Use signed normalized 16-bit normals and unsigned normalized light/finish.
-function packSurfaces(body, node, materials, stats) {
+export function surfacePacker(stats = { attributeBytesSaved: 0 }) {
   const seen = new Set(),
     encoded = new Map()
   function encode(name, a) {
@@ -104,6 +104,10 @@ function packSurfaces(body, node, materials, stats) {
       if (a) g.setAttribute(k, encode(k, a))
     }
   }
+  return store
+}
+function packSurfaces(body, node, materials, stats) {
+  const store = surfacePacker(stats)
   body.traverse((o) => {
     if (o.isMesh && materials.has(o.material) && !o.material.positionNode) store(o.geometry)
   })
@@ -545,7 +549,7 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
           !blocked(s.center.x, -6.15, s.center.z, s.radius, 0.35, s.radius)
       }
   }
-  return { report, step, updateCasters }
+  return { report, step, updateCasters, frustum }
 }
 
 // Imported meshes retain the original attribute streams and pick IDs.

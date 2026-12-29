@@ -57,6 +57,10 @@ function examples({ body, rig, sails, ropes, flags, props }, add) {
   })
   body.traverse((o) => {
     const m = o.material
+    if (o.geometry?.attributes.hookIndex) {
+      sample(o, o.id)
+      return
+    }
     if (
       !o.isMesh ||
       !o.layers.isEnabled(0) ||

@@ -26,7 +26,8 @@ import { lining, anchorSegment, anchorCables } from './broadside.js'
 import { canvasDetail, reliefMap } from './relief.js'
 import { dressBattery } from './batteryJoinery.js'
 import { seatTimbers } from './seating.js'
-import { sectors } from './sectors.js'
+import { sectors, surfacePacker } from './sectors.js'
+import { pendantDraws } from './pendantDraws.js'
 import { chisel, finishCarvings } from './carving.js'
 import { hatches } from './hatches.js'
 import { bowApertures, fitBowPorts } from './bowPorts.js'
@@ -3291,6 +3292,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   measured.contacts = contacts(node, M, body, deckY)
   const shading = {}
   cabinetShadows(node, M, deckY, maps.contacts, shading, J.wheel, F, mop)
+  const lamps = renderer && loading ? pendantDraws(body, lightwork.pendants, surfacePacker()) : null
   if (prime) {
     const props = new Set(litProps)
     for (const value of Object.values(M)) props.delete(value)
@@ -3354,6 +3356,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   yard.stats.sectors = spatial.report
   passage.visibility = (camera, p, cut, blocked) => {
     spatial.step(camera, p, cut, blocked)
+    lamps?.(p, cut, blocked, spatial.frustum)
     desk.updateCups(camera)
   }
   const detail = canvasDetail(sails, bones)
