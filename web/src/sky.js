@@ -403,7 +403,9 @@ const march = (dst, rows) =>
               const a = pp.add(S.light.mul(s - st / 2)),
                 ha = a.y.sub(BASE).div(TOP.sub(BASE))
               od.addAssign(
-                density(a, ha, cv, i < 3 ? float(0.7) : float(0))
+                // Materialize f32 before smoothstep. Firefox rejects all-literal
+                // calls whose result remains an abstract float in WGSL.
+                density(a, ha, cv, float(i < 3 ? 0.7 : 0).toVar())
                   .mul(step01(ha))
                   .mul(st)
               )
@@ -514,12 +516,13 @@ const shade = (dst) =>
       l = S.light,
       sl = l.xz.div(max(l.y, 0.12)),
       od = float(0).toVar(),
-      n = 14
+      n = 14,
+      detail = float(0.35).toVar()
     for (let i = 0; i < n; i++) {
       const h = (i + 0.5) / n,
         al = TOP.sub(BASE).mul(h).add(BASE),
         q = q0.add(sl.mul(al))
-      od.addAssign(density(vec3(q.x, al, q.y), float(h), cover(q), float(0.35)))
+      od.addAssign(density(vec3(q.x, al, q.y), float(h).toVar(), cover(q), detail))
     }
     textureStore(
       dst,
