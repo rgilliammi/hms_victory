@@ -18,7 +18,9 @@ export async function previousViewer(revision) {
     .trim()
     .split('\n')
     .filter(Boolean)
-  const changed = new Set()
+  // Even when a change is confined to imported modules, prove that
+  // the baseline uses the intended entry by reading it from Git.
+  const changed = new Set(['src/main.js'])
   for (const path of diff) {
     if (path.startsWith('qa/') || path === 'README.md') continue
     // New modules cannot be imported by the baseline. The load hook also
