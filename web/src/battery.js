@@ -7,14 +7,51 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js'
 
 const V = (x, y, z) => new T.Vector3(x, y, z)
+// Workshop UVs are lighting and finish channels. Avoid expanding the
+// source mapping only to overwrite it on every ring, bolt and timber.
+function barePart(src) {
+  if (!src.index) return src
+  const { position, normal } = src.attributes
+  if (
+    !position ||
+    !normal ||
+    position.itemSize !== 3 ||
+    normal.itemSize !== 3 ||
+    position.isInterleavedBufferAttribute ||
+    normal.isInterleavedBufferAttribute ||
+    !(position.array instanceof Float32Array && normal.array instanceof Float32Array) ||
+    Object.keys(src.attributes).some((k) => !['position', 'normal', 'uv'].includes(k)) ||
+    Object.keys(src.morphAttributes).length
+  )
+    return src.toNonIndexed()
+  const g = new T.BufferGeometry()
+  const ids = src.index.array
+  for (const key of ['position', 'normal']) {
+    const v = src.attributes[key].array
+    const out = new Float32Array(ids.length * 3)
+    for (let i = 0; i < ids.length; i++) {
+      const n = ids[i] * 3
+      out[3 * i] = v[n]
+      out[3 * i + 1] = v[n + 1]
+      out[3 * i + 2] = v[n + 2]
+    }
+    g.setAttribute(key, new T.BufferAttribute(out, 3, src.attributes[key].normalized))
+  }
+  for (const { start, count, materialIndex } of src.groups) g.addGroup(start, count, materialIndex)
+  return g
+}
+
 export function workshop() {
   const bins = {}
   function part(type, geo, color, rough = 0.53, metal = 0, sky = 1) {
-    const g = geo.index ? geo.toNonIndexed() : geo
+    const g = barePart(geo)
     const count = g.attributes.position.count
     const attr = (key, data) => {
       const a = new Float32Array(count * data.length)
-      for (let i = 0; i < count; i++) a.set(data, i * data.length)
+      // Double a populated prefix rather than converting the same small
+      // JS array to floats once for every vertex in the workshop.
+      if (count) a.set(data)
+      for (let n = data.length; n < a.length; n *= 2) a.copyWithin(n, 0, Math.min(n, a.length - n))
       g.setAttribute(key, new T.BufferAttribute(a, data.length))
     }
     attr('color', color.map(Math.sqrt))

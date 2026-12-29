@@ -17,7 +17,7 @@ const oak = [0.209, 0.092, 0.027],
   dark = [0.081, 0.029, 0.012],
   hemp = [0.434, 0.328, 0.212],
   pale = [0.595, 0.506, 0.347]
-export function weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, liningAt }) {
+export function weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, liningAt, paintings }) {
   const shop = workshop(),
     bell = workshop(),
     stats = { pins: 0, falls: 0, eyes: 0, lashings: 0 },
@@ -482,7 +482,7 @@ export function weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, lin
       )
       rod(V(x, y + 0.073, z + d * 0.144), V(x, y + 0.073, z + d * 0.183), 0.018, gold)
     }
-    cards.push(dial(body, cutMask, x, y + 0.114, z, 0.138, 'rose', U))
+    cards.push(dial(body, cutMask, x, y + 0.114, z, 0.138, paintings, U))
     box(x + 0.126, y + 0.119, z, 0.023, 0.006, 0.004, [0.58, 0.022, 0.009], 'paint', 0.001)
     ball(V(x, y + 0.119, z), 0.007)
   }

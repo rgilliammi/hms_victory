@@ -16,6 +16,8 @@ import { clearBatteryScreens } from './apertures.js'
 import { capstanReach } from './walk.js'
 import { squall } from './settings.js'
 import { compressedMaps } from './compressedMaps.js'
+import { binaryAsset } from './packedField.js'
+import ropesURL from '/ship/ropes.bin?url'
 import { originalCotLine } from './cabinFit.js'
 import { shadowAtlas, cabinetShadows } from './applied.js'
 import { weatherDeck } from './weather.js'
@@ -57,6 +59,7 @@ import { details } from './details.js'
 import { optics, watchLights, landingLights } from './optics.js'
 import { wheelRims, cable, layCable } from './joinery.js'
 import { clearance, stores } from './stores.js'
+import { cargoHold } from './hold.js'
 import { battery, carriageOchre, tubeFinish } from './battery.js'
 import { fitOut, reeve, oldTackle } from './outfit.js'
 // The ship: materials, moving rig, cloth, rope, guns and everything that can be worked by hand.
@@ -183,6 +186,7 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
   const carpet = floorcloth(THREE),
     shingle = reliefMap(true),
     weave = reliefMap(false)
+  maps.carpet = carpet
   maps.contacts = shadowAtlas()
   const nz = (u) => texture(noise, u),
     tri = Fn(([p, n, s]) => {
@@ -225,12 +229,20 @@ export function makeMaterials(noise, oak, finish, stock, maps) {
   ])
     for (const inst of maps.fitting && ['metal', 'wood'].includes(cls) ? [0, 1, 2] : [0, 1]) {
       const Surface = cls === 'hull' ? THREE.MeshPhysicalNodeMaterial : THREE.MeshStandardNodeMaterial
+      // A grazing triangle in the laid rope can cover one MSAA sample
+      // while its centre is far outside the triangle. Centre sampling
+      // extrapolates the strand dye before squaring it, producing an HDR
+      // flash. Interpolate at a covered location, before material decoding.
+      const surfaceAttribute = (key, type) => {
+        const a = attribute(key, type)
+        return cls === 'cloth' ? varying(a).setInterpolation('perspective', 'centroid') : a
+      }
       const m = new Surface({ side: THREE.DoubleSide }),
         p = positionGeometry,
         n = normalGeometry,
-        C = sq(attribute('color', 'vec3')),
-        L0 = attribute('uv', 'vec2'),
-        rm = attribute('uv1', 'vec2'),
+        C = sq(surfaceAttribute('color', 'vec3')),
+        L0 = surfaceAttribute('uv', 'vec2'),
+        rm = surfaceAttribute('uv1', 'vec2'),
         gl = inst ? attribute('iLight', 'vec2') : vec2(1, 0)
       const sky = sq(L0.x).mul(inst ? sq(gl.x) : 1),
         lamp = sq(L0.y.oneMinus())
@@ -2104,17 +2116,17 @@ const place = Fn(([p, c]) => {
   })
   return select(c.greaterThanEqual(60), p, BM.element(min(b, 15)).mul(vec4(q, 1)).xyz)
 })
-export async function loadShip(noise, onProgress, renderer) {
+export async function loadShip(noiseSource, onProgress, renderer, loading) {
   const pool = compressedMaps(renderer)
   const load = (url, name) => surface(pool, url, name)
   const dl = new DRACOLoader()
   dl.setDecoderPath('draco/')
   const gl = new GLTFLoader()
   gl.setDRACOLoader(dl)
-  const [J, ropeB, gltf, oak, finish, stock, foldMap, maps, carvings, cast] = await Promise.all([
+  const [J, ropeB, gltf, oak, finish, stock, foldMap, maps, carvings, cast, noise] = await Promise.all([
     fetch('ship/ship.json').then((r) => r.json()),
-    fetch('ship/ropes.bin').then((r) => r.arrayBuffer()),
-    gl.loadAsync('ship/ship.glb', onProgress),
+    binaryAsset(ropesURL),
+    gl.loadAsync('ship/ship.glb', onProgress).finally(() => dl.dispose()),
     load(oakURL, 'oak'),
     load(finishURL, 'finish'),
     load(stockURL, 'stock'),
@@ -2122,9 +2134,19 @@ export async function loadShip(noise, onProgress, renderer) {
     yardMaps(load),
     chisel(),
     load(castURL),
+    noiseSource,
   ]).finally(pool.close)
+  performance.mark('victory:resources')
+  await loading?.(35, 'Setting the spars')
   maps.cast = cast
   maps.apertures = gunPorts(J.lids)
+  // Image uploads can synchronise with queued pipeline creation on
+  // Firefox. Issue known texture transfers while the yard is still
+  // building geometry, before submitting either scene or shadow pass.
+  if (renderer)
+    for (const t of [noise, oak, finish, stock, foldMap, ...Object.values(maps)])
+      if (t?.isTexture) renderer.initTexture(t)
+  performance.mark('victory:surfaces')
   let fitting = null
   if (new URLSearchParams(location.search).has('foundry')) {
     const [atlas, corners] = await Promise.all([
@@ -2140,6 +2162,8 @@ export async function loadShip(noise, onProgress, renderer) {
     rig = new THREE.Group(),
     body = new THREE.Group(),
     node = {}
+  renderer?.initTexture(maps.carpet)
+  const paintings = new Map()
   // Omit discard entirely on an intact ship to permit early depth rejection.
   const cuts = Object.values(M)
     .filter((m) => m.maskNode)
@@ -2466,8 +2490,9 @@ export async function loadShip(noise, onProgress, renderer) {
     }
   }
   const innerSkin = lining(node, M),
-    weather = weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, liningAt: innerSkin })
+    weather = weatherDeck({ J, F, node, M, body, parts, deckY, cutMask, U, liningAt: innerSkin, paintings })
   const mop = seatSwab(F, deckY)
+  performance.mark('victory:weatherDeck')
   const gripes = new Map()
   const exteriorStats = exterior(F, J, node, body, M, deckY, (i, curve) =>
     gripes.set(i, { curve, samples: Math.ceil(curve.getLength() * 25) })
@@ -2566,14 +2591,18 @@ export async function loadShip(noise, onProgress, renderer) {
       Y.push(a, b, F[o + 10], i)
     }
   }
+  const hold = cargoHold(body, !!renderer)
   const refit = {
     watch,
     braces: clearance(node.Static_inside, M, J, deckY),
-    casks: stores(node.Static_inside, M, body),
+    casks: stores(node.Static_inside, M, body, hold),
+    hold: hold.stats,
   }
   wheelRims(parts.wheel, M, J, body, deckY)
   refit.cables = layCable(F, body, M)
   const guns = battery(J, body, M, deckY, fitting)
+  performance.mark('victory:battery')
+  await loading?.(42, 'Running out the guns')
   const updateTackle = reeve(guns, P, Q, X, Y, innerSkin)
   fitOut(body, M, J, deckY, guns, innerSkin)
   const tackle = () => updateTackle(rg.attributes)
@@ -3016,6 +3045,7 @@ export async function loadShip(noise, onProgress, renderer) {
   }
   // --- flags
   const flag = (name, img, L, H, at) => {
+    renderer?.initTexture(img)
     const g = new THREE.PlaneGeometry(1, 1, 72, 28),
       m = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, roughness: 0.9 }),
       u = attribute('uv', 'vec2'),
@@ -3177,6 +3207,8 @@ export async function loadShip(noise, onProgress, renderer) {
     admiral: flag('admiral', georgeTex(), 4.6, 3, J.flags.admiral),
   }
   const cabinFit = refurnish(node, M)
+  performance.mark('victory:outfit')
+  await loading?.(46, 'Fitting the cabins')
   const lightwork = optics({ body, node, M, cutMask, U, time: T, suspended, field: maps.field })
   // The books, papers and smaller fittings do not use the shared hull
   // materials. Give them the same light, including when they are carried.
@@ -3201,27 +3233,41 @@ export async function loadShip(noise, onProgress, renderer) {
     })
   }
   const desk = charts(body, cutMask, node, M, lightwork, deckY, illuminate)
-  const card = details({ node, body, M, deckY, cutMask, U, time: T, lightwork })
-  const measured = survey({ body, node, M, J, deckY, cutMask, U })
+  const card = details({ node, body, M, deckY, cutMask, U, time: T, lightwork, paintings, seats: hold.seats })
+  const measured = survey({ body, node, M, J, deckY, cutMask, U, paintings, hold })
+  hold.seal()
+  if (renderer) for (const img of paintings.values()) renderer.initTexture(img)
+  paintings.clear()
+  performance.mark('victory:survey')
+  await loading?.(53, 'Dressing the decks')
   measured.pendants = suspended
   measured.cabinFit = cabinFit
   measured.fleet = fittings(body, M, node, deckY)
+  performance.mark('victory:fleet')
   measured.exterior = exteriorStats
   measured.contacts = contacts(node, M, body, deckY)
   const shading = {}
   cabinetShadows(node, M, deckY, maps.contacts, shading, J.wheel, F, mop)
+  renderer?.initTexture(maps.contacts)
+  performance.mark('victory:cabinet')
   const yard = finishYard(node, M, body, cutMask, maps, ropes, deckY, desk, innerSkin, U.lamps.mul(U.flick))
+  performance.mark('victory:yard')
+  await loading?.(62, 'Checking the passages')
   keel(node)
   Object.assign(yard.stats, shading)
   yard.stats.watch = inspectFit(body, node, M, cutMask, deckY, lightwork.moving)
+  performance.mark('victory:watch')
   yard.stats.carvings = finishCarvings(body, node, M, deckY, carvings)
-  const passage = passageWorks(body, node, M, deckY, guns)
+  performance.mark('victory:carvings')
+  const passage = passageWorks(body, node, M, deckY, guns, hold)
+  performance.mark('victory:passage')
   // Rebuild imported bounds after the vertex-level fitting passes.
   for (const group of Object.values(node))
     for (const o of group.children)
       if (o.isMesh && !o.isInstancedMesh && o.frustumCulled) o.geometry.computeBoundingSphere()
   yard.stats.joinery = seatTimbers(node, M, body, deckY, J)
   yard.stats.batteryJoinery = dressBattery(node.Static_inside, M, body, deckY)
+  performance.mark('victory:joinery')
   yard.stats.repairs = repairs({
     body,
     node,
@@ -3234,11 +3280,13 @@ export async function loadShip(noise, onProgress, renderer) {
     pillars: measured.posts,
   })
   yard.stats.rangeLayout = rangeLayout({ node, M, body, lightwork })
+  performance.mark('victory:range')
   yard.stats.beakhead = beakhead(node.Static_outside, M, body)
   yard.stats.galley = galley({ node, M, body, cutMask, U })
   yard.stats.gratingBeds = gratingBeds({ node, M, body })
   yard.stats.openHatches = openHatches({ node, M, body }, hatches)
-  const spatial = await sectors(body, M, node, measured.messLeads)
+  const spatial = await sectors(body, M, node, measured.messLeads, loading, hold)
+  performance.mark('victory:sectors')
   const ropesNear = closeBreeching(body, M.cloth, guns, rg.attributes)
   const stepYard = yard.step
   yard.step = (camera) => {

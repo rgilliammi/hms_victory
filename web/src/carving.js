@@ -3,6 +3,7 @@ import { workshop } from './battery.js'
 import { cockpitBars } from './orlopJoinery.js'
 import { components, replaceParts } from './components.js'
 import file from './materials/chisel.bin?url'
+import { binaryAsset } from './packedField.js'
 
 const V = (...p) => new T.Vector3(...p)
 const ivory = [0.73, 0.706, 0.608],
@@ -13,7 +14,7 @@ const ivory = [0.73, 0.706, 0.608],
   iron = [0.065, 0.052, 0.043],
   oak = [0.229, 0.095, 0.032]
 export async function chisel() {
-  const buffer = await (await fetch(file)).arrayBuffer()
+  const buffer = await binaryAsset(file)
   let offset = 0
   function read() {
     const count = new DataView(buffer).getUint32(offset, true)

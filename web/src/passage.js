@@ -867,7 +867,7 @@ function galley(k) {
     add(new T.SphereGeometry(0.014, 12, 8).translate(17.856, 3.638, z), iron)
   }
 }
-export function passageWorks(body, node, M, deckY, guns) {
+export function passageWorks(body, node, M, deckY, guns, hold) {
   const timber = node.Static_inside.children.find((o) => o.material === M.wood).geometry
   const metal = node.Static_inside.children.find((o) => o.material === M.metal).geometry
   const near = (a, b) => Math.abs(a - b) < 0.004,
@@ -918,7 +918,6 @@ export function passageWorks(body, node, M, deckY, guns) {
     }
     p.needsUpdate = true
   }
-  const casks = body.children.filter((o) => o.userData.cooperage)
   function install(k, name, at, radius, parent = body) {
     const group = new T.Group()
     group.name = name
@@ -1272,6 +1271,7 @@ export function passageWorks(body, node, M, deckY, guns) {
         }
         return false
       }
+      const casks = hold?.step(p, cut) ? hold.casks : []
       this.visibility?.(camera, p, cut, blocked)
       stats.guns = guns.cull?.(p, blocked, camera, body)
       for (const mesh of casks) mesh.userData.cull?.(p, blocked, camera)

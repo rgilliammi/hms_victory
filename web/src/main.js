@@ -79,7 +79,14 @@ const st = (p, m) => {
   $('#bar').value = p
   $('#loadmsg').textContent = m
 }
+// A browser may not paint between successive awaited microtasks. Yield
+// between the CPU-heavy fits, including in tabs without animation frames.
+function loading(progress, stage) {
+  st(progress, stage)
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
 async function boot() {
+  performance.mark('victory:boot')
   let renderer
   try {
     if (!navigator.gpu || !(await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })))
@@ -99,12 +106,14 @@ async function boot() {
     return fail('Desktop rendering needs a working WebGPU adapter. You can still explore every deck.', true)
   }
   uniformWrites(renderer.backend)
+  performance.mark('victory:device')
   renderer.toneMapping = THREE.AgXToneMapping
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
   const scene = new THREE.Scene(),
     camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.047, 40000)
-  const [noise, hull, solid, passages, foam, rafts, field] = await Promise.all([
+  st(8, 'Rigging')
+  const seaData = Promise.all([
     new THREE.TextureLoader().loadAsync('noise.webp'),
     fetch('ship/hull.bin').then((r) => {
       if (!r.ok) throw Error('Missing hull field')
@@ -115,25 +124,34 @@ async function boot() {
     new THREE.TextureLoader().loadAsync(foamURL),
     new THREE.TextureLoader().loadAsync(raftsURL),
     readKelvin(),
+  ]).then(([noise, hull, ...rest]) => {
+    const field = new Float32Array(hull)
+    noise.wrapS = noise.wrapT = THREE.RepeatWrapping
+    noise.colorSpace = THREE.NoColorSpace
+    noise.anisotropy = 8
+    noise.generateMipmaps = true
+    noise.minFilter = THREE.LinearMipmapLinearFilter
+    setHull(field)
+    performance.mark('victory:water')
+    return [noise, field, ...rest]
+  })
+  const [ship, [noise, hbA, solid, passages, foam, rafts, field]] = await Promise.all([
+    loadShip(
+      seaData.then(([texture]) => texture),
+      (e) => st(8 + 23 * Math.min(1, e.loaded / (e.total || 6.7e6)), 'Rigging'),
+      renderer,
+      loading
+    ),
+    seaData,
   ])
-  const hbA = new Float32Array(hull)
-  noise.wrapS = noise.wrapT = THREE.RepeatWrapping
-  noise.colorSpace = THREE.NoColorSpace
-  noise.anisotropy = 8
-  noise.generateMipmaps = true
-  noise.minFilter = THREE.LinearMipmapLinearFilter
-  setHull(hbA)
-  st(12, 'Rigging')
-  const ship = await loadShip(
-    noise,
-    (e) => st(12 + 60 * (e.loaded / (e.total || 6.7e6)), 'Rigging'),
-    renderer
-  )
-  st(76, 'Bending sail')
+  st(79, 'Bending sail')
+  performance.mark('victory:ship')
   foam.wrapS = foam.wrapT = THREE.RepeatWrapping
   foam.colorSpace = THREE.NoColorSpace
   rafts.wrapS = rafts.wrapT = THREE.RepeatWrapping
   rafts.colorSpace = THREE.NoColorSpace
+  renderer.initTexture(foam)
+  renderer.initTexture(rafts)
   initWake(noise, foam, rafts, field)
   const towLayer = new THREE.Vector2(),
     towWeights = new THREE.Vector4()
@@ -1826,10 +1844,17 @@ async function boot() {
     frames++
     meter.end(now, frames, elapsed, app.paused)
   }
-  st(88, 'Waiting on the wind')
+  await loading(88, 'Lighting the ship')
+  performance.mark('victory:scene')
   app.frame = frame
+  // Differential captures need the same camera, sea state and exposure.
+  // Re-render the current inputs without stepping animation or controls.
+  app.redraw = () => post.render()
   frame()
+  performance.mark('victory:submitted')
+  st(96, 'Waiting on the wind')
   await renderer.backend.device.queue.onSubmittedWorkDone()
+  performance.mark('victory:ready')
   st(100, 'Ready to sail')
   renderer.setAnimationLoop(frame)
   $('#load').classList.add('ready')

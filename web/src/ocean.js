@@ -329,12 +329,17 @@ const offsets = new THREE.DataTexture(
 )
 offsets.minFilter = offsets.magFilter = THREE.LinearFilter
 offsets.needsUpdate = true
-const wetBeam = (x, y) => {
+// For the breaker and spindrift vertices the waterline is fixed at 12 cm.
+// Its vertical smoothstep is exactly zero. Emitting it with three literals
+// produces an abstract float that Firefox rejects in a vertex entry point.
+const wetBeam = (x, y = null) => {
+  const level = y ?? float(0.12)
   const fitted = texture(
     offsets,
-    vec2(x.add(30).mul(4).add(0.5).div(241), y.add(7.75).mul(8).add(0.5).div(67))
+    vec2(x.add(30).mul(4).add(0.5).div(241), level.add(7.75).mul(8).add(0.5).div(67))
   ).level(0).r
-  return mix(fitted, halfB(x, y), max(smoothstep(0.25, 0.84, y), smoothstep(26, 29, abs(x))))
+  const end = smoothstep(26, 29, abs(x))
+  return mix(fitted, halfB(x, level), y ? max(smoothstep(0.25, 0.84, y), end) : end)
 }
 export let hullTex
 export function setHull(arr) {
@@ -660,7 +665,7 @@ function bowSheets(sampleSea) {
     const ragged = texture(noise, vec2(phase.mul(0.124), W.time.mul(0.053)))
       .level(1)
       .x.sub(0.5)
-    const beam = wetBeam(x, float(0.12))
+    const beam = wetBeam(x)
     const foot = W.ship.mul(vec4(x, 0, beam.add(0.06).add(run.mul(0.065)).add(ragged.mul(0.36)).mul(side), 1))
     // Follow the changing elevation underneath each row, including the
     // outer edge as it folds down into the next trough.
@@ -756,9 +761,7 @@ function crestMist() {
     const center = vec3(start.x, 0, start.y).add(d.xyz)
     const dist = length(center.sub(cameraPosition))
     const ship = W.shipInv.mul(vec4(center, 1))
-    const outside = smoothstep(0.5, 3, abs(ship.z).sub(wetBeam(ship.x, float(0.12)))).max(
-      smoothstep(30, 35, abs(ship.x))
-    )
+    const outside = smoothstep(0.5, 3, abs(ship.z).sub(wetBeam(ship.x))).max(smoothstep(30, 35, abs(ship.x)))
     const load = smoothstep(0.08, 0.7, swell.w)
       .mul(smoothstep(-0.15, 0.9, d.y))
       .mul(smoothstep(77, 46, dist))

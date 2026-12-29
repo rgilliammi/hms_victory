@@ -1,0 +1,155 @@
+// Repeatable cameras for the open ship, deck fittings and the transitions
+// to a hold and a cutaway. Keep the clock stopped during each sequence.
+import { preview } from 'vite'
+import { chromium } from 'playwright-core'
+import { captureWriter } from '../../scripts/capture-budget.mjs'
+
+const [out, ...selected] = process.argv.slice(2)
+const save = captureWriter(out)
+const viewport = { width: 1600, height: 900 }
+const poses = {
+  portrait: {},
+  beam: {},
+  quarter: {},
+  headwork: {},
+  entryport: {},
+  galleries: {},
+  dive: {},
+  high: {},
+  stern: {},
+  forecastle: { deck: 'UGD', p: [22.84, 7.93, 0.1], q: [25.41, 7.61, 3] },
+  door: { deck: 'UGD', p: [23.82, 7.93, 3.14], q: [25.87, 7.58, 3.15] },
+  roundhouse: { deck: 'UGD', p: [25.84, 8.37, -3.13], q: [26.83, 8.25, -4.19] },
+  helmFace: { deck: 'QD', p: [-8.84, 9.34, 0.51], q: [-16.21, 9.13, 0] },
+  helmSide: { deck: 'QD', p: [-13.9, 9.16, -3.4], q: [-16, 8.86, 0] },
+  wheel: { deck: 'QD', p: [-11.8, 9.28, 1.62], q: [-16.2, 9.04, 0] },
+  belfry: { deck: 'QD', p: [11.9, 10, -1.89], q: [14.39, 8.88, 0] },
+  skid: { deck: 'QD', p: [4, 12, 2.6], q: [8.6, 8.73, 0] },
+  afterBitts: { deck: 'POOP', p: [-22.7, 12.26, 3.72], q: [-18.62, 10.77, 0] },
+  shrouds: { deck: 'QD', p: [-14.75, 11.1, -0.97], q: [-15.3, 10.14, -5.73] },
+  bowPorts: { deck: 'QD', p: [26.02, 5.37, 10.65], q: [23.27, 4.99, 4.41] },
+  hawse: { deck: 'QD', p: [29.83, 3.73, -9.24], q: [24.2, 3.71, -4.61] },
+  chase: { deck: 'MGD', p: [21.5, 5.23, 1.7], q: [24.22, 4.87, 4.77] },
+  riding: { deck: 'LGD', p: [21, 3.17, -1.19], q: [25.11, 2.95, -3.2] },
+  battery: {},
+  cabin: {},
+  waist: {},
+  hold: { deck: 'HOLD', p: [6, -5.15, 0.17], q: [8.9, -5.26, 0] },
+  ballast: { deck: 'HOLD', p: [-17, -5.35, 0.1], q: [-15.94, -6, 0.19] },
+  slice: { view: 'section', cut: [1, 0, 7] },
+  return: { view: 'portrait' },
+}
+function snapshot({ name, pose }) {
+  const a = window.victory
+  a.go(pose.view || (pose.p ? 'marine' : name))
+  if (pose.cut || a.cutOn) a.cut(...(pose.cut || [0, 0, 7]))
+  if (pose.p) {
+    const [x, y, z] = pose.p,
+      [X, Y, Z] = pose.q
+    a.fp.perch = true
+    a.fp.deck = pose.deck
+    a.fp.p.set(x, y, z)
+    a.fp.y = Math.atan2(z - Z, X - x)
+    a.fp.x = Math.atan2(Y - y, Math.hypot(z - Z, X - x))
+  }
+  for (let i = 0; i < 26; i++) {
+    a.renderer.updateFrame(0)
+    a.frame()
+  }
+  const canvas = a.renderer.domElement
+  const image = canvas.toDataURL('image/webp', 0.96).split(',')[1]
+  const local = a.ship.root.matrixWorld.clone().invert()
+  const center = a.camera.position.clone().applyMatrix4(local)
+  return {
+    image,
+    name,
+    pose,
+    eye: center.toArray(),
+    direction: a.camera.getWorldDirection(center).transformDirection(local).toArray(),
+    fov: a.camera.fov,
+    buffer: [canvas.width, canvas.height],
+    exposure: a.renderer.toneMappingExposure,
+    hold: a.ship.refit.hold,
+    stones: a.ship.measured.stones,
+    triangles: a.renderer.info.render.triangles,
+    calls: a.renderer.info.render.drawCalls,
+  }
+}
+
+for (const name of selected) if (!Object.hasOwn(poses, name)) throw Error('Unknown camera ' + name)
+const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+let browser
+try {
+  browser = await chromium.launch({ channel: 'chrome', headless: true })
+  const page = await browser.newPage({ viewport })
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text().slice(0, 300))
+  })
+  page.setDefaultTimeout(180000)
+  await page.addInitScript(() =>
+    Object.defineProperty(window, 'victory', {
+      configurable: true,
+      set(a) {
+        Object.defineProperty(window, 'victory', { value: a, configurable: true, writable: true })
+        a.paused = true
+      },
+    })
+  )
+  await page.goto(server.resolvedUrls.local[0] + '?render=standard')
+  await page.locator('#go').waitFor()
+  await page.evaluate(() => window.victory.quality(2))
+  await page.click('#go')
+  await page.locator('#load').waitFor({ state: 'hidden' })
+  const device = await page.evaluate(async () => {
+    const a = window.victory
+    a.renderer.setAnimationLoop(null)
+    a.renderer.frameAutoUpdate = false
+    a.drift = false
+    a.fixed = 1 / 60
+    a.weather({ ...a.w, time: 840, wind: 21, cloud: 0.16 })
+    await document.fonts.ready
+    return {
+      agent: navigator.userAgent,
+      gpu: a.renderer.backend.device.adapterInfo.vendor,
+      time: a.w.time,
+      wind: a.w.wind,
+      cloud: a.w.cloud,
+      quality: a.q,
+    }
+  })
+  const shots = []
+  for (const name of selected.length ? selected : Object.keys(poses)) {
+    const { image, ...shot } = await page.evaluate(snapshot, { name, pose: poses[name] })
+    if (!image || image.length < 4000) throw Error('Empty capture ' + name)
+    save(name + '.webp', Buffer.from(image, 'base64'))
+    shots.push(shot)
+    if (shot.hold) {
+      if (shots.length === 1 && ['portrait', 'beam'].includes(name) && shot.hold.loaded)
+        errors.push('Hold assembled for the opening exterior')
+      if (
+        ['hold', 'ballast', 'slice'].includes(name) &&
+        (!shot.hold.active ||
+          !shot.hold.loaded ||
+          !(shot.stones > 20000) ||
+          shot.hold.instances <= shot.stones)
+      )
+        errors.push('Incomplete cargo at ' + name)
+      if (name === 'return' && shot.hold.active) errors.push('Cargo still active at sea')
+    }
+    console.log(
+      name,
+      Math.round(shot.triangles / 1000),
+      shot.calls,
+      shot.hold?.loaded,
+      shot.hold?.active,
+      shot.stones
+    )
+  }
+  save('fit.json', JSON.stringify({ device, viewport, shots, errors }, null, 2))
+  if (errors.length) throw Error(errors.join('\n'))
+} finally {
+  await browser?.close()
+  await server.close()
+}

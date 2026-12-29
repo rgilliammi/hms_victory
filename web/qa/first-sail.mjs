@@ -1,0 +1,554 @@
+// Production cold start and interactive frame gaps. Use the installed browsers
+// with a fresh profile, normal vsync and no GPU flags or quality overrides.
+import { chromium } from 'playwright-core'
+import { preview } from 'vite'
+import { once } from 'node:events'
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+import net from 'node:net'
+import { captureWriter } from '../../scripts/capture-budget.mjs'
+
+const [out, engine = 'firefox', w = '1920', h = '1080', samples = '240', mode = 'standard', speed = '0'] =
+  process.argv.slice(2)
+const width = Number(w),
+  height = Number(h),
+  count = Number(samples),
+  mbps = Number(speed)
+if (
+  !out ||
+  !['firefox', 'chrome'].includes(engine) ||
+  !['standard', 'aboard', 'cinema', 'reflection', 'squall'].includes(mode) ||
+  ![width, height, count].every((n) => Number.isInteger(n) && n > 0 && n <= 8192) ||
+  !Number.isFinite(mbps) ||
+  mbps < 0 ||
+  (mbps && engine !== 'chrome')
+)
+  throw Error('Usage: node qa/first-sail.mjs output engine width height frames mode [Chrome Mbit/s]')
+
+const diagnostic = process.env.VICTORY_DIAGNOSE === '1'
+
+// Optional instrumented run. Never use these timings for FPS comparisons.
+function traceGPU() {
+  if (!window.GPUDevice) return
+  const shaders = new WeakMap()
+  let id = 0
+  let origin
+  Object.defineProperty(window, 'victory', {
+    configurable: true,
+    set(a) {
+      Object.defineProperty(window, 'victory', { configurable: true, writable: true, value: a })
+      const names = new Map(Object.entries(a.ship.materials).map(([k, m]) => [m, k]))
+      const backend = a.renderer.backend
+      const original = backend.createRenderPipeline
+      backend.createRenderPipeline = function (ro, ...args) {
+        origin = [
+          names.get(ro.material) || ro.material.type,
+          ro.object.name || ro.object.parent?.name || ro.object.type,
+          ro.object.receiveShadow,
+        ]
+        try {
+          return original.call(this, ro, ...args)
+        } finally {
+          origin = null
+        }
+      }
+    },
+  })
+  window.inventory = (a) => {
+    const ship = a.ship
+    const labels = new Map(Object.entries(ship.materials).map(([k, m]) => [m, k]))
+    const backend = a.renderer.backend
+    const seen = new Set()
+    const meshes = []
+    const inside = new Set(ship.node.Static_inside.children)
+    const outside = new Set(ship.node.Static_outside.children)
+    a.scene.traverse((o) => {
+      if (!o.isMesh) return
+      const g = o.geometry
+      let allocated = 0,
+        pending = 0
+      const attrs = [g.index, ...Object.values(g.attributes), o.instanceMatrix]
+      for (const attr of attrs) {
+        if (!attr) continue
+        const base = backend.getBufferAttribute(attr)
+        if (seen.has(base)) continue
+        seen.add(base)
+        const buffer = backend.has(base) && backend.get(base).buffer
+        if (buffer) allocated += buffer.size
+        else pending += base.array.byteLength
+      }
+      let area = ''
+      for (let p = o; p; p = p.parent) {
+        if (inside.has(p)) area = 'inside'
+        if (outside.has(p)) area = 'outside'
+        if (p.parent === ship.body && !area) area = p.name || 'body'
+        if (p.parent === ship.rig && !area) area = p.name || 'rig'
+      }
+      if (!g.boundingBox && g.attributes.position?.itemSize === 3) g.computeBoundingBox()
+      const bbox =
+        g.boundingBox &&
+        [...g.boundingBox.min.toArray(), ...g.boundingBox.max.toArray()].map((n) => Math.round(n * 100) / 100)
+      meshes.push({
+        area,
+        name: o.name || o.type,
+        parent: o.parent?.name,
+        mat: labels.get(o.material) || o.material.type,
+        allocated,
+        pending,
+        bbox,
+        count: o.count,
+        transparent: o.material.transparent,
+        visible: o.visible && o.layers.isEnabled(0),
+        cast: o.castShadow,
+        pos: g.attributes.position?.id,
+        verts: g.attributes.position?.count,
+        inds: g.index?.count,
+        material: o.material.id,
+      })
+    })
+    return meshes
+  }
+  let counters = {}
+  window.flushGPU = () => {
+    const snapshot = counters
+    counters = {}
+    return snapshot
+  }
+  function track(type, name, size) {
+    const original = type.prototype[name]
+    if (!original) return
+    type.prototype[name] = function (...args) {
+      const bytes = size?.(...args) || 0
+      const k = name + (size ? (bytes < 4096 ? ':small' : ':large') : '')
+      const bin = (counters[k] ??= { calls: 0, bytes: 0, ms: 0, max: 0 })
+      const start = performance.now()
+      const value = original.apply(this, args)
+      const t = performance.now() - start
+      bin.calls++
+      bin.bytes += bytes
+      bin.ms += t
+      bin.max = Math.max(bin.max, t)
+      if (name === 'createShaderModule') shaders.set(value, [++id, args[0].code.length])
+      if (name === 'createRenderPipeline' || name === 'createRenderPipelineAsync') {
+        const { vertex, fragment, multisample } = args[0]
+        ;(bin.pipelines ??= []).push([
+          Math.round(start),
+          origin,
+          shaders.get(vertex?.module),
+          shaders.get(fragment?.module),
+          multisample?.count,
+          vertex?.buffers?.map((b) => b?.arrayStride),
+        ])
+      }
+      if (name === 'copyExternalImageToTexture') {
+        const s = args[0].source
+        ;(bin.images ??= []).push([
+          s.currentSrc?.split('/').at(-1)?.slice(0, 60) || s.constructor.name,
+          s.width,
+          s.height,
+          Math.round(t),
+          Math.round(start),
+        ])
+      }
+      return value
+    }
+  }
+  track(GPUDevice, 'createBuffer', (d) => d.size)
+  track(GPUQueue, 'writeBuffer', (_, __, data, first = 0, n) => {
+    const k = data.BYTES_PER_ELEMENT || 1
+    return n == null ? data.byteLength - first * k : n * k
+  })
+  for (const key of [
+    'createBindGroup',
+    'createShaderModule',
+    'createRenderPipeline',
+    'createRenderPipelineAsync',
+  ])
+    track(GPUDevice, key)
+  for (const key of ['submit', 'copyExternalImageToTexture', 'writeTexture']) track(GPUQueue, key)
+  for (const key of ['copyTextureToTexture', 'finish']) track(GPUCommandEncoder, key)
+  for (const key of ['setBindGroup', 'setVertexBuffer', 'setPipeline', 'drawIndexed', 'draw'])
+    track(GPURenderPassEncoder, key)
+}
+
+function observe() {
+  performance.setResourceTimingBufferSize(2000)
+  const marks = (window.sailingMarks = [])
+  new MutationObserver((_, o) => {
+    const text = document.querySelector('#loadmsg')?.textContent
+    if (text && text !== marks.at(-1)?.[0]) marks.push([text, performance.now()])
+    if (document.querySelector('#go')?.hidden === false) {
+      marks.push(['controls', performance.now()])
+      o.disconnect()
+    }
+  }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] })
+}
+
+async function sail(count) {
+  const start = performance.now()
+  while (document.querySelector('#go')?.hidden !== false) {
+    if (
+      performance.now() - start > 180000 ||
+      /needs a working|unable to load|could not be loaded/i.test(
+        document.querySelector('#loadmsg')?.textContent || ''
+      )
+    )
+      throw Error(document.body.innerText.slice(0, 300))
+    await new Promise((r) => setTimeout(r, 16))
+  }
+  const ready = performance.now()
+  const a = window.victory,
+    b = window.aboard
+  const resources = performance
+    .getEntriesByType('resource')
+    .map((r) => [
+      r.name.split('/').pop().slice(0, 80),
+      r.startTime,
+      r.responseEnd,
+      r.encodedBodySize,
+      r.transferSize,
+    ])
+  const stages = performance.getEntriesByType('mark').map((r) => [r.name, r.startTime])
+  const startup = window.flushGPU?.()
+  const inventory = a && window.inventory?.(a)
+  const coldHold = a?.ship.refit.hold && { ...a.ship.refit.hold }
+  const dev = a?.renderer.backend.device
+  const adapter = dev?.adapterInfo
+  document.querySelector('#go').click()
+  if (a) {
+    a.drift = false
+    a.quality(2)
+  }
+  const first = await new Promise((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve(performance.now())))
+  )
+  const runs = []
+  async function sampleDraws() {
+    if (!window.flushGPU || !a) return
+    const backend = a.renderer.backend
+    const labels = new Map(Object.entries(a.ship.materials).map(([name, m]) => [m, name]))
+    const bins = new Map()
+    const original = backend.draw
+    backend.draw = function (ro, ...args) {
+      const o = ro.object
+      const key = [
+        ro.camera.isOrthographicCamera ? 'ortho' : 'persp',
+        (o.name || o.type).replace(/\d+/g, '#'),
+        (o.parent?.name || '').replace(/\d+/g, '#'),
+        labels.get(o.material) || o.material?.name || o.material?.type,
+      ].join('/')
+      const params = ro.getDrawParameters()
+      const bin = bins.get(key) ?? { key, n: 0, tri: 0, materials: new Set(), groups: new Set() }
+      bin.n++
+      if (params) bin.tri += (params.vertexCount * params.instanceCount) / 3
+      bin.materials.add(ro.material.id)
+      for (const group of ro.getBindings()) bin.groups.add(group.id)
+      bins.set(key, bin)
+      return original.call(this, ro, ...args)
+    }
+    try {
+      window.flushGPU()
+      a.sun.shadow.needsUpdate = true
+      await new Promise(requestAnimationFrame)
+      return {
+        counters: window.flushGPU(),
+        groups: [...bins.values()]
+          .map(({ materials, groups, ...bin }) => ({
+            ...bin,
+            materials: materials.size,
+            groups: groups.size,
+          }))
+          .sort((a, b) => b.n - a.n),
+      }
+    } finally {
+      backend.draw = original
+    }
+  }
+  for (const view of a ? ['beam', 'mgd', 'cabin', 'qd', 'beam'] : ['aboard']) {
+    const times = [],
+      cpu = [],
+      gpu = [],
+      draws = [],
+      triangles = []
+    let sample = -1
+    const turn = runs.length > 0
+    const up = a?.camera.up.clone().set(0, 1, 0)
+    const before = performance.now()
+    if (a) a.go(view)
+    let last = before
+    for (let i = 0; i < count + 36; i++) {
+      await new Promise(requestAnimationFrame)
+      const now = performance.now()
+      if (document.hidden || (!a && !b) || a?.metrics.auto)
+        throw Error('Benchmark lost visibility or fixed quality')
+      times.push(now - last)
+      last = now
+      if (a) {
+        const m = a.metrics
+        if (turn) {
+          const delta = (Math.cos((i * 2 * Math.PI) / count) * 2.5) / count
+          if (a.fp.on) a.fp.y += delta
+          else a.camera.position.sub(a.ctl.target).applyAxisAngle(up, delta).add(a.ctl.target)
+        }
+        cpu.push(m.cpu)
+        if (i >= 36 && m.samples !== sample && m.gpu != null) gpu.push(m.gpu)
+        sample = m.samples
+        draws.push(a.renderer.info.render.drawCalls)
+        triangles.push(a.renderer.info.render.triangles)
+      } else triangles.push(b.frameStats.triangles)
+    }
+    const stats = (arr) => {
+      if (!arr.length) return null
+      const s = arr.slice().sort((x, y) => x - y)
+      const at = (p) => s[Math.ceil(s.length * p) - 1]
+      return {
+        mean: s.reduce((v, t) => v + t, 0) / s.length,
+        p50: at(0.5),
+        p95: at(0.95),
+        p99: at(0.99),
+        max: s.at(-1),
+      }
+    }
+    const steady = times.slice(36)
+    const frame = stats(steady)
+    runs.push({
+      view,
+      turn,
+      frame,
+      fps: 1000 / frame.mean,
+      overBudget: steady.filter((n) => n >= 10).length,
+      missedTime: steady.reduce((n, t) => n + (t >= 10 ? t : 0), 0) / (frame.mean * steady.length),
+      over25: steady.filter((n) => n > 25).length,
+      entry: stats(times.slice(0, 36)),
+      cpu: stats(cpu.slice(36)),
+      gpu: stats(gpu),
+      draws: stats(draws.slice(36)),
+      triangles: stats(triangles.slice(36)),
+      times,
+      probe: await sampleDraws(),
+    })
+  }
+  const canvas = a?.renderer.domElement || document.querySelector('canvas')
+  return JSON.stringify({
+    agent: navigator.userAgent,
+    adapter: adapter && [adapter.vendor, adapter.architecture, adapter.description],
+    mode: location.search,
+    viewport: [innerWidth, innerHeight],
+    buffer: [canvas.width, canvas.height],
+    dpr: devicePixelRatio,
+    marks: window.sailingMarks,
+    ready,
+    first,
+    resources,
+    stages,
+    startup,
+    sources: startup && a?.ship.yard.stats.sectors.sources,
+    inventory,
+    coldHold,
+    runs,
+  })
+}
+
+async function firefox(url, errors) {
+  const sock = net.createServer()
+  sock.listen(0, '127.0.0.1')
+  await once(sock, 'listening')
+  const port = sock.address().port
+  sock.close()
+  await once(sock, 'close')
+  const temp = fs.realpathSync(os.tmpdir())
+  const profile = fs.mkdtempSync(path.join(temp, 'victory-trial-'))
+  const ff = spawn(
+    process.env.VICTORY_FIREFOX || 'C:/Program Files/Mozilla Firefox/firefox.exe',
+    [
+      '-new-instance',
+      '-no-remote',
+      '-profile',
+      profile,
+      '--remote-debugging-port',
+      String(port),
+      'about:blank',
+    ],
+    { windowsHide: true }
+  )
+  const exit = once(ff, 'exit')
+  let socket,
+    id = 0
+  const wait = new Map()
+  function send(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      const seq = ++id
+      const timer = setTimeout(
+        () => reject(Error(method + ' timed out')),
+        method === 'script.evaluate' ? 300000 : 20000
+      )
+      wait.set(seq, (msg) => {
+        clearTimeout(timer)
+        if (msg.error) reject(Error(msg.message))
+        else resolve(msg.result)
+      })
+      socket.send(JSON.stringify({ id: seq, method, params }))
+    })
+  }
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error('Firefox BiDi did not launch')), 30000)
+      function log(b) {
+        if (b.toString().includes('listening on ws://') && b.toString().includes(':' + port)) {
+          clearTimeout(timer)
+          resolve()
+        }
+      }
+      ff.stdout.on('data', log)
+      ff.stderr.on('data', log)
+      exit.catch(reject)
+    })
+    socket = new WebSocket('ws://127.0.0.1:' + port + '/session')
+    await once(socket, 'open')
+    socket.onmessage = ({ data }) => {
+      const msg = JSON.parse(data)
+      if (msg.id) {
+        wait.get(msg.id)?.(msg)
+        wait.delete(msg.id)
+      } else if (msg.params?.level === 'error' && errors.length < 12)
+        errors.push(msg.params.text?.slice(0, 500))
+    }
+    await send('session.new', { capabilities: {} })
+    const {
+      contexts: [{ context }],
+    } = await send('browsingContext.getTree')
+    await send('session.subscribe', { events: ['log.entryAdded'] })
+    await send('browsingContext.setViewport', { context, viewport: { width, height }, devicePixelRatio: 1 })
+    await send('script.addPreloadScript', { functionDeclaration: observe.toString() })
+    if (diagnostic) await send('script.addPreloadScript', { functionDeclaration: traceGPU.toString() })
+    await send('browsingContext.navigate', { context, url, wait: 'interactive' })
+    const r = await send('script.evaluate', {
+      expression: '(' + sail.toString() + ')(' + count + ')',
+      awaitPromise: true,
+      target: { context },
+    })
+    if (r.exceptionDetails) throw Error(r.exceptionDetails.text)
+    return r.result.value
+  } finally {
+    if (socket?.readyState === 1) {
+      await send('browser.close').catch(() => {})
+      socket.close()
+    }
+    const timer = setTimeout(() => ff.kill(), 8000)
+    await exit.catch(() => {})
+    clearTimeout(timer)
+    if (
+      path.dirname(profile) === temp &&
+      fs.realpathSync(profile) === profile &&
+      path.basename(profile).startsWith('victory-trial-')
+    )
+      fs.rmSync(profile, { recursive: true, maxRetries: 4 })
+  }
+}
+
+async function chrome(url, errors) {
+  const browser = await chromium.launch({
+    channel: 'chrome',
+    headless: false,
+    args: ['--disable-background-networking'],
+  })
+  try {
+    const page = await browser.newPage({ viewport: { width, height } })
+    page.on('pageerror', (e) => errors.push(String(e).slice(0, 500)))
+    page.on('console', (m) => {
+      if (m.type() === 'error' && errors.length < 12) errors.push(m.text().slice(0, 500))
+    })
+    await page.addInitScript(observe)
+    if (diagnostic) await page.addInitScript(traceGPU)
+    if (mbps) {
+      const session = await page.context().newCDPSession(page)
+      await session.send('Network.enable')
+      await session.send('Network.emulateNetworkConditions', {
+        offline: false,
+        latency: 40,
+        downloadThroughput: mbps * 125000,
+        uploadThroughput: mbps * 125000,
+      })
+    }
+    const profile = process.env.VICTORY_CPU_START ? await page.context().newCDPSession(page) : null
+    if (profile) {
+      await profile.send('Profiler.enable')
+      await profile.send('Profiler.setSamplingInterval', { interval: 2000 })
+      await profile.send('Profiler.start')
+    }
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 })
+    const result = await page.evaluate(sail, count)
+    if (profile) {
+      const data = await profile.send('Profiler.stop')
+      return JSON.stringify({ ...JSON.parse(result), profile: data.profile })
+    }
+    return result
+  } finally {
+    await browser.close()
+  }
+}
+
+const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+const errors = []
+const cpu = () =>
+  os.cpus().reduce(
+    (o, c) => {
+      o.idle += c.times.idle
+      o.total += Object.values(c.times).reduce((s, v) => s + v, 0)
+      return o
+    },
+    { idle: 0, total: 0 }
+  )
+try {
+  const url = 'http://127.0.0.1:' + server.httpServer.address().port + '/?render=' + mode
+  const before = cpu()
+  const result = JSON.parse(await (engine === 'firefox' ? firefox : chrome)(url, errors))
+  const after = cpu()
+  result.hostBusy = 1 - (after.idle - before.idle) / (after.total - before.total)
+  result.instrumented = diagnostic || !!result.profile
+  console.log('Host utilisation', result.hostBusy, 'instrumented', result.instrumented)
+  const { agent, adapter, viewport, buffer, marks, ready, first, runs, resources } = result
+  console.log(
+    result.stages
+      .filter(([name]) => name.startsWith('victory:'))
+      .map(([name, t]) => name.slice(8) + ' ' + Math.round(t))
+      .join(' | ')
+  )
+  console.log({
+    agent,
+    adapter,
+    viewport,
+    buffer,
+    marks: marks.slice(-10),
+    ready,
+    first,
+    MB: resources.reduce((s, r) => s + r[3], 0) / 1e6,
+  })
+  console.table(
+    runs.map((r) => ({
+      view: r.view,
+      fps: r.fps,
+      p95: r.frame.p95,
+      max: r.frame.max,
+      entry: r.entry.max,
+      cpu: r.cpu?.mean,
+      gpu: r.gpu?.mean,
+      over25: r.over25,
+      draws: r.draws?.mean,
+    }))
+  )
+  if (
+    result.mode !== '?render=' + mode ||
+    viewport[0] !== width ||
+    viewport[1] !== height ||
+    runs.some((r) => !r.triangles.mean) ||
+    errors.length
+  )
+    throw Error('Invalid benchmark')
+  captureWriter(out)('first-sail.json', JSON.stringify({ ...result, mbps }))
+} finally {
+  if (errors.length) console.error(errors)
+  await server.close()
+}

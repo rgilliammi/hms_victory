@@ -23,6 +23,7 @@
 !/web/index.html
 !/web/package.json
 !/web/package-lock.json
+!/web/pack-fields.mjs
 !/web/qa/
 !/web/src/
 !/web/public/

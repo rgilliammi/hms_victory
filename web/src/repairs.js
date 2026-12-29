@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { workshop } from './battery.js'
 import { components, replaceParts } from './components.js'
+import { axisProbe } from './axisProbe.js'
 import { gunGear } from './gunGear.js'
 import { ridingBitts } from './ridingBitts.js'
 import { framing, hatchPillars } from './framing.js'
@@ -32,21 +33,11 @@ function shell(node, M) {
   const list = []
   for (const o of node.Static_outside.children) {
     if (o.material !== M.hull || !o.geometry.index) continue
-    const p = o.geometry.attributes.position,
-      k = o.geometry.index.array
-    for (let i = 0; i < k.length; i += 3) {
-      const t = [0, 1, 2].map((j) => new T.Vector3().fromBufferAttribute(p, k[i + j]))
-      if (Math.min(t[0].x, t[1].x, t[2].x) < -22) list.push(t)
-    }
+    list.push(axisProbe(o.geometry, 2, 3, -22))
   }
-  const ray = new T.Ray(),
-    at = new T.Vector3()
   return (from, dir) => {
-    ray.origin.set(...from)
-    ray.direction.set(...dir)
     let best = Infinity
-    for (const [a, b, c] of list)
-      if (ray.intersectTriangle(a, b, c, false, at)) best = Math.min(best, at.distanceTo(ray.origin))
+    for (const probe of list) best = Math.min(best, probe(from, dir[2]))
     return best
   }
 }

@@ -213,8 +213,10 @@ function cableLevel(mesh) {
     mesh.geometry = hide || distant ? far : near
   }
 }
-export async function sectors(body, M, node, leads = []) {
+export async function sectors(body, M, node, leads = [], loading, hold) {
   const protect = boreMask(leads)
+  performance.mark('victory:fittings')
+  await loading?.(69, 'Joining the timbers')
   if (simplifier.supported) await simplifier.ready
   const report = {
     batches: 0,
@@ -223,6 +225,7 @@ export async function sectors(body, M, node, leads = []) {
     reduced: 0,
     maxError: 0,
     bytesSaved: 0,
+    sources: [],
     hidden: 0,
     queries: 0,
     culled: 0,
@@ -314,6 +317,14 @@ export async function sectors(body, M, node, leads = []) {
       }
     if (small.length) bins.set('rest', small)
     let sum = 0
+    const source = {
+      name: parent.name || parent.parent.name || 'Fitting',
+      material: Object.keys(M).find((k) => M[k] === parent.material),
+      triangles: count / 3,
+      parts: [0, 0, 0, 0],
+      shadow: 0,
+    }
+    report.sources.push(source)
     for (const [key, faces] of bins) {
       let geo
       if (imported) {
@@ -334,6 +345,9 @@ export async function sectors(body, M, node, leads = []) {
         : simplify(geo, report, [M.metal, M.wood].includes(parent.material) ? protect : null)
 
       sum += geo.index.count
+      const highest = geo.boundingBox.max.y
+      source.parts[highest < 0.4 ? 0 : highest < 5 ? 1 : highest < 7.2 ? 2 : 3] += geo.index.count / 3
+      if (parent.castShadow && (imported || highest > 5)) source.shadow += low.index.count / 3
       if (!imported) {
         let batch = batches.get(parent.material)
         if (!batch) batches.set(parent.material, (batch = []))
@@ -414,6 +428,8 @@ export async function sectors(body, M, node, leads = []) {
     }
   }
   batches.clear()
+  performance.mark('victory:batch')
+  await loading?.(75, 'Preparing the hull')
   report.attributeBytesSaved = 0
   const store = packSurfaces(body, eligible, report)
   // Fixed rope returns span both sides and three batteries. Their custom
@@ -492,7 +508,6 @@ export async function sectors(body, M, node, leads = []) {
     last = new T.Vector3(),
     forward = new T.Vector3(),
     dir = new T.Vector3()
-  const ballast = body.children.filter((o) => o.userData.shingle)
   let stillFrames = 0
   function step(camera, p, cut, blocked) {
     budget.indices = budget.fallback = sunBudget.indices = sunBudget.fallback = 0
@@ -564,13 +579,14 @@ export async function sectors(body, M, node, leads = []) {
     report.cameraFallback = budget.fallback
     report.cameraIndices = budget.indices
     submit(cut, stillFrames < 3)
-    for (const o of ballast) {
-      const s = o.boundingSphere
-      o.visible =
-        frustum.intersectsSphere(s) &&
-        s.distanceToPoint(p) < (o.visible ? 7 : 5.8) &&
-        !blocked(s.center.x, -6.15, s.center.z, s.radius, 0.35, s.radius)
-    }
+    if (hold?.stats.active)
+      for (const o of hold.ballast) {
+        const s = o.boundingSphere
+        o.visible =
+          frustum.intersectsSphere(s) &&
+          s.distanceToPoint(p) < (o.visible ? 7 : 5.8) &&
+          !blocked(s.center.x, -6.15, s.center.z, s.radius, 0.35, s.radius)
+      }
   }
   return { report, step, updateCasters }
 }
