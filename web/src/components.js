@@ -1,4 +1,50 @@
-function components(geo, accept = () => true) {
+// Different trades repeatedly inspect the same large imported meshes, often
+// changing just the index stream. Cache only exact position equivalence.
+// The accepted faces, representative vertex, colours, bounds and connectivity
+// must all follow the *current* mesh, including in-place edits without a
+// version bump. Release the temporary maps when the assembly is finished.
+let welds = new WeakMap()
+export function releaseWelds() {
+  welds = new WeakMap()
+}
+function same(a, b) {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+function seams(p, data, all) {
+  if (!data || p.count < 16000 || !(data instanceof Float32Array)) return null
+  const old = welds.get(p)
+  if (old && same(data, old.data)) return old.lookup
+  if (!all) return null
+  const size = 2 ** Math.ceil(Math.log2(p.count * 1.5))
+  const ids = new Int32Array(size)
+  const lookup = new Int32Array(p.count)
+  for (let i = 0; i < p.count; i++) lookup[i] = representative(p, data, ids, i)
+  welds.set(p, { data: data.slice(), lookup })
+  return lookup
+}
+function representative(p, data, ids, i) {
+  const size = ids.length
+  const x = Math.round((data ? data[3 * i] : p.getX(i)) * 10000)
+  const y = Math.round((data ? data[3 * i + 1] : p.getY(i)) * 10000)
+  const z = Math.round((data ? data[3 * i + 2] : p.getZ(i)) * 10000)
+  const hash = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)
+  let h = (hash ^ (hash >>> 16)) & (size - 1)
+  while (ids[h]) {
+    const other = ids[h] - 1
+    if (
+      Math.round((data ? data[3 * other] : p.getX(other)) * 10000) === x &&
+      Math.round((data ? data[3 * other + 1] : p.getY(other)) * 10000) === y &&
+      Math.round((data ? data[3 * other + 2] : p.getZ(other)) * 10000) === z
+    )
+      break
+    h = (h + 1) & (size - 1)
+  }
+  if (!ids[h]) ids[h] = i + 1
+  return ids[h] - 1
+}
+function components(geo, accept) {
   // Rejoin split normals by matching the exported positions within each material.
   const { position: p, color: c } = geo.attributes,
     indices = geo.index.array
@@ -10,7 +56,8 @@ function components(geo, accept = () => true) {
   // Compare all three quantised coordinates on a collision. Seams with
   // split normals still have to join exactly as in the original export.
   const size = 2 ** Math.ceil(Math.log2(Math.max(2, p.count * 1.5)))
-  const ids = new Int32Array(size),
+  const lookup = seams(p, data, !accept)
+  const ids = new Int32Array(lookup ? p.count : size),
     parent = new Int32Array(p.count).fill(-1)
   function root(i) {
     while (i !== parent[i]) {
@@ -21,23 +68,11 @@ function components(geo, accept = () => true) {
   }
   function vertex(i) {
     if (parent[i] === -1) {
-      const x = Math.round((data ? data[3 * i] : p.getX(i)) * 10000)
-      const y = Math.round((data ? data[3 * i + 1] : p.getY(i)) * 10000)
-      const z = Math.round((data ? data[3 * i + 2] : p.getZ(i)) * 10000)
-      const hash = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)
-      let h = (hash ^ (hash >>> 16)) & (size - 1)
-      while (ids[h]) {
-        const other = ids[h] - 1
-        if (
-          Math.round((data ? data[3 * other] : p.getX(other)) * 10000) === x &&
-          Math.round((data ? data[3 * other + 1] : p.getY(other)) * 10000) === y &&
-          Math.round((data ? data[3 * other + 2] : p.getZ(other)) * 10000) === z
-        )
-          break
-        h = (h + 1) & (size - 1)
-      }
-      if (!ids[h]) ids[h] = i + 1
-      parent[i] = ids[h] - 1
+      if (lookup) {
+        const k = lookup[i]
+        if (!ids[k]) ids[k] = i + 1
+        parent[i] = ids[k] - 1
+      } else parent[i] = representative(p, data, ids, i)
     }
     return root(i)
   }
@@ -46,6 +81,7 @@ function components(geo, accept = () => true) {
   for (let j = 0; j < indices.length; j += 3) {
     const i = indices[j]
     if (
+      accept &&
       !(dye
         ? accept(dye[3 * i], dye[3 * i + 1], dye[3 * i + 2], i)
         : accept(c.getX(i), c.getY(i), c.getZ(i), i))

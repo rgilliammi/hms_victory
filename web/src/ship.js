@@ -26,6 +26,7 @@ import { lining, anchorSegment, anchorCables } from './broadside.js'
 import { canvasDetail, reliefMap } from './relief.js'
 import { dressBattery } from './batteryJoinery.js'
 import { seatTimbers } from './seating.js'
+import { releaseWelds } from './components.js'
 import { sectors, surfacePacker } from './sectors.js'
 import { pendantDraws } from './pendantDraws.js'
 import { chisel, finishCarvings } from './carving.js'
@@ -3341,6 +3342,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   yard.stats.openHatches = openHatches({ node, M, body }, hatches)
   yard.stats.bowPorts = fitBowPorts({ body, node, M, lids })
   yard.stats.braceGear = fitBraceGear({ body, node, M }, rigging)
+  releaseWelds()
   const spatial = await sectors(body, M, node, measured.messLeads, loading, hold)
   performance.mark('victory:sectors')
   // The paintings are first used by the complete scene. Publish their
