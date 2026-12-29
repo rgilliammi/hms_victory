@@ -713,6 +713,8 @@ try {
         (k) => !(timeline.get('victory:' + k) <= timeline.get('victory:prime'))
       ) ||
       !(timeline.get('victory:prime') < timeline.get('victory:weatherDeck')) ||
+      !(timeline.get('victory:primeOutfit') <= timeline.get('victory:cabinet')) ||
+      !(timeline.get('victory:primedHull') <= timeline.get('victory:ship')) ||
       !(timeline.get('victory:primed') <= timeline.get('victory:ship'))
     )
       errors.push('Common shader setup slipped out of parallel assembly')

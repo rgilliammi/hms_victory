@@ -308,12 +308,12 @@ async function boot() {
     skyState = { sunEl, moon, weather: { time: w.time, cloud: w.cloud, sunOffset: w.sunOffset } }
     return skyState
   }
-  let priming
+  const priming = []
   const releasePrime = []
   const prime =
     profile.msaa && !qa.size && !new URLSearchParams(location.search).has('inspectLight')
       ? (M, fittings) => {
-          if (!priming) {
+          if (!priming.length) {
             env = pm.fromScene(envScene, 0, 1, 30000)
             scene.environment = env.texture
             envT = -Infinity
@@ -333,7 +333,9 @@ async function boot() {
             earlyFilters.post.render()
             performance.mark('victory:filters')
           }
-          const start = () =>
+          // A slow hull compilation can still be in flight once the
+          // prop layouts exist. Both sets use independent sample meshes.
+          priming.push(
             primeShip(renderer, scene, sp, M, fittings, [preparedSky, preparedOcean, preparedOcean.breakers])
               .then((free) => {
                 releasePrime.push(free)
@@ -341,7 +343,7 @@ async function boot() {
               .catch((error) => {
                 console.warn('Deferred pipeline preparation unavailable', error)
               })
-          priming = priming ? priming.then(start) : start()
+          )
         }
       : null
   st(8, 'Rigging')
@@ -384,7 +386,7 @@ async function boot() {
     ),
     seaData,
   ])
-  await priming
+  await Promise.all(priming)
   st(79, 'Bending sail')
   performance.mark('victory:ship')
   const towLayer = new THREE.Vector2(),

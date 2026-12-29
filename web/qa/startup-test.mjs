@@ -443,6 +443,8 @@ test('Hull primer covers each layout once, handles a failed list and leaves no t
       },
     }
     const done = primeShip({}, scene, pass, M, null, [sea])
+    // The next pass can start before the driver has finished this one.
+    assert.equal(scene.children[0].visible, false)
     if (failed) await assert.rejects(done, /Unavailable/)
     else (await done)()
     assert.equal(errors, 0)

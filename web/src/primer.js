@@ -141,6 +141,9 @@ export async function primeShip(renderer, scene, pass, M, fittings, horizon = []
       for (let i = 0; i < group.children.length; i++) group.children[i].visible = i % lanes === lane
       lists.push(pass.compileAsync(renderer))
     }
+    // Keep the captured objects alive but exclude the last lane from
+    // any following pass which starts before the driver finishes.
+    group.visible = false
     const finished = await Promise.allSettled(lists)
     for (const item of finished) if (item.status === 'rejected') throw item.reason
     performance.mark(fittings ? 'victory:primed' : 'victory:primedHull')
