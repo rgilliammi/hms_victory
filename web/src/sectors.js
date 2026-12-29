@@ -22,7 +22,7 @@ function index(g, a) {
 // These attributes are read as floats in both rendering and the fitted export.
 // Keep positions in metres. Leave animated data and out-of-range values alone.
 // Use signed normalized 16-bit normals and unsigned normalized light/finish.
-export function surfacePacker(stats = { attributeBytesSaved: 0 }) {
+export function surfacePacker(stats = { attributeBytesSaved: 0 }, rgbInput = false) {
   const seen = new Set(),
     encoded = new Map()
   function encode(name, a) {
@@ -81,15 +81,39 @@ export function surfacePacker(stats = { attributeBytesSaved: 0 }) {
     for (let i = 0; i < v.length; i++) if (!(v[i] >= min && v[i] <= top)) return a
     const out = signed ? new Int16Array(v.length) : new Uint16Array(v.length)
     for (let i = 0; i < v.length; i++) out[i] = Math.round(Math.min(1, v[i]) * limit)
-    const packed = new T.BufferAttribute(out, a.itemSize, true)
+    const raw = new T.BufferAttribute(out, a.itemSize, true)
+    const packed = name === 'color' ? colorView(raw) : raw
     encoded.set(a, packed)
     stats.attributeBytesSaved += v.byteLength - out.byteLength
     return packed
   }
+  function colorView(c) {
+    // Only the six opaque hull finishes in ship.js read dye as vec3.
+    // Draco alpha can land one step below white. Keep all four samples
+    // in storage, but give those shaders the very same RGB input as the
+    // other sections, even on tiny fittings below the packing threshold.
+    if (
+      rgbInput &&
+      c?.itemSize === 4 &&
+      c.normalized &&
+      c.array instanceof Uint16Array &&
+      !c.isInstancedBufferAttribute &&
+      !c.isInterleavedBufferAttribute &&
+      c.usage === T.StaticDrawUsage
+    ) {
+      if (!encoded.has(c)) {
+        const buffer = new T.InterleavedBuffer(c.array, 4)
+        encoded.set(c, new T.InterleavedBufferAttribute(buffer, 3, 0, true))
+      }
+      return encoded.get(c)
+    }
+    return c
+  }
   function store(g, spar = false) {
     if (seen.has(g)) return
     seen.add(g)
-    const p = g.attributes.position
+    const { position: p, color: c } = g.attributes
+    if (rgbInput && c?.itemSize === 4 && c.array instanceof Uint16Array) g.setAttribute('color', colorView(c))
     if (!p || (!spar && p.count < 300)) return
     // Smaller workshop assemblies never went through the section welder.
     // Preserve the same geometry object, triangle order, groups and bounds.
@@ -126,8 +150,8 @@ export function surfacePacker(stats = { attributeBytesSaved: 0 }) {
   }
   return store
 }
-function packSurfaces(body, node, materials, stats) {
-  const store = surfacePacker(stats)
+function packSurfaces(body, node, materials, stats, live) {
+  const store = surfacePacker(stats, live)
   body.traverse((o) => {
     if (o.isMesh && materials.has(o.material) && !o.material.positionNode) store(o.geometry)
   })
@@ -432,7 +456,7 @@ export async function sectors(body, M, node, leads = [], loading, hold, test = v
   performance.mark('victory:batch')
   await loading?.(75, 'Preparing the hull')
   report.attributeBytesSaved = 0
-  const store = packSurfaces(body, node, eligible, report)
+  const store = packSurfaces(body, node, eligible, report, !!loading)
   // Fixed rope returns span both sides and three batteries. Their custom
   // index stream bypasses the workshop welder above.
   const returns = body.children.find((o) => o.name === 'Breeching returns')

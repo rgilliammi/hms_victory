@@ -694,6 +694,15 @@ try {
       !(timeline.get('victory:primed') <= timeline.get('victory:ship'))
     )
       errors.push('Common shader setup slipped out of parallel assembly')
+    // Reusing the fragment module still recompiles a pipeline if an
+    // imported dye has four channels where the primer promised three.
+    for (const [, origin, , fragment] of result.startup?.createRenderPipeline?.pipelines ?? []) {
+      if (
+        fragment?.[1] > 45000 &&
+        ['paint', 'metal', 'wood', 'carved', 'cloth', 'gold'].includes(origin?.[0])
+      )
+        errors.push('Late opaque hull shader on ' + origin.join(' '))
+    }
     if (sailPipelines > 4) errors.push('Canvas is compiling per-sail pipelines again')
     // Exercise actual browser submissions. A mock can miss a renderer version
     // which routes every object around the shared uniform pages.

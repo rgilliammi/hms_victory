@@ -445,6 +445,44 @@ test('Opaque imported surfaces share RGB layouts and retain the exact paint at e
   }
 })
 
+test('RGB hull views share one padded source and retain alpha at both sides of the packing threshold', () => {
+  for (const count of [272, 311]) {
+    const values = Uint16Array.from({ length: count * 4 }, (_, i) => (i % 4 === 3 ? 65534 : i * 13))
+    const color = new T.BufferAttribute(values, 4, true)
+    const pack = surfacePacker(undefined, true)
+    const apply = (a) => {
+      const g = new T.BufferGeometry()
+      g.setAttribute('position', new T.BufferAttribute(new Float32Array(count * 3), 3))
+      g.setAttribute('color', a)
+      pack(g)
+      return g.attributes.color
+    }
+    const rgb = apply(color)
+    assert.equal(rgb.itemSize, 3)
+    assert.equal(rgb.array, values)
+    assert.equal(rgb.data.stride, 4)
+    assert.equal(rgb, apply(color))
+    assert.equal(rgb.count, count)
+    for (let i = 0; i < count; i++) {
+      assert.equal(values[i * 4 + 3], 65534)
+      for (let j = 0; j < 3; j++) assert.equal(rgb.getComponent(i, j), color.getComponent(i, j))
+    }
+    if (count >= 300) {
+      // Loose pieces such as the spyglass start with float dye, pack
+      // after welding and must reuse the same pipeline as the hull.
+      const raw = new T.Float32BufferAttribute(
+        Array.from(values, (v) => v / 65535),
+        4
+      )
+      const packed = apply(raw)
+      assert.equal(packed.itemSize, 3)
+      assert.deepEqual(packed.array, values)
+    }
+    const dynamic = color.clone().setUsage(T.DynamicDrawUsage)
+    assert.equal(apply(dynamic), dynamic)
+  }
+})
+
 test('Hull primer covers each layout once, handles a failed list and leaves no temporary geometry in the scene', async () => {
   const scene = new T.Scene()
   const m = new T.MeshBasicMaterial()
