@@ -8,7 +8,7 @@ import { build } from 'vite'
 function git(...args) {
   return execFileSync('git', args, { maxBuffer: 96 * 1024 * 1024 })
 }
-export async function previousViewer(revision) {
+export async function previousViewer(revision, { fixedWake = false } = {}) {
   if (!/^[0-9a-f]{7,40}$/.test(revision)) throw Error('Supply a Git commit ID')
   const commit = git('rev-parse', '--verify', revision + '^{commit}')
     .toString()
@@ -38,6 +38,22 @@ export async function previousViewer(revision) {
     if (!/^src\/.*\.(js|bin)$/.test(path)) throw Error('Check input ' + path + ' before comparing revisions')
     changed.add(path)
   }
+  // Optional, explicitly labelled compatibility control. Firefox rejects
+  // the old all-literal smoothstep when the bow sheets first draw. Use the
+  // frozen, single-fix version of ocean.js, not today's water simulation.
+  const compatibility = {}
+  if (fixedWake) {
+    const path = 'src/ocean.js'
+    if (
+      git('rev-parse', commit + ':web/' + path)
+        .toString()
+        .trim() !== '59c5064c6eec6679b711d4324af39cb0065ea3f7'
+    )
+      throw Error('The wake control applies only to the affected ocean shader')
+    compatibility[path] = '3d4e3220b763b5b31dc24a7c10fc994bb7060a02'
+    changed.add(path)
+    console.log('Baseline compatibility fix: static waterline blend only', compatibility)
+  }
   const loaded = new Set()
   const source = {
     name: 'victory-from-git',
@@ -48,7 +64,9 @@ export async function previousViewer(revision) {
       if (!path.startsWith('src/')) return null
       if (!names.has(path)) throw Error('Unexpected input ' + path)
       if (!changed.has(path)) return null
-      const bytes = git('show', commit + ':web/' + path)
+      const bytes = compatibility[path]
+        ? git('cat-file', 'blob', compatibility[path])
+        : git('show', commit + ':web/' + path)
       loaded.add(path)
       if (path.endsWith('.bin') && query === 'url') {
         const ref = this.emitFile({ type: 'asset', name: path.split('/').at(-1), source: bytes })
@@ -121,5 +139,5 @@ export async function previousViewer(revision) {
     },
   }
   console.log('Baseline', commit, loaded.size, 'substitutions', files.size, 'outputs')
-  return { info: { commit, substituted: [...loaded].sort() }, plugin }
+  return { info: { commit, substituted: [...loaded].sort(), compatibility }, plugin }
 }

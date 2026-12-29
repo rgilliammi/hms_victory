@@ -616,8 +616,11 @@ async function chrome(url, errors) {
   }
 }
 
+const fixedWake = process.env.VICTORY_FIXED_WAKE === '1'
+if (fixedWake && (engine !== 'firefox' || !process.env.VICTORY_FIRST_COMMIT))
+  throw Error('The static waterline compatibility control requires a Firefox baseline')
 const baseline = process.env.VICTORY_FIRST_COMMIT
-  ? await previousViewer(process.env.VICTORY_FIRST_COMMIT)
+  ? await previousViewer(process.env.VICTORY_FIRST_COMMIT, { fixedWake })
   : null
 const server = await preview({
   plugins: baseline ? [baseline.plugin] : [],
