@@ -91,3 +91,29 @@ Use the isolated moving pan for measurements so ship roll matches.
 The original comparison used Chrome WebGPU High on NVIDIA, 960 by 540 viewport,
 1132 by 637 drawing buffer, 14:00, 13 kn wind, 16% cloud. Rendered clips measure
 appearance only. No FPS claim or WebGL asset parity follows from these results.
+
+## Interior motion survey
+
+Build the production viewer. From web, use two fresh sibling folders outside the
+checkout. Keep the Chrome version, renderer, viewport and GPU fixed.
+
+```sh
+node qa/interior-sweep.mjs WET
+node qa/interior-sweep.mjs DRY --hide-sea
+python -B qa/interior_sweep.py WET DRY
+```
+
+Replace WET and DRY with absolute output paths. The script pairs twenty 48-frame
+camera probes on five decks. The probes bypass collisions to inspect fittings.
+These are not player navigation tests. Inspect the magnified rope and ironwork
+beside the lower-deck table in lowerR14 through lowerR16. The baseline flashed in
+frame 15 even with the sea disabled. Check the open gunports change in the dry
+control. Reject mismatched camera records and shifted images before attributing
+any single bright pixel to the sea. The bottom quarter is a screening area only.
+Open ports, gaps in furniture, specular reflections and clipped camera poses
+require a visual check. Check both bow tracks and the forward stores alongside
+both bread-room tracks. The original sacks are aft of the cockpit.
+
+The forward framing check uses 21 samples along each of twelve knee feet on
+the exported ship. The aft check includes both cheeks of eight timbers up to
+the adjoining cockpit. The lower end needs at least 10 mm of cover.

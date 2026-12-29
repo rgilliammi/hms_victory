@@ -148,7 +148,7 @@ export function seatKneeFeet(g, liningAt) {
       Math.abs(r - 0.49) < 0.003 &&
       Math.abs(blue - 0.245) < 0.003 &&
       p.getX(i) > -25.32 &&
-      p.getX(i) < -20.6 &&
+      p.getX(i) < -19.5 &&
       p.getY(i) > 0 &&
       p.getY(i) < 2
   )) {
@@ -160,7 +160,7 @@ export function seatKneeFeet(g, liningAt) {
           y = p.getY(i)
         if (y > b.lo[1] + 0.002) continue
         const wall = liningAt(p.getX(i), y, side)
-        if (wall) p.setZ(i, side * (wall + 0.027))
+        if (wall) p.setZ(i, side * Math.max(Math.abs(p.getZ(i)), wall + 0.027))
       }
     feet++
   }

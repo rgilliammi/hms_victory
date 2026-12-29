@@ -192,14 +192,43 @@ test('the deckhead fits the export, clears the hatches and leaves room for the g
   })
 })
 
-test('both cheeks of every bread room knee finish behind the orlop lining', async () => {
+test('forward, bread room and adjacent cockpit knees finish behind the orlop lining', async () => {
   const { paint, liningAt } = await structure()
   const g = paint('Static_inside', 'W_wood').geometry,
     p = g.attributes.position
+  // Check the forward stores independently of the aft repair. A similar
+  // silhouette is not enough evidence to move already seated timbers.
+  const forward = components(
+    g,
+    (r, _, blue, i) =>
+      Math.abs(r - 0.49) < 0.003 &&
+      Math.abs(blue - 0.245) < 0.003 &&
+      p.getX(i) > 15 &&
+      p.getY(i) > -1 &&
+      p.getY(i) < 2
+  ).filter((b) => Math.abs(b.size[0] - 0.18) < 0.004 && Math.abs(b.size[1] - 1.01) < 0.004)
+  assert.equal(forward.length, 12)
+  for (const b of forward) {
+    const side = Math.sign(b.mid[2])
+    const feet = []
+    for (const f of b.faces)
+      for (let j = 0; j < 3; j++) {
+        const v = new T.Vector3().fromBufferAttribute(p, g.index.getX(f + j))
+        if (v.y < b.lo[1] + 0.002) feet.push(v)
+      }
+    feet.sort((a, b) => a.x - b.x)
+    assert(feet.at(-1).x - feet[0].x > 0.175)
+    for (let i = 0; i <= 20; i++) {
+      const { x, y, z } = feet[0].clone().lerp(feet.at(-1), i / 20)
+      const wall = liningAt(x, y, side)
+      assert(wall > 0 && side * z - wall >= 0.01, 'Exposed forward knee at ' + [x, y, z])
+    }
+  }
   const feet = seatKneeFeet(g, liningAt)
-  assert.equal(feet, 6)
+  assert.equal(feet, 8)
   for (const side of [-1, 1])
     for (const [cx, cy] of [
+      [-19.77, 0.185],
       [-21.48, 0.324],
       [-23.1865, 0.473],
       [-24.893, 0.63],
@@ -210,7 +239,7 @@ test('both cheeks of every bread room knee finish behind the orlop lining', asyn
         const x = p.getX(i),
           y = p.getY(i),
           z = p.getZ(i)
-        if (side * z < 1 || Math.abs(x - cx) > 0.092 || Math.abs(y - cy) > 0.002) continue
+        if (side * z < 1 || Math.abs(x - cx) > 0.098 || Math.abs(y - cy) > 0.002) continue
         cheeks.add(Math.sign(x - cx))
         points.push(new T.Vector3(x, y, z))
         assert(side * z >= liningAt(x, y, side), String([x, y, z]))
