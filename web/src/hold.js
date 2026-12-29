@@ -11,6 +11,23 @@ export function canSeeHold(p, cut) {
   return (Math.abs(p.z) - 9) * 3.4 <= (9 + 8) * height && (Math.abs(p.x) - 34) * 3.4 <= (34 + 22) * height
 }
 
+// Generated fittings below the lower gun deck are enclosed. All paths
+// from outside the hull to such a box must cross y=1.2 within the ship.
+// The lowest gunport sill is 1.37 plus sheer. Project the farthest corner
+// at the highest point in the box, allowing every possible opening, even
+// an open deck. No assumptions about current FOV or camera controls.
+export function behindShell(p, box, cut) {
+  if (cut || box.max.y >= 1.2) return false
+  const h = Math.max(0, p.y - 1.2) + 1e-5
+  const d = 1.2 - box.max.y
+  return (
+    (p.z - 9) * d > (9 - box.min.z) * h ||
+    (-p.z - 9) * d > (9 + box.max.z) * h ||
+    (p.x - 34) * d > (34 - box.min.x) * h ||
+    (-p.x - 34) * d > (34 + box.max.x) * h
+  )
+}
+
 // Leave the continuous bed, collision field and all hatch openings in
 // place. Build loose pieces exactly once and before the first visible
 // frame. Exporters need the complete original hierarchy immediately.

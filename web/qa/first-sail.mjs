@@ -83,14 +83,16 @@ function traceGPU() {
       if (!o.isMesh) return
       const g = o.geometry
       let allocated = 0,
-        pending = 0
+        pending = 0,
+        resident = 0
       const attrs = [g.index, ...Object.values(g.attributes), o.instanceMatrix]
       for (const attr of attrs) {
         if (!attr) continue
         const base = backend.getBufferAttribute(attr)
+        const buffer = backend.has(base) && backend.get(base).buffer
+        if (buffer) resident += buffer.size
         if (seen.has(base)) continue
         seen.add(base)
-        const buffer = backend.has(base) && backend.get(base).buffer
         if (buffer) allocated += buffer.size
         else pending += base.array.byteLength
       }
@@ -110,6 +112,8 @@ function traceGPU() {
         name: o.name || o.type,
         parent: o.parent?.name,
         mat: labels.get(o.material) || o.material.type,
+        enclosed: !!o.userData.belowSill,
+        resident,
         allocated,
         pending,
         bbox,
@@ -566,12 +570,18 @@ try {
       (k) => result.startup?.[k]?.pipelines ?? []
     )
     const sailPipelines = pipelines.filter(([, origin]) => origin?.[1].startsWith('Sail_')).length
+    const below = result.inventory.filter((o) => o.enclosed)
+    const committed = below.reduce((sum, o) => sum + o.resident, 0)
+    const deferred = below.reduce((sum, o) => sum + o.pending, 0)
     console.log({
+      below: { cells: below.length, committed, deferred },
       pipelines: pipelines.length,
       sailPipelines,
       assembly: result.assembly,
       cargo: result.coldHold,
     })
+    if (!below.length || committed) errors.push('Exterior uploaded enclosed workshops')
+    if (pipelines.length > 96) errors.push('Check for duplicate cold-start pipelines')
     if (sailPipelines > 4) errors.push('Canvas is compiling per-sail pipelines again')
     if (result.coldHold?.loaded) errors.push('Opening exterior built the hold')
   }

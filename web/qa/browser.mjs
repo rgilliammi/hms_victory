@@ -193,6 +193,12 @@ try {
           }
           await page.locator('#systems').click()
         } else {
+          const { colorAttachments, halfFloat } = await page.evaluate(() => {
+            const { colorAttachments, halfFloat } = window.victory.metrics
+            return { colorAttachments, halfFloat }
+          })
+          assert(halfFloat)
+          assert.equal(colorAttachments, mode === 'standard' ? 1 : 3, 'unexpected scene colour targets')
           const hide = await page.locator('#b-hide').boundingBox()
           await page.locator('#b-hide').click()
           assert.deepEqual(await page.locator('#b-show').boundingBox(), hide)

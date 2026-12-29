@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { clusterStream, casterVolume } from './clusterStream.js'
 import { earlyDepth } from './earlyDepth.js'
 import { batchSectors } from './batchSectors.js'
+import { behindShell } from './hold.js'
 import { weld } from './sectorData.js'
 import { prepareSurfaces } from './sectorJobs.js'
 
@@ -150,8 +151,8 @@ function cableLevel(mesh) {
   const box = near.boundingBox,
     b = box.getCenter(new T.Vector3()),
     d = box.getSize(new T.Vector3()).multiplyScalar(0.5)
-  return (p, pixel, blocked) => {
-    const hide = blocked(b.x, b.y, b.z, d.x, d.y, d.z)
+  return (p, pixel, blocked, cut) => {
+    const hide = (box.max.y < 0.4 && behindShell(p, box, cut)) || blocked(b.x, b.y, b.z, d.x, d.y, d.z)
     mesh.layers.set(hide ? 2 : 0)
     const distant = box.distanceToPoint(p) * pixel > (mesh.geometry === far ? 0.006 : 0.008)
     mesh.geometry = hide || distant ? far : near
@@ -175,18 +176,20 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
   }
   const eligible = new Set([M.paint, M.wood, M.metal, M.cloth, M.gold, M.carved])
   const batches = new Map(),
+    below = new Map(),
     cells = [],
     v = new T.Vector3()
   // Occlusion bounds are drawn after the opaque ship. They never write depth
   // or colour. A hidden cell still gets a query, including when moving back.
   const cube = new T.BoxGeometry(),
     test = new T.MeshBasicNodeMaterial({ side: T.DoubleSide, colorWrite: false, depthWrite: false })
-  const add = (mesh, geo, low) => {
+  const add = (mesh, geo, low, enclosed = false) => {
     const box = geo.boundingBox,
       center = box.getCenter(new T.Vector3()),
       size = box.getSize(new T.Vector3())
     mesh.userData.sectionGeometry = geo
-    const cell = { mesh, geo, low, box, center, size, score: 0, far: false }
+    const cell = { mesh, geo, low, box, center, size, score: 0, far: false, enclosed }
+    if (enclosed) mesh.userData.belowSill = true
     cells.push(cell)
     if (geo.index.count >= 240000 && size.y < 10) {
       const proxy = (cell.proxy = new T.Mesh(cube, test))
@@ -289,8 +292,14 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
       source.parts[highest < 0.4 ? 0 : highest < 5 ? 1 : highest < 7.2 ? 2 : 3] += geo.index.count / 3
       if (parent.castShadow && (imported || highest > 5)) source.shadow += low.index.count / 3
       if (!imported) {
-        let batch = batches.get(parent.material)
-        if (!batch) batches.set(parent.material, (batch = []))
+        // Separate vertex buffers, not just draw ranges. An exterior
+        // detail or shadow caster sharing a vertex stream uploads all of it.
+        // Only interior workshop parts, never skin, keel or rudder.
+        const { min, max } = geo.boundingBox
+        const store =
+          highest < 0.45 && min.x >= -25.3 && max.x <= 24.5 && min.z >= -7 && max.z <= 7 ? below : batches
+        let batch = store.get(parent.material)
+        if (!batch) store.set(parent.material, (batch = []))
         batch.push({ key, geo, low, cast: parent.castShadow && geo.boundingBox.max.y > 5 })
       } else {
         const mesh = new T.Mesh(geo, parent.material)
@@ -313,7 +322,7 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
   }
   // One vertex store per surface. Adjacent workshops sharing a surface use a
   // single index stream per cell. The sun uses one low-detail stream per surface.
-  for (const [mat, batch] of batches) {
+  for (const [mat, batch] of [...batches, ...below]) {
     const attrs = {},
       groups = new Map(),
       shadow = []
@@ -367,10 +376,11 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
       mesh.name = 'Section ' + ++report.sections
       mesh.receiveShadow = true
       body.add(mesh)
-      add(mesh, geo, low)
+      add(mesh, geo, low, below.get(mat) === batch)
     }
   }
   batches.clear()
+  below.clear()
   performance.mark('victory:batch')
   await loading?.(75, 'Preparing the hull')
   report.attributeBytesSaved = 0
@@ -469,9 +479,9 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
     const reset = cut || travel > 0.012 || facing < 0.999
     last.copy(p)
     forward.copy(dir)
-    report.hidden = report.culled = report.far = report.queries = 0
+    report.hidden = report.culled = report.far = report.queries = report.belowSkipped = 0
     const pixel = (2 * Math.tan((camera.fov * Math.PI) / 360)) / Math.max(1, innerHeight)
-    for (const update of cables) update(p, pixel, blocked)
+    for (const update of cables) update(p, pixel, blocked, cut)
     const canSeePane = (box) => {
       if (!frustum.intersectsBox(box)) return false
       const { min: a, max: b } = box
@@ -495,7 +505,10 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
     for (const c of cells) {
       const { mesh, geo, low, box, center: b, size: d, proxy } = c
       const dist = box.distanceToPoint(p)
-      const reject = !frustum.intersectsBox(box) || blocked(b.x, b.y, b.z, d.x * 0.5, d.y * 0.5, d.z * 0.5)
+      const closed = c.enclosed && behindShell(p, box, cut)
+      if (closed) report.belowSkipped += geo.index.count / 3
+      const reject =
+        closed || !frustum.intersectsBox(box) || blocked(b.x, b.y, b.z, d.x * 0.5, d.y * 0.5, d.z * 0.5)
       if (proxy) {
         proxy.visible = !cut && !reject && dist > 1.15 && dist < 50
         if (!proxy.visible || reset) c.score = 0

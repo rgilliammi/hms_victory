@@ -8,6 +8,7 @@ import { photoMode } from './photo.js'
 import { lens } from './lens.js'
 import { telemetry, stabilize } from './budget.js'
 import { uniformWrites } from './uniformWrites.js'
+import { primeShip } from './primer.js'
 import { hands } from './hands.js'
 import { companionways, moveRig, shroudPath, jumpFromRig, rigHint } from './ladders.js'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
@@ -112,6 +113,43 @@ async function boot() {
   renderer.shadowMap.type = THREE.PCFShadowMap
   const scene = new THREE.Scene(),
     camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.047, 40000)
+  const sun = new THREE.DirectionalLight(0xffffff, 1)
+  // Warm low directional daylight independently of sky and lamp colour.
+  const amber = smoothstep(0.52, 0.14, S.light.y).mul(S.day)
+  const sunTint = new THREE.Vector3(1, 1, 1)
+  sun.colorNode = rigSun.mul(uniform(sunTint))
+  sun.castShadow = true
+  sun.shadow.mapSize.set(4096, 4096)
+  Object.assign(sun.shadow.camera, { left: -52, right: 52, top: 52, bottom: -52, near: 10, far: 330 })
+  sun.shadow.bias = -0.000095
+  sun.shadow.normalBias = 0.018
+  sun.shadow.camera.updateProjectionMatrix()
+  scene.add(sun, sun.target)
+  const snap = stabilize(sun)
+  let ocean,
+    exposure = 0,
+    expoWant = 0.9,
+    inside = 0
+  const pm = new THREE.PMREMGenerator(renderer),
+    envScene = new THREE.Scene(),
+    envSky = makeSky(true)
+  envScene.add(envSky)
+  let env,
+    envT = 0,
+    envDirty = true
+  const sp = pass(scene, camera)
+  let priming
+  const prime =
+    profile.msaa && !qa.size && !new URLSearchParams(location.search).has('inspectLight')
+      ? (M) => {
+          env = pm.fromScene(envScene, 0, 1, 30000)
+          scene.environment = env.texture
+          envT = -Infinity
+          priming = primeShip(renderer, scene, sp, M).catch((error) => {
+            console.warn('Deferred pipeline preparation unavailable', error)
+          })
+        }
+      : null
   st(8, 'Rigging')
   const seaData = Promise.all([
     new THREE.TextureLoader().loadAsync('noise.webp'),
@@ -140,10 +178,12 @@ async function boot() {
       seaData.then(([texture]) => texture),
       (e) => st(8 + 23 * Math.min(1, e.loaded / (e.total || 6.7e6)), 'Rigging'),
       renderer,
-      loading
+      loading,
+      prime
     ),
     seaData,
   ])
+  const releasePrime = await priming
   st(79, 'Bending sail')
   performance.mark('victory:ship')
   foam.wrapS = foam.wrapT = THREE.RepeatWrapping
@@ -162,32 +202,7 @@ async function boot() {
   const sim = new Sim(ship),
     snd = new Sound(),
     fx = new Fx(scene, noise)
-  const sun = new THREE.DirectionalLight(0xffffff, 1)
-  // Warm low directional daylight independently of sky and lamp colour.
-  const amber = smoothstep(0.52, 0.14, S.light.y).mul(S.day)
-  const sunTint = new THREE.Vector3(1, 1, 1)
-  sun.colorNode = rigSun.mul(uniform(sunTint))
-  sun.castShadow = true
-  sun.shadow.mapSize.set(4096, 4096)
-  Object.assign(sun.shadow.camera, { left: -52, right: 52, top: 52, bottom: -52, near: 10, far: 330 })
-  sun.shadow.bias = -0.000095
-  sun.shadow.normalBias = 0.018
-  sun.shadow.camera.updateProjectionMatrix()
-  scene.add(sun, sun.target)
-  const snap = stabilize(sun)
-  let ocean,
-    exposure = 0,
-    expoWant = 0.9,
-    inside = 0
-  const pm = new THREE.PMREMGenerator(renderer),
-    envScene = new THREE.Scene(),
-    envSky = makeSky(true)
-  envScene.add(envSky)
-  let env,
-    envT = 0,
-    envDirty = true
   const post = new THREE.RenderPipeline(renderer),
-    sp = pass(scene, camera),
     optics = lens(sp, scene, camera, profile),
     col = optics.color
   const contact = ao(sp.getTextureNode('depth'), null, camera)
@@ -772,8 +787,12 @@ async function boot() {
   }
   if (new URLSearchParams(location.search).has('probeCost'))
     app.probeCost = { contact, mirror: optics.mirror }
+  // getTexture(name) allocates missing outputs, including an undefined
+  // name. Reading the primary attachment must not add a second MSAA target.
   app.metrics.halfFloat =
-    renderer.getOutputBufferType() === THREE.HalfFloatType && sp.getTexture().type === THREE.HalfFloatType
+    renderer.getOutputBufferType() === THREE.HalfFloatType &&
+    sp.renderTarget.texture.type === THREE.HalfFloatType
+  app.metrics.colorAttachments = sp.renderTarget.textures.length
   const selector = $('#s-q')
   const control = rendererMenu(selector)
   selector.add(new Option('High · native', '3'), 1)
@@ -1762,7 +1781,7 @@ async function boot() {
       ship.flags.ensign.visible
     )
     sun.target.updateMatrixWorld()
-    if (envDirty && (!env || (Clouds.settled === Clouds.fresh && now - envT > 120))) {
+    if (envDirty && (!env || envT === -Infinity || (Clouds.settled === Clouds.fresh && now - envT > 120))) {
       env = pm.fromScene(envScene, 0, 1, 30000, { renderTarget: env ?? null })
       scene.environment = env.texture
       scene.environmentIntensity = 1
@@ -1854,6 +1873,7 @@ async function boot() {
   performance.mark('victory:submitted')
   st(96, 'Waiting on the wind')
   await renderer.backend.device.queue.onSubmittedWorkDone()
+  releasePrime?.()
   performance.mark('victory:ready')
   st(100, 'Ready to sail')
   renderer.setAnimationLoop(frame)

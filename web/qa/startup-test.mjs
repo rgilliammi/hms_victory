@@ -9,7 +9,7 @@ import { components, replaceParts } from '../src/components.js'
 import { workshop } from '../src/battery.js'
 import { restoreField } from '../src/packedField.js'
 import { packField } from '../pack-fields.mjs'
-import { canSeeHold, cargoHold } from '../src/hold.js'
+import { behindShell, canSeeHold, cargoHold } from '../src/hold.js'
 import { weld, splitSurface } from '../src/sectorData.js'
 import { prepareSurfaces } from '../src/sectorJobs.js'
 
@@ -94,6 +94,23 @@ test('No sightline through a possible hold opening is culled', () => {
             for (const distance of [0.9, 1, 2, 12, 50]) {
               const eye = new T.Vector3(x, y, z).lerp(new T.Vector3(i, 0.4, j), distance)
               assert(canSeeHold(eye, false), eye.toArray().join(','))
+            }
+})
+
+test('Enclosed workshops stay cold on approach and visible through any possible opening', () => {
+  const b = new T.Box3(new T.Vector3(-24, -6.6, -7), new T.Vector3(24, 0.45, 7))
+  for (const p of [new T.Vector3(38, 6.2, 127), new T.Vector3(-1, 5, -128), new T.Vector3(40, -3, 0)]) {
+    assert(behindShell(p, b, false))
+    assert(!behindShell(p, b, true))
+  }
+  for (const y of [-6.6, -1, 0.45])
+    for (const x of [-24, 0, 24])
+      for (const z of [-7, 0, 7])
+        for (const i of [-34, 0, 34])
+          for (const j of [-9, 0, 9])
+            for (const t of [0.5, 1, 2, 20, 90]) {
+              const eye = new T.Vector3(x, y, z).lerp(new T.Vector3(i, 1.2, j), t)
+              assert(!behindShell(eye, b, false), eye.toArray().join(','))
             }
 })
 

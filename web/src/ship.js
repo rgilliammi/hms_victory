@@ -2116,7 +2116,7 @@ const place = Fn(([p, c]) => {
   })
   return select(c.greaterThanEqual(60), p, BM.element(min(b, 15)).mul(vec4(q, 1)).xyz)
 })
-export async function loadShip(noiseSource, onProgress, renderer, loading) {
+export async function loadShip(noiseSource, onProgress, renderer, loading, prime) {
   const pool = compressedMaps(renderer)
   const load = (url, name) => surface(pool, url, name)
   const dl = new DRACOLoader()
@@ -3255,6 +3255,10 @@ export async function loadShip(noiseSource, onProgress, renderer, loading) {
   const shading = {}
   cabinetShadows(node, M, deckY, maps.contacts, shading, J.wheel, F, mop)
   renderer?.initTexture(maps.contacts)
+  if (prime) {
+    cutMaterials(false)
+    prime(M)
+  }
   performance.mark('victory:cabinet')
   const yard = finishYard(node, M, body, cutMask, maps, ropes, deckY, desk, innerSkin, U.lamps.mul(U.flick))
   performance.mark('victory:yard')
