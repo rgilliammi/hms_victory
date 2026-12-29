@@ -35,6 +35,8 @@ npm run smoke
 - **Browser**. Install Google Chrome for the smoke tests. Playwright Core uses a temporary profile on a local production preview. It checks the portable walkthrough, camera stops, exported PNG dimensions, manual rescue without automatic teleporting, and miniature controls. To exercise desktop modes on a WebGPU machine, use `npm run smoke -- standard cinema squall`. CI runs the portable and miniature checks on Windows and Ubuntu.
 - **Manual inspection**. Paste the expression from `check-contacts.js` into the desktop viewer console to measure nominal carriage contacts in millimetres. Negative values indicate penetration. Inspect the results against the visible planking.
 
+For first loads, performance-map replays and stationary flash controls, see [Startup, visibility and flashes](qa/launch-and-visibility.md). The [helm, roundhouses and rigging notes](../docs/helm-heads-and-rigging.md) distinguish period evidence from fitting choices.
+
 ### Reviewing fitted geometry
 
 After building, run these commands from web. Supply new paths outside the repository. Chrome is required.

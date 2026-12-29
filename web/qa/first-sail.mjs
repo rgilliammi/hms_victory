@@ -4,6 +4,8 @@ import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 import { previousViewer } from './previous-viewer.mjs'
 import os from 'node:os'
+import { readFileSync } from 'node:fs'
+import { mapCameras } from './camera-filter.mjs'
 import { runFirefox } from './firefox.mjs'
 import { captureWriter } from '../../scripts/capture-budget.mjs'
 
@@ -31,6 +33,16 @@ const diagnostic = process.env.VICTORY_DIAGNOSE === '1'
 const salvo = process.env.VICTORY_GUNNERY === '1'
 if (salvo && (mode === 'aboard' || count < 240 || diagnostic))
   throw Error('Use a desktop mode with at least 240 live frames for a broadside')
+
+// Replay the same measured camera sites in a real window on both
+// engines. Keep ordinary moving daylight here. lighting-run separately
+// reproduces each map's exact sun and unlimited frame submission.
+const probes = process.env.VICTORY_PROBES
+  ? mapCameras(JSON.parse(readFileSync(process.env.VICTORY_PROBES, 'utf8')), true)
+  : []
+if (probes.length && (salvo || diagnostic || mode !== 'standard' || count < 48))
+  throw Error('Use at least 48 live standard frames for a map replay')
+const options = { count, salvo, probes }
 
 // Optional instrumented run. Never use these timings for FPS comparisons.
 function traceGPU() {
@@ -264,7 +276,7 @@ function observe() {
   }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] })
 }
 
-async function sail({ count, salvo }) {
+async function sail({ count, salvo, probes }) {
   const start = performance.now()
   while (document.querySelector('#go')?.hidden !== false) {
     if (
@@ -381,7 +393,9 @@ async function sail({ count, salvo }) {
   }
   // Zero samples is a cold-start-only trial, still requiring two live frames.
   const route = salvo ? ['beam'] : a ? ['beam', 'mgd', 'cabin', 'qd', 'beam'] : ['aboard']
-  for (const view of !count ? [] : route) {
+  for (const leg of !count ? [] : [...route, ...probes]) {
+    const mapped = typeof leg === 'object'
+    const view = mapped ? leg.name : leg
     const events = trace ? [] : undefined
     const times = [],
       cpu = [],
@@ -392,7 +406,20 @@ async function sail({ count, salvo }) {
     const turn = runs.length > 0
     const up = a?.camera.up.clone().set(0, 1, 0)
     const before = performance.now()
-    if (a) a.go(view)
+    if (a) a.go(mapped && !leg.exterior ? 'marine' : view)
+    if (mapped) {
+      if (leg.exterior) a.camera.zoom = 1
+      else {
+        const [x, y, z, yaw, pitch] = leg.pose
+        a.fp.perch = true
+        a.fp.deck = leg.source.deck
+        a.fp.p.set(x, y, z)
+        a.fp.y = yaw
+        a.fp.x = pitch
+        a.camera.zoom = Math.tan((65 * Math.PI) / 360) / Math.tan((leg.fov * Math.PI) / 360)
+      }
+      a.camera.updateProjectionMatrix()
+    }
     // Fire on the same bearing with the same spacing on both revisions.
     // Include the first use of powder in the measured interval.
     let charge
@@ -449,10 +476,23 @@ async function sail({ count, salvo }) {
         max: s.at(-1),
       }
     }
+    if (mapped) {
+      if (leg.exterior) {
+        if (a.fp.on || !a.ctl.enabled || !a.views[view]?.p) throw Error('Missed exterior ' + view)
+      } else if (
+        !a.fp.on ||
+        !a.fp.perch ||
+        a.fp.deck !== leg.source.deck ||
+        Math.abs(a.camera.getEffectiveFOV() - leg.fov) > 1e-4 ||
+        a.fp.p.toArray().some((v, i) => Math.abs(v - leg.pose[i]) > 0.0001)
+      )
+        throw Error('Missed first person position ' + view)
+    }
     const steady = times.slice(36)
     const frame = stats(steady)
     runs.push({
       view,
+      map: mapped ? leg : undefined,
       turn,
       salvo: charge && {
         fired: next,
@@ -523,7 +563,7 @@ function firefox(url, errors) {
     width,
     height,
     preload: diagnostic ? [observe, traceGPU] : [observe],
-    expression: '(' + sail.toString() + ')(' + JSON.stringify({ count, salvo }) + ')',
+    expression: '(' + sail.toString() + ')(' + JSON.stringify(options) + ')',
   })
 }
 
@@ -558,7 +598,7 @@ async function chrome(url, errors) {
       await profile.send('Profiler.start')
     }
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 })
-    const result = await page.evaluate(sail, { count, salvo })
+    const result = await page.evaluate(sail, options)
     if (profile) {
       const data = await profile.send('Profiler.stop')
       return JSON.stringify({ ...JSON.parse(result), profile: data.profile })

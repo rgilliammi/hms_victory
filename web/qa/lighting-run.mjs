@@ -1,4 +1,5 @@
-import { cameraFilter } from './camera-filter.mjs'
+import { previousViewer } from './previous-viewer.mjs'
+import { cameraFilter, mapCameras } from './camera-filter.mjs'
 // Playback and uncapped animation benchmarks for the actual desktop viewer.
 // The named lenses are shared with the Cycles gallery. Throttle only the
 // submission backlog. Read pixels outside the measured frame interval.
@@ -7,7 +8,7 @@ import { liveTrial } from './live-trial.mjs'
 import { chromium } from 'playwright-core'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { captureWriter } from '../../scripts/capture-budget.mjs'
 import { measureReplay, replays, shipSun } from './runtime-lenses.mjs'
 import { surfaceViews } from './surface-views.mjs'
@@ -25,7 +26,12 @@ if (live && still) throw Error('Live timing requires frames')
 if (turn && (still || count < 240)) throw Error('Use at least 240 frames per revolution')
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const selection = cameraFilter(pattern)
-const originals = replays(root)
+const probeArg = process.argv.indexOf('--probes')
+const folder = process.argv[probeArg + 1]
+if (probeArg >= 0 && (!folder || !/^[a-zA-Z0-9_-]+$/.test(folder) || process.env.VICTORY_PROBES))
+  throw Error('Use one probe set')
+const probeFile = probeArg >= 0 ? join(root, folder, 'probes.json') : process.env.VICTORY_PROBES
+const originals = probeFile ? [] : replays(root)
 const custom = process.argv.includes('--surface')
   ? surfaceViews(originals)
   : process.argv.includes('--landmarks')
@@ -33,46 +39,34 @@ const custom = process.argv.includes('--surface')
     : null
 const pool =
   custom && process.argv.includes('--include-controls') ? [...custom, ...originals] : (custom ?? originals)
-const probe = process.argv.indexOf('--probes')
-let candidates = pool
-if (probe >= 0) {
-  const folder = process.argv[probe + 1]
-  if (!folder || !/^[a-zA-Z0-9_-]+$/.test(folder)) throw Error('Use a probe set')
-  candidates = JSON.parse(readFileSync(join(root, folder, 'probes.json'), 'utf8'))
-  if (candidates.some((v) => !/^[a-zA-Z0-9_-]+$/.test(v.name))) throw Error('Invalid probe name')
-}
+const candidates = probeFile
+  ? mapCameras(
+      JSON.parse(readFileSync(probeFile, 'utf8')),
+      process.argv.includes('--mixed') || (turn && 'beam')
+    )
+  : pool
 const list = candidates.filter((v) => selection.test(v.name))
-if (process.argv.includes('--mixed') && probe >= 0) {
-  for (const name of ['beam', 'high', 'galleries', 'headwork', 'quarter', 'portrait'])
-    if (selection.test(name))
-      list.push({
-        name,
-        source: originals.find((v) => v.name === 'Skylight_vault').source,
-        pose: [],
-        exterior: true,
-      })
-} else if (turn && probe >= 0 && selection.test('beam')) {
-  list.push({
-    name: 'beam',
-    source: originals.find((v) => v.name === 'Skylight_vault').source,
-    pose: [],
-    exterior: true,
-  })
-}
-const cameraRecord = JSON.parse(readFileSync(join(root, 'LiveDesktop', 'report.json'), 'utf8'))
+const cameraRecord =
+  !probeFile && still ? JSON.parse(readFileSync(join(root, 'LiveDesktop', 'report.json'), 'utf8')) : null
 const mode = process.argv.includes('--cinema') ? 'cinema' : 'standard'
 if (
-  (!list.length && !process.argv.includes('--exterior'),
+  (!list.length && !process.argv.includes('--exterior')) ||
   !Number.isInteger(viewport.height) ||
-    !Number.isInteger(count) ||
-    count < 0 ||
-    !Number.isInteger(passes) ||
-    passes < 1 ||
-    (!still && (count < 48 || inspect)))
+  !Number.isInteger(count) ||
+  count < 0 ||
+  !Number.isInteger(passes) ||
+  passes < 1 ||
+  (!still && (count < 48 || inspect))
 )
   throw Error('Invalid replay')
+const baseline = process.env.VICTORY_FIRST_COMMIT
+  ? await previousViewer(process.env.VICTORY_FIRST_COMMIT)
+  : null
 const save = captureWriter(join(root, out))
-const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+const server = await preview({
+  plugins: baseline ? [baseline.plugin] : [],
+  preview: { host: '127.0.0.1', port: 0, open: false },
+})
 let browser, finishTrace
 const display = process.argv.includes('--display')
 if (display && (!live || still)) throw Error('Display requires live playback')
@@ -330,7 +324,7 @@ try {
   )
     throw Error('Invalid renderer')
   if (process.argv.includes('--exterior')) {
-    if (probe >= 0) throw Error('Use separate exterior and interior runs')
+    if (probeFile) throw Error('Use separate exterior and interior runs')
     const names = await page.evaluate(() =>
       Object.entries(window.victory.views)
         .filter(([, v]) => v.g === 'sea' && v.p)
@@ -342,6 +336,7 @@ try {
     if (!list.length) throw Error('No sea cameras')
   }
   const meta = {
+    baseline: baseline?.info ?? null,
     mode,
     turn,
     device,
@@ -372,10 +367,10 @@ try {
     console.log(header.total, 'opaque faces')
   }
   if (process.argv.includes('--sweep')) {
-    if (still || probe < 0 || viewport.width !== 3840 || !process.argv.includes('--mixed'))
+    if (still || !probeFile || viewport.width !== 3840 || !process.argv.includes('--mixed'))
       throw Error('Sweep requires timed mixed 4K grid')
     const { probeBatch, probes } = await import('./camera-sweep.mjs')
-    const { grid } = JSON.parse(readFileSync(join(root, process.argv[probe + 1], 'map.json'), 'utf8'))
+    const { grid } = JSON.parse(readFileSync(join(dirname(probeFile), 'map.json'), 'utf8'))
     const { walk, orbit } = probes(grid)
     const lengths = []
     for (const [key, poses] of [
@@ -410,11 +405,11 @@ try {
       for (const shot of pass % 2 ? [...list].reverse() : list) {
         const { name, source } = shot
         const [time, offset] = await page.evaluate(shipSun, [source.sun, source.deck])
-        const original = cameraRecord.results.find((x) => x.name === (source.control ?? name))
+        const original = cameraRecord?.results.find((x) => x.name === (source.control ?? name))
         if (
           still &&
           !shot.exterior &&
-          probe < 0 &&
+          !probeFile &&
           (Math.abs(time - original.weather.time) > 1e-5 ||
             Math.abs(offset - original.weather.sunOffset) > 1e-5)
         )

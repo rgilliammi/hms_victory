@@ -1,0 +1,66 @@
+# Startup, visibility and flashes
+
+Run the production build from `web` with an installed desktop Chrome and Firefox. Use a fresh directory outside the checkout for each run. Group this comparison with one `VICTORY_REVIEW_SET`. Choose the parent `$p` first. Commands below use PowerShell.
+
+## Opening a new profile
+
+```powershell
+$env:VICTORY_REVIEW_SET = [guid]::NewGuid().ToString()
+npm.cmd run build
+node qa/first-sail.mjs "$p/Firefox" firefox 1920 1080 180 standard
+node qa/first-sail.mjs "$p/Chrome" chrome 1920 1080 180 standard
+node qa/first-sail.mjs "$p/Portable" chrome 1920 1080 180 aboard
+node qa/first-sail.mjs "$p/Link" chrome 1920 1080 0 standard 50
+```
+
+The launch clock starts at navigation. Record when the start button appears and when two animation frames have followed the click. The last command simulates a 50 Mbit/s link to the local preview. Use a frame count of zero only for startup. The ordinary route begins on the broadside, turns on the middle gun deck, in the cabin and on the quarterdeck, then orbits the ship. The portable trial uses its own opening view and settings.
+
+The desktop run switches to High on entry. Keep the viewport, actual drawing buffer, browser, adapter and display refresh in the result. Compare the first 36 frame intervals at each camera separately from steady play. Check p95 and gaps over 25 ms as well as the average. Browser frame callbacks include display pacing. A 60 Hz screen cannot establish the project's 100 FPS target. Track host utilisation. Interleave the two builds, keep the test window visible and avoid concurrent rendering or video work.
+
+### Matching a revision
+
+Set `VICTORY_FIRST_COMMIT` to a Git commit ID for the control run, then remove the variable to measure the current production build. The local server builds the supported source changes in memory. If an input outside its supported list changes, check that input before relying on the comparison. With Firefox and the affected `835f632` control only, also set `VICTORY_FIXED_WAKE=1`. The release rejected a constant smoothstep at the bow. The control substitutes only the corrected waterline shader source and records its Git blob. Always label that exception.
+
+### Reusing the performance map
+
+The small `probes.json` from `load-scan.mjs` or `sweep-review.mjs` includes poses and sun directions. Preserve the input alongside performance measurements. Replaying it does not require the old capture gallery. Set a path to that file, then use the same set across revisions.
+
+```powershell
+$env:VICTORY_PROBES = $probeFile
+node qa/first-sail.mjs "$p/MapFirefox" firefox 1920 1080 180 standard
+node qa/first-sail.mjs "$p/MapChrome" chrome 1920 1080 180 standard
+node qa/lighting-run.mjs $p HighMap "." 3840 120 2 --mixed --live
+Remove-Item Env:VICTORY_PROBES
+```
+
+The first two runs append each recorded eye position and six sea views to the ordinary route. They keep daylight advancing and exercise turning. The last command runs headless Chrome uncapped with the live animation loop and checks pose and lighting against the input. Report these throughput measurements separately. A list of probes samples the original map. Rebuild the map after geometry or navigation changes before making a claim about the whole ship.
+
+## Pinpointing a delay
+
+```powershell
+$env:VICTORY_DIAGNOSE = '1'
+node qa/first-sail.mjs "$p/Startup" firefox 1920 1080 90 standard
+Remove-Item Env:VICTORY_DIAGNOSE
+node qa/wave-sweep.mjs firefox
+node qa/wave-sweep.mjs
+```
+
+The diagnostic instruments WebGPU. Discard its timing for frame-rate comparisons. Read the marks, canvas transfers, shader creation records, upload sizes and camera transitions in `first-sail.json`. Check the exterior before visiting any cabin. The continuous hold floor, collision and common materials stay available. Loose ballast and cask instances are built independently on demand. A cut or an open line through aligned hatches can legitimately request both. Static enclosed sections can still require CPU work before their GPU buffers are needed. The portable viewer uses a prebuilt mesh.
+
+The FFT test compares actual GPU displacements against the prior transform. A small kernel count by itself cannot tell whether the sea is correct.
+
+## Visibility and transient light
+
+```powershell
+node qa/fit-watch.mjs --visibility
+node qa/still-watch.mjs --check 192
+node qa/gunnery-watch.mjs - battery gunport impact
+```
+
+The first command compares rapid camera cuts and settled views with a control that ignores hardware occlusion results. A delayed result from the last view can wrongly hide a whole deck. Interior concealment is separately checked against the fitted hull and planking in `node qa/browser.mjs standard`.
+
+For a change expected to preserve the image, run `node qa/fit-watch.mjs --pair <commit>`. The pair uses lossless captures in memory and reports every pixel difference. Include `portrait beam` first when specifying a subset. With `VICTORY_MATCH_SURFACES=1`, also compare packed section streams. Revisit isolated differences against an unchanged build. Do not relax the threshold to make a camera pass.
+
+The stationary watch pins each camera to the ship while time advances. It renders the same instant again without ocean and without spray. A frame brighter than both neighbours can be a material flash even when no water is visible. Compare uncompressed samples before examining video. The hold must stay dry and open ports must still show moving water. For video, replace `--check` with a new directory. To isolate an offending layer, set `VICTORY_FLASH_FRAME` and reproduce the same view order and pre-roll.
+
+For keyboard routes through the two forward roundhouses use `node qa/heads-watch.mjs "$p/Heads" standard aboard`. For firing movies use a new path in place of the dash in the gunnery command. Keep camera, shot times and weather with the clips. Remove the review set variable when finished.
