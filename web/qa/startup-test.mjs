@@ -7,6 +7,7 @@ import { axisProbe, clothProbe } from '../src/axisProbe.js'
 import { patterns } from '../src/woolD.js'
 import { components, replaceParts } from '../src/components.js'
 import { primeShip } from '../src/primer.js'
+import { opticalBounds, refitOptics, trimOptics } from '../src/glassBounds.js'
 import { surfacePacker } from '../src/sectors.js'
 import { workshop } from '../src/battery.js'
 import { restoreField } from '../src/packedField.js'
@@ -464,5 +465,47 @@ test('Hull primer covers each layout once, handles a failed list and leaves no t
       assert.equal(raw.geometry.attributes.color.itemSize, 3)
     }
     assert.equal(scene.children.length, 0)
+  }
+})
+
+test('Fixed panes follow late refits and crop only whole ends, preserving the transparent draw order', () => {
+  for (const indexed of [false, true]) {
+    const g = new T.BufferGeometry()
+    const part = () => new T.BoxGeometry(1, 1, 1)
+    const pieces = []
+    const points = []
+    for (let i = 0; i < 5; i++) {
+      const p = part()
+        .translate(i * 3, 0, 0)
+        .toNonIndexed()
+      p.computeBoundingBox()
+      pieces.push(p)
+      points.push(...p.attributes.position.array)
+    }
+    g.setAttribute('position', new T.Float32BufferAttribute(points, 3))
+    if (indexed) g.setIndex(Array.from({ length: points.length / 3 }, (_, i) => i))
+    g.computeBoundingBox()
+    const mesh = new T.Mesh(g)
+    const bounds = (mesh.userData.opticalBounds = opticalBounds(g, pieces, true))
+    const retained = bounds.panes[1]
+    const shown = new Set([retained, bounds.panes[3]])
+    const visible = (box) => shown.has(box)
+    assert.equal(trimOptics(mesh, visible, false), true)
+    assert.deepEqual(g.drawRange, { start: 36, count: 108 })
+    const p = g.attributes.position
+    for (let i = 36; i < 72; i++) p.setX(i, p.getX(i) + 30)
+    g.computeBoundingBox()
+    refitOptics(g, bounds)
+    assert.equal(bounds.panes[1], retained)
+    assert(retained.containsPoint(new T.Vector3(33, 0, 0)))
+    assert(!retained.containsPoint(new T.Vector3(3, 0, 0)))
+    assert(bounds.box.containsBox(retained))
+    shown.delete(retained)
+    assert(trimOptics(mesh, visible, false))
+    assert.deepEqual(g.drawRange, { start: 108, count: 36 })
+    shown.clear()
+    assert.equal(trimOptics(mesh, visible, false), false)
+    assert(trimOptics(mesh, visible, true))
+    assert.deepEqual(g.drawRange, { start: 0, count: Infinity })
   }
 })

@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { clusterStream, casterVolume } from './clusterStream.js'
 import { earlyDepth } from './earlyDepth.js'
 import { batchSectors } from './batchSectors.js'
+import { trimOptics } from './glassBounds.js'
 import { behindShell } from './hold.js'
 import { weld } from './sectorData.js'
 import { prepareSurfaces } from './sectorJobs.js'
@@ -343,6 +344,9 @@ export async function sectors(body, M, node, leads = [], loading, hold, test = v
     parent.layers.disableAll()
     if (!imported) {
       parent.geometry = new T.BufferGeometry()
+      // Lantern fittings joined the ordinary opaque cells. The empty
+      // source has neither optics nor an independent range to cull.
+      delete parent.userData.opticalBounds
       prepared.delete(parent)
     }
   }
@@ -524,11 +528,11 @@ export async function sectors(body, M, node, leads = [], loading, hold, test = v
     }
     for (const { mesh, panes } of windows) mesh.layers.set(panes.some(canSeePane) ? 0 : 2)
     for (const mesh of optics) {
-      const { center: b, extent: d, box, panes } = mesh.userData.opticalBounds
+      const { center: b, extent: d, box } = mesh.userData.opticalBounds
       mesh.visible =
         frustum.intersectsBox(box) &&
         !blocked(b.x, b.y, b.z, d.x, d.y, d.z) &&
-        (!panes || panes.some(canSeePane))
+        trimOptics(mesh, canSeePane, cut)
     }
     for (const c of cells) {
       const { mesh, geo, low, box, center: b, size: d, proxy } = c

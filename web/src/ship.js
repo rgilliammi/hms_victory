@@ -3368,7 +3368,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   passage.visibility = (camera, p, cut, blocked) => {
     spatial.step(camera, p, cut, blocked)
     lamps?.(p, cut, blocked, spatial.frustum)
-    desk.updateCups(camera)
+    desk.updateCups(spatial.frustum, blocked)
   }
   const detail = canvasDetail(sails, bones)
   // Compile extra outputs only for an explicit inspection run.

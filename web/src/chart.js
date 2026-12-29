@@ -349,20 +349,19 @@ export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
     instances.instanceMatrix.setUsage(T.DynamicDrawUsage)
     body.add(instances)
     for (const cup of cups) cup.layers.set(2)
-    const frustum = new T.Frustum(),
-      matrix = new T.Matrix4(),
+    const matrix = new T.Matrix4(),
       sphere = new T.Sphere()
-    updateCups = (camera) => {
-      matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(body.matrixWorld)
-      frustum.setFromProjectionMatrix(matrix, camera.coordinateSystem, camera.reversedDepth)
+    updateCups = (frustum, blocked) => {
       let n = 0
       for (const cup of cups) {
         if (!cup.visible || !cup.parent.visible) continue
         cup.parent.updateMatrix()
         cup.updateMatrix()
         matrix.multiplyMatrices(cup.parent.matrix, cup.matrix)
-        if (frustum.intersectsSphere(sphere.copy(g.boundingSphere).applyMatrix4(matrix)))
-          instances.setMatrixAt(n++, matrix)
+        sphere.copy(g.boundingSphere).applyMatrix4(matrix)
+        if (!frustum.intersectsSphere(sphere)) continue
+        const { center: p, radius: r } = sphere
+        if (!blocked(p.x, p.y, p.z, r, r, r)) instances.setMatrixAt(n++, matrix)
       }
       instances.count = n
       instances.visible = n > 0

@@ -17,8 +17,28 @@ function checkVessels() {
   const { body, lightwork } = window.victory.ship
   const vessels = lightwork.vesselProfiles.filter((v) => v.type === 'decanter' || v.type === 'goblet')
   const checked = new Set()
+  let glass = 0
+  const v = body.position.clone()
   body.traverse((o) => {
     const { vat, position: p } = o.geometry?.attributes ?? {}
+    // A whole batch may cover both positions of a moved lantern yet
+    // its own window can still vanish or miss its refraction copy.
+    const region = o.userData.opticalBounds
+    if (region) {
+      const ids = o.geometry.index?.array
+      const { panes, ends } = region
+      if (o.name === 'Fixed glass') glass += panes.length
+      if (ends.length !== panes.length || ends.at(-1) !== (ids?.length ?? p.count))
+        throw Error('Incomplete optics')
+      for (let i = 0, j = 0; i < panes.length; i++) {
+        if (ends[i] % 3 || ends[i] <= j) throw Error('Split optical triangle')
+        for (; j < ends[i]; j++) {
+          v.fromBufferAttribute(p, ids ? ids[j] : j)
+          if (!panes[i].containsPoint(v) || !region.box.containsPoint(v))
+            throw Error(o.name + ' has stale bounds at ' + v.toArray())
+        }
+      }
+    }
     if (!vat) return
     for (let i = 0; i < p.count; i++) {
       const x = vat.getX(i),
@@ -48,6 +68,7 @@ function checkVessels() {
       }
     }
   })
+  if (glass < 52) throw Error('Missing static glass bounds')
   if (!vessels.length || checked.size !== vessels.length) throw Error('Missing drink geometry')
   return checked.size
 }
