@@ -1,4 +1,5 @@
 import { Box3, Group, Vector3 } from 'three'
+import { deckPlan } from './deckSight.js'
 
 // Bounds of loose objects from the fitted hold, including the end tier.
 // Keep solid support timbers and the continuous ballast bed in the ship.
@@ -44,7 +45,14 @@ function openSides(level) {
 const upper = openSides(5.1)
 // Forward grating on the upper gun deck.
 upper.push(gap(8.29, 10.91, 4.96, 5.63, -1.29, 1.29))
-const layers = [orlop, lower, openSides(2.9), upper]
+const original = [orlop, lower, openSides(2.9), upper]
+function fittedLayers(body) {
+  const plan = deckPlan(body)
+  return original.map((layer, i) => {
+    const extra = plan[i].cuts.map(([x, y, z, X, Y, Z]) => gap(x, X, y, Y, z, Z))
+    return [...layer, ...extra.filter((box) => !layer.some((g) => g.containsBox(box)))]
+  })
+}
 
 // A conservative rectangle of possible slopes per metre of descent.
 // Carry its intersection down each path. A near-tangent view may
@@ -55,7 +63,7 @@ function minSlope(x, near, far) {
 function maxSlope(x, near, far) {
   return x / (x > 0 ? near : far)
 }
-function intersects(p, frustum, box, i, x0, x1, z0, z1) {
+function intersects(p, frustum, layers, box, i, x0, x1, z0, z1) {
   if (frustum && !frustum.intersectsBox(box)) return false
   const a = box.min,
     b = box.max
@@ -71,13 +79,13 @@ function intersects(p, frustum, box, i, x0, x1, z0, z1) {
   for (const opening of next) {
     // A camera below the high end of the sheer can see around it.
     if (p.y <= opening.max.y + 0.02) return true
-    if (intersects(p, frustum, opening, i + 1, x0, x1, z0, z1)) return true
+    if (intersects(p, frustum, layers, opening, i + 1, x0, x1, z0, z1)) return true
   }
   return false
 }
-function through(p, frustum, box) {
+function through(p, frustum, layers, box) {
   if (p.y <= orlop[0].max.y + 0.02) return !frustum || frustum.intersectsBox(box)
-  return intersects(p, frustum, box, 0, -Infinity, Infinity, -Infinity, Infinity)
+  return intersects(p, frustum, layers, box, 0, -Infinity, Infinity, -Infinity, Infinity)
 }
 
 // The viewer fit check derives each range from every instance, including
@@ -89,10 +97,12 @@ export function containsCargo({ casks, stones: rock }) {
 
 const CASKS = 1
 export const BALLAST = 2
-export function holdSight(p, cut, frustum) {
+export function holdSight(p, cut, frustum, layers = original) {
   if (cut) return CASKS | BALLAST
   if (!canSeeHold(p, false)) return 0
-  return (through(p, frustum, stores) ? CASKS : 0) | (through(p, frustum, stones) ? BALLAST : 0)
+  return (
+    (through(p, frustum, layers, stores) ? CASKS : 0) | (through(p, frustum, layers, stones) ? BALLAST : 0)
+  )
 }
 
 // All of the loose ballast and the stowed casks are below y=-3 and
@@ -127,6 +137,8 @@ export function behindShell(p, box, cut) {
 // place. Build loose pieces exactly once and before the first visible
 // frame. Exporters need the complete original hierarchy immediately.
 export function cargoHold(body, live) {
+  // All planking is cut before the first visibility pass.
+  let layers
   const queue = []
   const casks = [],
     ballast = [],
@@ -191,7 +203,7 @@ export function cargoHold(body, live) {
       if (!live) build(CASKS | BALLAST)
     },
     step(p, cut, frustum) {
-      const mask = live ? holdSight(p, cut, frustum) : CASKS | BALLAST
+      const mask = live ? holdSight(p, cut, frustum, (layers ??= fittedLayers(body))) : CASKS | BALLAST
       stats.active = !!mask
       stats.casksActive = !!(mask & CASKS)
       stats.stonesActive = !!(mask & BALLAST)

@@ -3,6 +3,7 @@ import { workshop } from './battery.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { components, replaceParts } from './components.js'
 import { drape } from './trim.js'
+import { deckPlan, acrossDeck } from './deckSight.js'
 const V = (...p) => new T.Vector3(...p)
 const brass = [0.57, 0.292, 0.059],
   copper = [0.489, 0.158, 0.059],
@@ -1176,7 +1177,8 @@ export function passageWorks(body, node, M, deckY, guns, hold) {
   const cook = kit(0.14)
   galley(cook)
   install(cook, 'Coppers', [17.9, 4.15, 0], 27)
-  const tmp = V()
+  const tmp = V(),
+    plan = deckPlan(body)
   function contains(x, y, z) {
     if (
       !(
@@ -1191,6 +1193,7 @@ export function passageWorks(body, node, M, deckY, guns, hold) {
   }
   return {
     stats,
+    plan,
     moving,
     contains,
     pick(r, prior = { distance: Infinity }) {
@@ -1233,43 +1236,11 @@ export function passageWorks(body, node, M, deckY, guns, hold) {
     },
     step(camera, cut) {
       const p = body.worldToLocal(camera.getWorldPosition(tmp))
-      // Hide only when the full projected bounds pass through a closed deck patch.
-      // Include the range of deck camber and sheer in the projection. Cutaways bypass it.
       let hidden = 0
       const blocked = (x, y, z, rx, ry, rz, guard = 0) => {
-        if (cut) return false
-        for (const h of [-1.75, 0.62, 2.9, 5.1, 7.25]) {
-          // Expand the deck and its openings for cached eye movement.
-          const low = h - 0.05 - guard,
-            high = h + (h < 0 ? 0.22 : 1.52) + guard
-          if (!((p.y > high && y + ry < low) || (p.y < low && y - ry > high))) continue
-          let a = Infinity,
-            b = -Infinity,
-            c = Infinity,
-            d = -Infinity
-          for (const H of [low, high])
-            for (const Y of [y - ry, y + ry]) {
-              const u = (H - p.y) / (Y - p.y),
-                X = p.x + u * (x - p.x),
-                Z = p.z + u * (z - p.z)
-              a = Math.min(a, X - u * rx)
-              b = Math.max(b, X + u * rx)
-              c = Math.min(c, Z - u * rz)
-              d = Math.max(d, Z + u * rz)
-            }
-          a -= guard
-          b += guard
-          c -= guard
-          d += guard
-          if (a < -24 || b > 21 || c < -4.4 || d > 4.4) continue
-          if (a < -6.78 && b > -9.75 && c < 1.32 && d > -1.32) continue
-          if (a < 15.46 && b > 12.48 && c < 1.32 && d > -1.32) continue
-          if (a < 7.64 && b > 3.6 && c < 1.6 && d > -1.6) continue
-          if (h === 7.25 && b > 0 && a < 13) continue
-          hidden++
-          return true
-        }
-        return false
+        if (cut || !acrossDeck(plan, p, x, y, z, rx, ry, rz, guard)) return false
+        hidden++
+        return true
       }
       this.visibility?.(camera, p, cut, blocked)
       const casks = hold?.stats.casksActive ? hold.casks : []

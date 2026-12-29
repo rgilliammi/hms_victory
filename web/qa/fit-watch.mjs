@@ -8,6 +8,7 @@ import { captureWriter } from '../../scripts/capture-budget.mjs'
 import { containsCargo } from '../src/hold.js'
 import { inspectBilge } from './inner-envelope.mjs'
 import { crossings } from './crossings.mjs'
+import { checkPlanking } from './planking-fit.mjs'
 import { checkBow } from './bow-fit.mjs'
 import { checkBraces } from './brace-fit.mjs'
 import { checkHeads, checkHelm } from './fit-clearance.mjs'
@@ -293,6 +294,7 @@ try {
       shot.stones
     )
   }
+  const planks = await checkPlanking(page)
   const cargo = await page.evaluate(cargoBounds)
   if (
     !containsCargo(cargo) ||
@@ -314,7 +316,7 @@ try {
     save(
       'fit.json',
       JSON.stringify(
-        { device, viewport, shots, errors, bilge, cargo, routes, heads, helm, bow, braces },
+        { device, viewport, shots, errors, bilge, cargo, planks, routes, heads, helm, bow, braces },
         null,
         2
       )

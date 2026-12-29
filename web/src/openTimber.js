@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { deckY } from './deckLevel.js'
+import { registerOpenings } from './deckSight.js'
 
 // All deck openings pass through both the planks and their separately
 // assembled soffit. The reveal is hidden inside the coaming or sill.
@@ -10,6 +11,7 @@ export function openPlanks({ node, M, body }, bounds) {
   for (const mesh of body.children)
     if (mesh.name === 'Planking soffit and hatch reveals') layers.soffit += openTimber(mesh.geometry, bounds)
   if (!layers.top || !layers.soffit) throw Error('An opening missed a layer of planking')
+  registerOpenings(body, bounds)
   return layers
 }
 export function openHatches(ship, hatches) {
