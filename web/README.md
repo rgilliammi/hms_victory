@@ -112,7 +112,15 @@ Under **Sails**, use Make all sail and enable Studding sails to extend the fore 
 
 The coral triangle on the helm display marks true north. The blue arrow indicates wind. Both walkthroughs use a starting heading of 077°. Set a new course to watch the three compass cards follow the heading. These are simulated true bearings without magnetic deviation.
 
-The WebGPU smoke test exercises the study views, sail extensions, heading agreement, day and night lighting and muzzle particles. For visual review, also watch the entry port during a broadside and sweep wind direction after several minutes at sea.
+## Smoke, spray and reflections
+
+On WebGPU, the sea surface comes from a spectral wave simulation. Breaking spray and shot impacts use moving particles. Each strike throws 24 particles with gravity and drag, and its expanding ring follows the waves. The extra detail in a splash is independent of the resolution of the wave field.
+
+Each gun sends seven billows from the muzzle and a smaller puff from the vent. Wind, rise and drag move them. WebGPU marches up to ten samples through each billow, clips the ray against opaque depth and accounts for shadows within and between billows. The portable WebGL viewer draws the moving smoke as camera-facing sprites. Both use a bounded pool of effects.
+
+For screen-space reflections choose Reflections, Cinema or Squall. Reflections trace against visible depth at half resolution and blend with the existing lighting according to surface roughness. The sea supplies its own normal. Offscreen objects cannot appear in this trace. Standard skips this pass even at High.
+
+The WebGPU smoke test exercises the study views, sail extensions, heading agreement, day and night lighting and gun discharge. For visual review, also watch the entry port during a broadside and sweep wind direction after several minutes at sea.
 
 ## Lighting inspection and reference renders
 
