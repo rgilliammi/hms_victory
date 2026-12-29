@@ -10,6 +10,44 @@ import { workshop } from '../src/battery.js'
 import { restoreField } from '../src/packedField.js'
 import { packField } from '../pack-fields.mjs'
 import { canSeeHold, cargoHold } from '../src/hold.js'
+import { weld, splitSurface } from '../src/sectorData.js'
+import { prepareSurfaces } from '../src/sectorJobs.js'
+
+test('Sector welding preserves every corner including split UVs, dye, finish and normal seams', () => {
+  const mesh = workshop().part('cloth', new T.BoxGeometry(1, 1, 1), [0.25, 0.32, 0.4])
+  const attrs = mesh.attributes
+  for (let i = 0; i < attrs.uv1.count; i += 7) attrs.uv1.setXY(i, -1.18, 210 + i)
+  const faces = Array.from({ length: attrs.position.count / 3 }, (_, i) => i * 3)
+  const { buffers, indices } = weld(attrs, faces)
+  for (const [name, attr] of Object.entries(attrs))
+    for (let j = 0; j < indices.length; j++)
+      for (let k = 0; k < attr.itemSize; k++)
+        assert.equal(buffers[name][indices[j] * attr.itemSize + k], attr.array[j * attr.itemSize + k], name)
+})
+
+test('A worker failure leaves all workshop buffers usable for inline completion', async () => {
+  const g = workshop().part('wood', new T.PlaneGeometry(4, 4, 48, 48), [0.1, 0.13, 0.08])
+  const a = { geometry: g },
+    b = { geometry: g }
+  const expected = await splitSurface(g.attributes, [])
+  assert(expected.some((s) => s.reduced))
+  for (const live of [false, true]) {
+    const report = {}
+    let terminated = 0
+    const result = await prepareSurfaces([{ parent: a }, { parent: b }], [], live, report, () => ({
+      postMessage() {
+        throw Error('No worker asset')
+      },
+      terminate() {
+        terminated++
+      },
+    }))
+    assert.equal(terminated, report.workers)
+    assert.equal(report.fallback, live)
+    assert.deepEqual(result.get(a), expected)
+    assert.deepEqual(result.get(b), expected)
+  }
+})
 
 test('Cargo stays cold at sea, appears on the first slice, and survives a return trip', () => {
   for (const live of [true, false]) {

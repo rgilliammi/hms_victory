@@ -61,24 +61,3 @@ export function bush(x, y, z) {
     18
   ).translate(x, y, z)
 }
-
-// Keep the rims and linings intact in both mesh reductions. Bucket by
-// station before searching for a bore so most vertices need no distance test.
-export function boreMask(leads) {
-  const byX = new Map()
-  for (const { foot } of leads) {
-    const key = Math.round(foot[0] * 10)
-    for (const k of [key - 1, key, key + 1]) {
-      if (!byX.has(k)) byX.set(k, [])
-      byX.get(k).push(foot)
-    }
-  }
-  return (x, y, z) => {
-    if (Math.abs(z) < 2.33 || y < 0.89 || y > 5.3) return false
-    const rows = byX.get(Math.round(x * 10))
-    if (rows)
-      for (const [a, b, c] of rows)
-        if (Math.abs(a - x) < 0.026 && Math.abs(z - c) < 0.026 && y <= b + 0.004 && y > b - 0.115) return true
-    return false
-  }
-}

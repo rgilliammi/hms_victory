@@ -2305,14 +2305,18 @@ export async function loadShip(noiseSource, onProgress, renderer, loading) {
   }
   // --- canvas
   for (const n in sails) {
+    // Keep the dimensions and the bone selector in per-sail uniforms.
+    // Baking the values and even the bone number into the varying name
+    // made the driver compile the whole canvas and shadow shader 14 times.
     const b = sails[n].b,
       m = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, roughness: 0.92 }),
       p = positionGeometry,
       ng = normalGeometry,
       uv = attribute('uv', 'vec2'),
       kind = attribute('uv1', 'vec2').x,
-      mat = BM.element(b),
-      i = int(b)
+      i = uniform(b, 'int'),
+      mat = BM.element(i),
+      dye = uniform(new THREE.Vector2(600 + b * 40, b * 0.13))
     const h = 0.16,
       tA = normalize(
         cross(
@@ -2328,7 +2332,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading) {
       PB = deform(p.add(tB.mul(h)), i),
       nn = mat.mul(vec4(normalize(cross(PA.sub(P0), PB.sub(P0))), 0)).xyz
     m.positionNode = mat.mul(vec4(P0, 1)).xyz
-    const vn = varying(nn, 'vCloth' + b),
+    const vn = varying(nn, 'vCloth'),
       nl = normalize(vn).mul(faceDirection.mul(1)),
       nW = normalize(W.ship.mul(vec4(normalize(vn), 0)).xyz)
     const cl = uv.x.div(0.61),
@@ -2340,9 +2344,9 @@ export async function loadShip(noiseSource, onProgress, renderer, loading) {
       id = hash(
         floor(cl.add(0.5))
           .add(floor(uv.y.div(11.3)).mul(17))
-          .add(600 + b * 40)
+          .add(dye.x)
       ),
-      big = texture(noise, uv.mul(0.021).add(b * 0.13)),
+      big = texture(noise, uv.mul(0.021).add(dye.y)),
       mot = texture(noise, uv.mul(0.11)),
       wv = texture(noise, uv.mul(1.9)),
       sk = texture(noise, vec2(uv.y.mul(0.012), uv.x.mul(0.22)))
@@ -2383,11 +2387,13 @@ export async function loadShip(noiseSource, onProgress, renderer, loading) {
     )
     const tensionLines = texture(loom, uv.mul(vec2(0.25, 0.333))).r.sub(0.5)
     if (sails[n].type === 'square') {
-      const clothDepth = depth.sub(1),
-        rise = clothDepth.div(sails[n].H),
-        edge = abs(uv.x).div(sails[n].hw)
-      const reinforce = smoothstep(0.1, 0.016, abs(clothDepth.sub(sails[n].H * 0.27))).max(
-        smoothstep(0.1, 0.02, abs(clothDepth.sub(sails[n].H * 0.414)))
+      const { H, hw } = sails[n]
+      const size = uniform(new THREE.Vector4(H, hw, H * 0.27, H * 0.414)),
+        clothDepth = depth.sub(1),
+        rise = clothDepth.div(size.x),
+        edge = abs(uv.x).div(size.y)
+      const reinforce = smoothstep(0.1, 0.016, abs(clothDepth.sub(size.z))).max(
+        smoothstep(0.1, 0.02, abs(clothDepth.sub(size.w)))
       )
       const patch = smoothstep(1.69, 1.77, edge.add(rise))
       c = c.mul(reinforce.mul(-0.122).add(1)).mul(patch.mul(-0.067).add(1))

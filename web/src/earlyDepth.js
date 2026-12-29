@@ -16,11 +16,18 @@ export function earlyDepth(cells, node, M) {
   function faces(src) {
     const p = src.attributes.position,
       ids = src.index.array
+    const xyz = p.itemSize === 3 && !p.normalized && !p.isInterleavedBufferAttribute ? p.array : null
     const subset = []
     for (let i = 0; i < ids.length; i += 3) {
-      tmp.fromBufferAttribute(p, ids[i])
-      a.fromBufferAttribute(p, ids[i + 1]).sub(tmp)
-      b.fromBufferAttribute(p, ids[i + 2]).sub(tmp)
+      if (xyz) {
+        tmp.fromArray(xyz, 3 * ids[i])
+        a.fromArray(xyz, 3 * ids[i + 1]).sub(tmp)
+        b.fromArray(xyz, 3 * ids[i + 2]).sub(tmp)
+      } else {
+        tmp.fromBufferAttribute(p, ids[i])
+        a.fromBufferAttribute(p, ids[i + 1]).sub(tmp)
+        b.fromBufferAttribute(p, ids[i + 2]).sub(tmp)
+      }
       if (a.cross(b).lengthSq() >= 0.000036) subset.push(ids[i], ids[i + 1], ids[i + 2])
     }
     if (!subset.length) return null

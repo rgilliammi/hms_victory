@@ -44,10 +44,29 @@ export function clusterStream(source, block = 128) {
   const stride = block * 3
   const chunks = [],
     v = new Vector3()
+  const xyz = p.itemSize === 3 && !p.normalized && !p.isInterleavedBufferAttribute ? p.array : null
   for (let start = 0; start < ids.length; start += stride) {
     const bounds = new Box3()
     const end = Math.min(start + stride, ids.length)
-    for (let k = start; k < end; k++) bounds.expandByPoint(v.fromBufferAttribute(p, ids[k]))
+    if (xyz) {
+      let x = Infinity,
+        y = Infinity,
+        z = Infinity,
+        X = -Infinity,
+        Y = -Infinity,
+        Z = -Infinity
+      for (let k = start; k < end; k++) {
+        const i = ids[k] * 3
+        x = Math.min(x, xyz[i])
+        X = Math.max(X, xyz[i])
+        y = Math.min(y, xyz[i + 1])
+        Y = Math.max(Y, xyz[i + 1])
+        z = Math.min(z, xyz[i + 2])
+        Z = Math.max(Z, xyz[i + 2])
+      }
+      bounds.min.set(x, y, z)
+      bounds.max.set(X, Y, Z)
+    } else for (let k = start; k < end; k++) bounds.expandByPoint(v.fromBufferAttribute(p, ids[k]))
     chunks.push(bounds.expandByScalar(0.16))
   }
   // During a turn trim contiguous invisible ends directly in drawRange.

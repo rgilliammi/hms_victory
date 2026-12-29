@@ -2,57 +2,14 @@ import * as T from 'three/webgpu'
 import { clusterStream, casterVolume } from './clusterStream.js'
 import { earlyDepth } from './earlyDepth.js'
 import { batchSectors } from './batchSectors.js'
-import { MeshoptSimplifier as simplifier } from 'meshoptimizer/simplifier'
-import { boreMask } from './messBoards.js'
+import { weld } from './sectorData.js'
+import { prepareSurfaces } from './sectorJobs.js'
 
-// Hash positions, compare every component before welding. In particular UV0 and
-// UV1 hold irradiance and surface properties, not disposable texture coordinates.
-function compact(src, faces) {
-  const g = new T.BufferGeometry(),
-    attrs = Object.values(src.attributes)
-  const bits = new Uint32Array(
-    src.attributes.position.array.buffer,
-    src.attributes.position.array.byteOffset,
-    src.attributes.position.array.length
-  )
-  const count = faces.length * 3,
-    table = new Int32Array(2 ** Math.ceil(Math.log2(count * 1.35))).fill(-1)
-  const remap = new Uint32Array(count),
-    indices = new Uint32Array(count)
-  let n = 0,
-    k = 0
-  for (let i = 0; i < faces.length; i++)
-    for (let j = 0; j < 3; j++) {
-      const a = faces[i] + j,
-        s = 3 * a
-      let h =
-        (Math.imul(bits[s], 73856093) ^
-          Math.imul(bits[s + 1], 19349663) ^
-          Math.imul(bits[s + 2], 83492791)) >>>
-        0
-      h = (h ^ (h >>> 16)) & (table.length - 1)
-      lookup: while (table[h] >= 0) {
-        const b = remap[table[h]]
-        for (let t = 0; t < attrs.length; t++) {
-          const { array: v, itemSize: d } = attrs[t]
-          for (let l = 0; l < d; l++)
-            if (v[d * a + l] !== v[d * b + l]) {
-              h = (h + 1) & (table.length - 1)
-              continue lookup
-            }
-        }
-        break
-      }
-      if (table[h] === -1) {
-        remap[n] = a
-        table[h] = n++
-      }
-      indices[k++] = table[h]
-    }
-  for (const [key, { array: v, itemSize: d, normalized }] of Object.entries(src.attributes)) {
-    const buf = new v.constructor(n * d)
-    for (let i = 0; i < n; i++) for (let j = 0; j < d; j++) buf[i * d + j] = v[remap[i] * d + j]
-    g.setAttribute(key, new T.BufferAttribute(buf, d, normalized))
+function restore(attributes, { buffers, indices }) {
+  const g = new T.BufferGeometry()
+  for (const [name, array] of Object.entries(buffers)) {
+    const { itemSize, normalized } = attributes[name]
+    g.setAttribute(name, new T.BufferAttribute(array, itemSize, normalized))
   }
   index(g, indices)
   return g
@@ -60,53 +17,31 @@ function compact(src, faces) {
 function index(g, a) {
   g.setIndex(new T.BufferAttribute(g.attributes.position.count < 65535 ? new Uint16Array(a) : a, 1))
 }
-function simplify(src, stats, protect) {
-  if (!simplifier.supported || src.index.count < 3000) return src
-  const reduced = new T.BufferGeometry()
-  reduced.attributes = { ...src.attributes }
-  const positions = src.attributes.position.array
-  const ids32 = new Uint32Array(src.index.array)
-  const target = Math.floor((src.index.count * 0.32) / 3) * 3
-  const flags = ['ErrorAbsolute', 'LockBorder', 'Prune']
-  let pins
-  if (protect)
-    for (let i = 0; i < positions.length; i += 3) {
-      if (!protect(positions[i], positions[i + 1], positions[i + 2])) continue
-      pins ??= new Uint8Array(positions.length / 3)
-      pins[i / 3] = 1
-    }
-  const [ids, error] = pins
-    ? simplifier.simplifyWithAttributes(
-        ids32,
-        positions,
-        3,
-        new Float32Array(),
-        0,
-        [],
-        pins,
-        target,
-        0.012,
-        flags
-      )
-    : simplifier.simplify(ids32, positions, 3, target, 0.012, flags)
-  if (ids.length === 0 || ids.length > src.index.count * 0.86) return src
-  index(reduced, ids)
-  reduced.boundingBox = src.boundingBox
-  reduced.boundingSphere = src.boundingSphere
-  stats.reduced += (src.index.count - ids.length) / 3
-  stats.maxError = Math.max(stats.maxError, error)
-  return reduced
-}
 // These attributes are read as floats in both rendering and the fitted export.
 // Keep positions in metres. Leave animated data and out-of-range values alone.
 // Use signed normalized 16-bit normals and unsigned normalized light/finish.
-function packSurfaces(body, materials, stats) {
+function packSurfaces(body, node, materials, stats) {
   const seen = new Set(),
     encoded = new Map()
   function encode(name, a) {
     if (encoded.has(a)) return encoded.get(a)
     encoded.set(a, a)
     const v = a.array
+    // The imported spar colours are unorm8. Replicating the byte is
+    // exact in unorm16 and shares the workshop vertex layout.
+    if (
+      name === 'color' &&
+      a.normalized &&
+      v instanceof Uint8Array &&
+      !a.isInterleavedBufferAttribute &&
+      a.usage === T.StaticDrawUsage
+    ) {
+      const pixels = Uint16Array.from(v, (n) => n * 257)
+      const packed = new T.BufferAttribute(pixels, a.itemSize, true)
+      encoded.set(a, packed)
+      stats.attributeBytesSaved -= v.byteLength
+      return packed
+    }
     if (
       a.isInterleavedBufferAttribute ||
       a.isInstancedBufferAttribute ||
@@ -118,22 +53,27 @@ function packSurfaces(body, materials, stats) {
     const signed = name === 'normal',
       limit = signed ? 32767 : 65535,
       min = signed ? -1 : 0
-    for (let i = 0; i < v.length; i++) if (!(v[i] >= min && v[i] <= 1)) return a
+    // Draco's quantized sky/lamp samples can overshoot white by two
+    // unorm16 steps. Clamp only this channel, never a rope's lay or
+    // the signed finish markers that also use texture coordinates.
+    const top = name === 'uv' ? 1 + 2 / 65535 : 1
+    for (let i = 0; i < v.length; i++) if (!(v[i] >= min && v[i] <= top)) return a
     const out = signed ? new Int16Array(v.length) : new Uint16Array(v.length)
-    for (let i = 0; i < v.length; i++) out[i] = Math.round(v[i] * limit)
+    for (let i = 0; i < v.length; i++) out[i] = Math.round(Math.min(1, v[i]) * limit)
     const packed = new T.BufferAttribute(out, a.itemSize, true)
     encoded.set(a, packed)
     stats.attributeBytesSaved += v.byteLength - out.byteLength
     return packed
   }
-  function store(g) {
+  function store(g, spar = false) {
     if (seen.has(g)) return
     seen.add(g)
     const p = g.attributes.position
-    if (!p || p.count < 300) return
+    if (!p || (!spar && p.count < 300)) return
     // Smaller workshop assemblies never went through the section welder.
     // Preserve the same geometry object, triangle order, groups and bounds.
     if (
+      !spar &&
       !g.index &&
       p.count % 3 === 0 &&
       !g.isInstancedBufferGeometry &&
@@ -149,7 +89,7 @@ function packSurfaces(body, materials, stats) {
     ) {
       const faces = new Uint32Array(p.count / 3)
       for (let i = 0; i < faces.length; i++) faces[i] = 3 * i
-      const welded = compact(g, faces)
+      const welded = restore(g.attributes, weld(g.attributes, faces))
       const stride = Object.values(g.attributes).reduce((s, a) => s + 4 * a.itemSize, 0)
       const saved = (p.count - welded.attributes.position.count) * stride - welded.index.array.byteLength
       if (saved > 0) {
@@ -166,6 +106,10 @@ function packSurfaces(body, materials, stats) {
   body.traverse((o) => {
     if (o.isMesh && materials.has(o.material) && !o.material.positionNode) store(o.geometry)
   })
+  for (const [name, group] of Object.entries(node))
+    if (name.startsWith('Spar_'))
+      for (const o of group.children)
+        if (o.isMesh && materials.has(o.material) && !o.material.positionNode) store(o.geometry, true)
   return store
 }
 // Distant anchor cables were always drawing every strand, even from shore.
@@ -214,10 +158,8 @@ function cableLevel(mesh) {
   }
 }
 export async function sectors(body, M, node, leads = [], loading, hold) {
-  const protect = boreMask(leads)
   performance.mark('victory:fittings')
   await loading?.(69, 'Joining the timbers')
-  if (simplifier.supported) await simplifier.ready
   const report = {
     batches: 0,
     sections: 0,
@@ -260,6 +202,7 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
       mesh.parent.add(proxy)
     }
   }
+  const sources = []
   for (const parent of [...body.children, ...node.Static_inside.children, ...node.Static_outside.children]) {
     if (
       !parent.isMesh ||
@@ -291,31 +234,20 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
       )
     )
       continue
-    const bins = new Map(),
-      idx = src.index?.array,
-      count = idx?.length ?? p.count
-    for (let i = 0; i < count; i += 3) {
-      const a = idx ? idx[i] : i,
-        b = idx ? idx[i + 1] : i + 1,
-        c = idx ? idx[i + 2] : i + 2
-      const x = (p.getX(a) + p.getX(b) + p.getX(c)) / 3,
-        y = (p.getY(a) + p.getY(b) + p.getY(c)) / 3
-      const key = imported
-        ? Math.floor((x + 32) / 21) * 2 + (y < 5 ? 0 : 1)
-        : Math.floor((x + 32) / 14) * 4 + (y < 0.4 ? 0 : y < 4.9 ? 1 : y < 8 ? 2 : 3)
-      let list = bins.get(key)
-      if (!list) bins.set(key, (list = []))
-      if (imported) list.push(a, b, c)
-      else list.push(i)
-    }
-    // Coalesce tiny outliers to avoid submitting hundreds of small draws.
-    const small = []
-    for (const [key, list] of bins)
-      if (list.length < (imported ? 21000 : 7000)) {
-        small.push(...list)
-        bins.delete(key)
-      }
-    if (small.length) bins.set('rest', small)
+    sources.push({ parent, imported, protect: [M.metal, M.wood].includes(parent.material) })
+  }
+  const prepared = await prepareSurfaces(
+    sources.filter((s) => !s.imported),
+    leads,
+    !!loading,
+    report
+  )
+  performance.mark('victory:weld')
+  for (const { parent, imported } of sources) {
+    const src = parent.geometry,
+      p = src.attributes.position
+    const count = src.index?.count ?? p.count
+    const parts = imported ? splitImported(src) : prepared.get(parent)
     let sum = 0
     const source = {
       name: parent.name || parent.parent.name || 'Fitting',
@@ -325,7 +257,8 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
       shadow: 0,
     }
     report.sources.push(source)
-    for (const [key, faces] of bins) {
+    for (const part of parts) {
+      const { key, indices: faces, reduced } = part
       let geo
       if (imported) {
         geo = new T.BufferGeometry()
@@ -334,15 +267,22 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
         geo.boundingBox = new T.Box3()
         for (const i of faces) geo.boundingBox.expandByPoint(v.fromBufferAttribute(p, i))
       } else {
-        geo = compact(src, faces)
+        geo = restore(src.attributes, part)
         geo.computeBoundingBox()
         for (const a of Object.values(geo.attributes))
           report.bytesSaved += (geo.index.count - a.count) * a.itemSize * a.array.BYTES_PER_ELEMENT
       }
       geo.boundingSphere = geo.boundingBox.getBoundingSphere(new T.Sphere())
-      const low = imported
-        ? geo
-        : simplify(geo, report, [M.metal, M.wood].includes(parent.material) ? protect : null)
+      let low = geo
+      if (reduced) {
+        low = new T.BufferGeometry()
+        low.attributes = { ...geo.attributes }
+        index(low, reduced.ids)
+        low.boundingBox = geo.boundingBox
+        low.boundingSphere = geo.boundingSphere
+        report.reduced += (geo.index.count - reduced.ids.length) / 3
+        report.maxError = Math.max(report.maxError, reduced.error)
+      }
 
       sum += geo.index.count
       const highest = geo.boundingBox.max.y
@@ -366,7 +306,10 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
     report.batches++
     // Keep the mesh object as a group so parent visibility and picking survive.
     parent.layers.disableAll()
-    if (!imported) parent.geometry = new T.BufferGeometry()
+    if (!imported) {
+      parent.geometry = new T.BufferGeometry()
+      prepared.delete(parent)
+    }
   }
   // One vertex store per surface. Adjacent workshops sharing a surface use a
   // single index stream per cell. The sun uses one low-detail stream per surface.
@@ -431,7 +374,7 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
   performance.mark('victory:batch')
   await loading?.(75, 'Preparing the hull')
   report.attributeBytesSaved = 0
-  const store = packSurfaces(body, eligible, report)
+  const store = packSurfaces(body, node, eligible, report)
   // Fixed rope returns span both sides and three batteries. Their custom
   // index stream bypasses the workshop welder above.
   const returns = body.children.find((o) => o.name === 'Breeching returns')
@@ -589,4 +532,30 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
       }
   }
   return { report, step, updateCasters }
+}
+
+// Imported meshes retain the original attribute streams and pick IDs.
+function splitImported(src) {
+  const p = src.attributes.position,
+    idx = src.index.array,
+    bins = new Map()
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = idx[i],
+      b = idx[i + 1],
+      c = idx[i + 2]
+    const x = (p.getX(a) + p.getX(b) + p.getX(c)) / 3
+    const y = (p.getY(a) + p.getY(b) + p.getY(c)) / 3
+    const key = Math.floor((x + 32) / 21) * 2 + (y < 5 ? 0 : 1)
+    let list = bins.get(key)
+    if (!list) bins.set(key, (list = []))
+    list.push(a, b, c)
+  }
+  const small = []
+  for (const [key, list] of bins)
+    if (list.length < 21000) {
+      small.push(...list)
+      bins.delete(key)
+    }
+  if (small.length) bins.set('rest', small)
+  return [...bins].map(([key, indices]) => ({ key, indices }))
 }

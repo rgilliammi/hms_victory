@@ -61,6 +61,21 @@ function traceGPU() {
     const labels = new Map(Object.entries(ship.materials).map(([k, m]) => [m, k]))
     const backend = a.renderer.backend
     const seen = new Set()
+    const ranges = new Map()
+    function range(a) {
+      if (!a) return null
+      if (ranges.has(a)) return ranges.get(a)
+      let min = Infinity,
+        max = -Infinity
+      if (!a.normalized)
+        for (const v of a.array) {
+          min = Math.min(min, v)
+          max = Math.max(max, v)
+        }
+      const result = [a.array.constructor.name.slice(0, -5), min, max]
+      ranges.set(a, result)
+      return result
+    }
     const meshes = []
     const inside = new Set(ship.node.Static_inside.children)
     const outside = new Set(ship.node.Static_outside.children)
@@ -106,6 +121,7 @@ function traceGPU() {
         verts: g.attributes.position?.count,
         inds: g.index?.count,
         material: o.material.id,
+        attrs: labels.has(o.material) && ['normal', 'color', 'uv', 'uv1'].map((k) => range(g.attributes[k])),
       })
     })
     return meshes
@@ -345,6 +361,12 @@ async function sail(count) {
     stages,
     startup,
     sources: startup && a?.ship.yard.stats.sectors.sources,
+    assembly: a && {
+      workers: a.ship.yard.stats.sectors.workers,
+      fallback: a.ship.yard.stats.sectors.fallback,
+      triangles: a.ship.yard.stats.sectors.triangles,
+      reduced: a.ship.yard.stats.sectors.reduced,
+    },
     inventory,
     coldHold,
     runs,
@@ -539,6 +561,20 @@ try {
       draws: r.draws?.mean,
     }))
   )
+  if (mode === 'standard' && diagnostic) {
+    const pipelines = ['createRenderPipeline', 'createRenderPipelineAsync'].flatMap(
+      (k) => result.startup?.[k]?.pipelines ?? []
+    )
+    const sailPipelines = pipelines.filter(([, origin]) => origin?.[1].startsWith('Sail_')).length
+    console.log({
+      pipelines: pipelines.length,
+      sailPipelines,
+      assembly: result.assembly,
+      cargo: result.coldHold,
+    })
+    if (sailPipelines > 4) errors.push('Canvas is compiling per-sail pipelines again')
+    if (result.coldHold?.loaded) errors.push('Opening exterior built the hold')
+  }
   if (
     result.mode !== '?render=' + mode ||
     viewport[0] !== width ||
