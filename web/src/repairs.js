@@ -5,7 +5,7 @@ import { gunGear } from './gunGear.js'
 import { ridingBitts } from './ridingBitts.js'
 import { framing, hatchPillars } from './framing.js'
 import { joinery } from './cabinJoinery.js'
-import { orlopSide } from './orlopSide.js'
+import { orlopSide, seatKneeFeet } from './orlopSide.js'
 import { orlopJoinery } from './orlopJoinery.js'
 import { lowerBattery } from './lowerBattery.js'
 import { magazine } from './magazine.js'
@@ -333,6 +333,10 @@ export function repairs({ body, node, M, J, F, deckY, guns, liningAt, pillars = 
   stats.hearth = hearthFit({ body, node, M, add, deckY })
   stats.sickBay = sickBay({ node, M, deckY, add: collect('sickBay') })
   stats.caskLashings = caskLashings({ node, M, deckY, add })
+  stats.kneeFeet = seatKneeFeet(
+    node.Static_inside.children.find((o) => o.material === M.wood).geometry,
+    liningAt
+  )
   stats.orlopSide = orlopSide({ add, deckY, liningAt })
   stats.joinery = joinery({ node, M, deckY, liningAt, add })
   stats.orlopJoinery = orlopJoinery({ node, M, F, deckY, add })

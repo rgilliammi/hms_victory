@@ -708,10 +708,7 @@ async function boot() {
   const size = () => {
     meter.fit()
     camera.aspect = innerWidth / Math.max(innerHeight, 1)
-    const pn =
-      innerWidth > 900 && !fp.on && !$('#ui').hidden && document.querySelector('.panel:not([hidden])')
-    if (pn) camera.setViewOffset(innerWidth, innerHeight, 174, 0, innerWidth, innerHeight)
-    else camera.clearViewOffset()
+    // Panels overlay the full canvas. Keep its optical centre fixed.
     camera.updateProjectionMatrix()
   }
   app.size = size
@@ -1252,7 +1249,7 @@ async function boot() {
       ui.say('Water on the gun deck · Crew closing gunports')
     }
     extraCanvas(sim.studding === true)
-    ship.lightwork.step(run, ship.root)
+    ship.lightwork.step(run, ship.root, fp.on ? walker : null)
     if (run && sim.ports >= 0.98)
       for (const g of ship.guns)
         if (g.queued) {

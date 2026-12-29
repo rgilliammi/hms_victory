@@ -11,7 +11,7 @@ import { components } from '../src/components.js'
 import { deckY } from '../src/deckLevel.js'
 import { framing, hangingKnee } from '../src/framing.js'
 import { gunGear } from '../src/gunGear.js'
-import { orlopSide } from '../src/orlopSide.js'
+import { orlopSide, seatKneeFeet } from '../src/orlopSide.js'
 
 const J = JSON.parse(readFileSync(new URL('../public/ship/ship.json', import.meta.url)))
 const box = (g) => new T.Box3().setFromBufferAttribute(g.attributes.position)
@@ -47,7 +47,7 @@ async function structure() {
   const tables = components(paint('Static_inside', 'W_deck').geometry).filter((b) =>
     b.size.every((v, i) => Math.abs(v - [0.62, 0.04, 2][i]) < 0.002)
   )
-  return { node, tables, liningAt: lining(node, { paint: 'paint' }) }
+  return { node, tables, paint, liningAt: lining(node, { paint: 'paint' }) }
 }
 
 test('orlop lining follows both hull sides and stays inside the shell', async () => {
@@ -188,4 +188,29 @@ test('the deckhead fits the export, clears the hatches and leaves room for the g
       return gear.part(type, g, c, r, metal, sky)
     },
   })
+})
+
+test('both cheeks of every bread room knee finish behind the orlop lining', async () => {
+  const { paint, liningAt } = await structure()
+  const g = paint('Static_inside', 'W_wood').geometry,
+    p = g.attributes.position
+  const feet = seatKneeFeet(g, liningAt)
+  assert.equal(feet, 6)
+  for (const side of [-1, 1])
+    for (const [cx, cy] of [
+      [-21.48, 0.324],
+      [-23.1865, 0.473],
+      [-24.893, 0.63],
+    ]) {
+      const cheeks = new Set()
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i),
+          y = p.getY(i),
+          z = p.getZ(i)
+        if (side * z < 1 || Math.abs(x - cx) > 0.092 || Math.abs(y - cy) > 0.002) continue
+        cheeks.add(Math.sign(x - cx))
+        assert(side * z >= liningAt(x, y, side), String([x, y, z]))
+      }
+      assert.equal(cheeks.size, 2)
+    }
 })

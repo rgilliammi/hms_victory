@@ -30,7 +30,6 @@ export class UI {
             t.setAttribute('aria-expanded', on)
             $('#' + t.getAttribute('aria-controls')).hidden = !on
           })
-          app.size()
         })
     )
     if (innerWidth < 900) tabs[0].click()

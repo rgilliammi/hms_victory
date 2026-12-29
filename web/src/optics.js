@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { swing, lampReturn } from './hanging.js'
 import {
   uniform,
   attribute,
@@ -58,7 +59,7 @@ export const landingLights = [
   [-10.91, 4.981, -1.105],
   [-10.91, 4.981, 1.105],
 ]
-export function optics({ body, node, M, cutMask, U, time }) {
+export function optics({ body, node, M, cutMask, U, time, suspended, field }) {
   let parts = workshop()
   const loose = [],
     pendants = [],
@@ -177,7 +178,7 @@ export function optics({ body, node, M, cutMask, U, time }) {
       )
     }
   }
-  function lamp(x, y, z, s, lit) {
+  function lamp(x, y, z, s, lit, hornGlass = false) {
     const Y = (t) => y + t * s
     const profile = [
       [0.061, -0.095],
@@ -194,7 +195,7 @@ export function optics({ body, node, M, cutMask, U, time }) {
         36
       ),
       [0.97, 0.915, 0.755],
-      lit ? 1 : 0
+      lit || hornGlass ? 1 : 0
     )
     for (const h of [-0.094, 0.092]) ring(x, Y(h), z, 0.063 * s, 0.003 * s)
     metal(
@@ -881,10 +882,38 @@ export function optics({ body, node, M, cutMask, U, time }) {
       }
     }
   }
+  // Retain the iron shell of each hanging horn lantern and move the whole
+  // fitting together about its suspension ring. Loose unlit stores stay dark.
+  const horn = []
+  const moving = []
   replaceParts(painted, selected, (b) => {
     const [w, h, d] = b.size
     if (near(b.r, 0.707) && near(h, 0.19) && near(w, 0.144)) {
-      lamp(...b.mid, 1.06, false)
+      const [x, y, z] = b.mid
+      const cord = suspended.find(
+        ({ foot }) => Math.hypot(x - foot[0], y + 0.294 - foot[1], z - foot[2]) < 0.015
+      )
+      if (!cord) {
+        lamp(x, y, z, 1.06, false)
+        return true
+      }
+      const hook = new T.Group(),
+        obj = new T.Group()
+      hook.position.set(x, y + 0.275, z)
+      obj.position.copy(hook.position).negate()
+      hook.add(obj)
+      body.add(hook)
+      const a = { x, y, z, s: 1.06, hook, obj }
+      horn.push(a)
+      pendants.push(a)
+      const batch = parts
+      parts = workshop()
+      lamp(x, y, z, 1.06, false, true)
+      fire(x, y - 0.032, z, 0.1, 0.018)
+      targets.lamps.push(b.mid)
+      panes.at(-1).userData.owner = fires.at(-1).userData.owner = obj
+      for (const [key, g] of parts.finish()) obj.add(new T.Mesh(g, M[key]))
+      parts = batch
       return true
     }
     if (near(b.r, 0.245)) return (near(h, 0.076) || near(h, 0.031)) && w < 0.17
@@ -1143,7 +1172,37 @@ export function optics({ body, node, M, cutMask, U, time }) {
   mesh(panes, glassMat, 3)
   const state = [0, 0, 0, 0],
     speed = [0, 0, 0, 0]
-  function step(dt, root) {
+  const metalIndex = brassBatch.index.array
+  const sections = components(brassBatch, (r, g, b) => r < 0.4 && g < 0.4 && b < 0.4)
+  const lifted = new Set()
+  for (const { x, y, z, obj } of horn) {
+    const indices = []
+    for (const piece of sections) {
+      if (
+        piece.lo[1] < y - 0.13 ||
+        piece.hi[1] > y + 0.284 ||
+        Math.abs(piece.mid[0] - x) + piece.size[0] / 2 > 0.099 ||
+        Math.abs(piece.mid[2] - z) + piece.size[2] / 2 > 0.099
+      )
+        continue
+      lifted.add(piece)
+      for (const i of piece.faces) indices.push(metalIndex[i], metalIndex[i + 1], metalIndex[i + 2])
+    }
+    if (indices.length) {
+      const g = new T.BufferGeometry()
+      for (const [name, attr] of Object.entries(brassBatch.attributes)) g.setAttribute(name, attr)
+      g.setIndex(indices)
+      const mesh = new T.Mesh(g.toNonIndexed(), M.metal)
+      mesh.receiveShadow = true
+      obj.add(mesh)
+    }
+  }
+  replaceParts(brassBatch, sections, (b) => lifted.has(b))
+  lampReturn(
+    field,
+    horn.map((a) => [a.x, a.y, a.z])
+  )
+  function step(dt, root, visitor) {
     if (!dt) return
     const grav = V(0, 1, 0).applyQuaternion(root.quaternion.clone().invert())
     const n = Math.ceil(dt * 120),
@@ -1156,18 +1215,15 @@ export function optics({ body, node, M, cutMask, U, time }) {
         speed[i] += (omega * omega * (force - state[i]) - omega * 0.26 * speed[i]) * h
         state[i] = T.MathUtils.clamp(state[i] + speed[i] * h, -0.26, 0.26)
       }
-    for (const a of pendants) {
-      for (let j = 0; j < n; j++) {
-        a.rate += ((-grav.z * 0.72 - a.phase) * (38 / a.s) - a.rate * 2.9) * h
-        a.phase = T.MathUtils.clamp(a.phase + h * a.rate, -0.106, 0.106)
-      }
-      a.hook.rotation.x = a.phase
-    }
+    for (const a of pendants) swing(a, dt, grav, visitor)
+    for (const a of moving) swing(a, dt, grav, visitor)
     modes.value.set(...state)
   }
   return {
     loose,
     pendants,
+    horn,
+    moving,
     step,
     targets,
     state,

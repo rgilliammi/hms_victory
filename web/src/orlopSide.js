@@ -1,3 +1,4 @@
+import { components } from './components.js'
 import * as T from 'three/webgpu'
 
 // The 2022 orlop walk at 13m42s shows light planking, deep longitudinal
@@ -134,4 +135,35 @@ export function orlopSide({ add, deckY, liningAt }) {
     }
   }
   return result
+}
+
+// The lower ends of the old hanging knees used a single half-beam at
+// both ends of a 180 mm timber. Fit each cheek to the actual counter.
+export function seatKneeFeet(g, liningAt) {
+  const p = g.attributes.position
+  let feet = 0
+  for (const b of components(
+    g,
+    (r, _, blue, i) =>
+      Math.abs(r - 0.49) < 0.003 &&
+      Math.abs(blue - 0.245) < 0.003 &&
+      p.getX(i) > -25.32 &&
+      p.getX(i) < -20.6 &&
+      p.getY(i) > 0 &&
+      p.getY(i) < 2
+  )) {
+    if (Math.abs(b.size[0] - 0.18) > 0.004 || Math.abs(b.size[1] - 1.01) > 0.004) continue
+    const side = Math.sign(b.mid[2])
+    for (const face of b.faces)
+      for (let j = 0; j < 3; j++) {
+        const i = g.index.getX(face + j),
+          y = p.getY(i)
+        if (y > b.lo[1] + 0.002) continue
+        const wall = liningAt(p.getX(i), y, side)
+        if (wall) p.setZ(i, side * (wall + 0.027))
+      }
+    feet++
+  }
+  p.needsUpdate = true
+  return feet
 }

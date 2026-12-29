@@ -353,7 +353,7 @@ export const oceanInside = Fn(([p]) => {
   If(p.x.greaterThan(-32.9).and(p.x.lessThan(30.9)).and(abs(p.z).lessThan(10)), () => {
     beam.assign(max(wetBeam(p.x, p.y), halfB(p.x, p.y)))
   })
-  return beam.greaterThan(0.001).and(abs(p.z).lessThan(beam.add(0.015).add(W.inboard.mul(0.16))))
+  return beam.greaterThan(0.001).and(abs(p.z).lessThan(beam.add(0.015).add(W.inboard.mul(0.34))))
 })
 // Two world-aligned windows. R is white surface foam, G is longer lived entrained air.
 function wakeField(span) {

@@ -110,6 +110,14 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
   const inside = node.Static_inside.children
   const near = (a, b) => Math.abs(a - b) < 0.004
   // Fit a turned shaft between the existing beam and the stepped foot.
+  const peg = inside.find((o) => o.material === M.wood).geometry.attributes.position
+  for (let i = 0; i < peg.count; i++) {
+    const x = peg.getX(i),
+      y = peg.getY(i),
+      z = peg.getZ(i)
+    if (Math.abs(x - 22.5) < 0.016 && z > 0.06 && z < 0.18 && y > 7.44 && y < 7.51) peg.setZ(i, z + 0.85)
+  }
+  peg.needsUpdate = true
   const painted = inside.find((o) => o.material === M.paint).geometry
   const trim = components(painted, (r, g) => near(r, 0.721) && near(g, 0.548))
   replaceParts(painted, trim, (b) => {
@@ -125,15 +133,17 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
     )
       return false
     const base = b.lo[1]
+    // Shift the entire turned post, peg and coat clear of the bowsprit heel.
+    const station = Math.abs(x - 22.5) < 0.02 && base > 5 ? 0.85 : 0
     const c = y < 0 ? blue : dark
-    box(x, base + 0.16, 0, 0.205, 0.32, 0.205, c)
-    box(x, base + 0.028, 0, 0.22, 0.056, 0.22, pitch)
-    box(x, base + h - 0.117, 0, 0.21, 0.25, 0.21, c)
-    box(x, base + h - 0.023, 0, 0.252, 0.05, 0.252, pitch)
+    box(x, base + 0.16, station, 0.205, 0.32, 0.205, c)
+    box(x, base + 0.028, station, 0.22, 0.056, 0.22, pitch)
+    box(x, base + h - 0.117, station, 0.21, 0.25, 0.21, c)
+    box(x, base + h - 0.023, station, 0.252, 0.05, 0.252, pitch)
     lathe(
       x,
       base,
-      0,
+      station,
       [
         [0.094, 0.306],
         [0.102, 0.32],
@@ -155,10 +165,10 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
     )
     // The exported shaft stops 300 mm below the nominal deck whether a beam crosses it or not.
     const ceiling = base + h + 0.3
-    box(x, ceiling - 0.148, 0, 0.193, 0.308, 0.193, c)
-    box(x, ceiling - 0.064, 0, 0.39, 0.134, 0.245, c)
-    box(x, ceiling - 0.13, 0, 0.3, 0.031, 0.22, pitch)
-    stats.posts.push({ x, lo: base })
+    box(x, ceiling - 0.148, station, 0.193, 0.308, 0.193, c)
+    box(x, ceiling - 0.064, station, 0.39, 0.134, 0.245, c)
+    box(x, ceiling - 0.13, station, 0.3, 0.031, 0.22, pitch)
+    stats.posts.push({ x, z: station, lo: base })
     stats.pillars++
 
     return true
@@ -875,7 +885,8 @@ export function survey({ body, node, M, J, deckY, cutMask, U }) {
     const chair = b.size[along] > 0.55
     const dir = (chair ? -1 : 1) * Math.sign(arms[0].mid[across] + arms[1].mid[across] - mid[across] * 2) || 1
     const collar = textiles.find((o) => nearby(o) && near(o.size[0], 0.17) && near(o.size[1], 0.05))
-    const anchor = collar?.mid ?? mid
+    const anchor = [...(collar?.mid ?? mid)]
+    if (Math.abs(mid[0] - 22.51) < 0.02) anchor[2] += 0.85
     const center = anchor[along],
       back = anchor[across],
       dye = b.r > b.b ? [b.r ** 2, b.g ** 2, b.b ** 2] : [0.036, 0.061, 0.136]

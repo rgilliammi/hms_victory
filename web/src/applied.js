@@ -360,7 +360,7 @@ export function trophies(node, M, shop, stats) {
         .add(
           vec(
             0.038 * v - 0.033,
-            0.113 - v * (0.041 + 0.127 * (1 - Math.sqrt(Math.max(0, 1 - (2 * u - 1) ** 2)))),
+            0.113 - v * (0.057 + 0.107 * (1 - Math.sqrt(Math.max(0, 1 - (2 * u - 1) ** 2)))),
             0
           )
         )
@@ -380,8 +380,8 @@ export function trophies(node, M, shop, stats) {
   // The middle feather projects ahead of the outside pair. A keel, ribs
   // and curved return edge carry specular light even under a grazing sky.
   for (const side of [-1, 1, 0]) {
-    const scale = side ? 0.81 : 1,
-      angle = side * 0.618
+    const scale = side ? 0.84 : 1.05,
+      angle = side * 0.52
     const d = vec(-0.194, 0.981, 0)
     const up = d
       .clone()
@@ -467,21 +467,21 @@ export function trophies(node, M, shop, stats) {
     const place = (z, h, depth) => vec(-32.967 - 0.206 * (h - 12.72) + 0.004 * z * z - depth, h, s * z)
     for (const [index, bands] of [
       [0, [ivory, red, ivory]],
-      [1, [red, gold, red]],
+      [1, [red, red, red]],
       [2, [blue, ivory, red, ivory, blue]],
     ]) {
       const outer = index === 0,
         inner = index === 1
       const fabric = (u, v) => {
-        const t = index * 1.86 + 11 * u + v * 2
+        const t = index * 1.86 + 14 * u + v * 2.8
         const z =
-          (outer ? 1.895 : inner ? 0.161 : 1.325) +
-          u * (outer ? 0.792 : inner ? 1.031 : 0.73) +
+          (outer ? 1.69 : inner ? 0.159 : 0.87) +
+          u * (outer ? 0.83 : inner ? 1.1 : 0.96) +
           0.066 * Math.sin(4.2 * v + u * 2)
-        const fall = (outer ? 0.347 : inner ? 0.345 : 0.49) * (1 - 0.34 * u)
+        const fall = (outer ? 0.41 : inner ? 0.435 : 0.51) * (1 - 0.24 * u)
         const y =
-          (outer ? 13.243 : inner ? 13.168 : 13.41) +
-          u * (outer ? -0.162 : inner ? 0.328 : 0.31) -
+          (outer ? 13.43 : inner ? 13.24 : 13.31) +
+          u * (outer ? -0.23 : inner ? 0.257 : 0.384) -
           v * fall +
           0.057 * Math.cos(t) +
           0.046 * Math.cos(6 * v + 7 * u)
@@ -493,6 +493,17 @@ export function trophies(node, M, shop, stats) {
             0.023 * Math.sin(9 * v + 8 * u) +
             0.08 * Math.sin(v * Math.PI)
         )
+      }
+      if (inner) {
+        // Raised gilt edging follows the folds of the red centre pennant.
+        for (const v of [0.09, 0.91])
+          wire(
+            series(34, (u) => fabric(0.08 + u * 0.84, v).add(vec(-0.008, 0, 0))),
+            0.007,
+            gold,
+            true,
+            35
+          )
       }
       bands.forEach((c, k) => {
         const geo = new T.PlaneGeometry(1, 1, 32, 7)
@@ -513,8 +524,8 @@ export function trophies(node, M, shop, stats) {
           34
         )
     }
-    const A = place(1.42, 12.91, 0.207),
-      B = place(2.274, 12.886, 0.269)
+    const A = place(1.21, 13.084, 0.304),
+      B = place(2.153, 12.954, 0.309)
     turned(
       A,
       B,
@@ -547,7 +558,7 @@ export function trophies(node, M, shop, stats) {
         ],
         brass
       )
-    const head = place(1.785, 13.01, 0.39)
+    const head = place(1.625, 13.108, 0.45)
     add(new T.TorusGeometry(0.032, 0.008, 8, 19).rotateY(Math.PI / 2).translate(...head), ivory)
     wire([head, head.clone().add(vec(0, -0.16, 0))], 0.009, ivory)
     wire([head.clone().add(vec(0, -0.046, -0.057)), head.clone().add(vec(0, -0.046, 0.057))], 0.009, ivory)

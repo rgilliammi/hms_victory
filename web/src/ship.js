@@ -2607,6 +2607,7 @@ export async function loadShip(noise, onProgress, renderer) {
       ].map((c) => new THREE.Vector3(...c)),
       'vec3'
     )
+  const coverage = varying(float(1), 'vRopeCoverage')
   const axis = varying(vec3(0), 'vRopeAxis')
   const vN = varying(vec3(0), 'vRopeN'),
     vS = varying(float(0), 'vRopeS'),
@@ -2650,7 +2651,12 @@ export async function loadShip(noise, onProgress, renderer) {
     })
     // Negative dye blends from strip to a round laid rope on the same path.
     const core = smoothstep(0.97, 0.58, rY.z.negate())
-    const w = max(rP.w, dist.mul(U.pxk).mul(0.62)).mul(hid).mul(core)
+    // Preserve a continuous silhouette at distance, but temper contrast
+    // where the strand occupies only a fraction of the rasterized strip.
+    const pixel = dist.mul(U.pxk)
+    const radius = max(rP.w, pixel.mul(0.58))
+    coverage.assign(rP.w.div(radius.max(0.00001)))
+    const w = radius.mul(hid).mul(core)
     axis.assign(ax)
     vN.assign(sd)
     vS.assign(positionGeometry.y)
@@ -2721,7 +2727,10 @@ export async function loadShip(noise, onProgress, renderer) {
   const ropeField = irradiance(maps.field, shp, strand)
   const visibility = ropeField.y.mul(0.68).add(0.32)
   rm.aoNode = mix(float(0.85), visibility.mul(0.077), ub)
-  rm.emissiveNode = vec3(0)
+  rm.emissiveNode = vec3(0.17, 0.19, 0.21)
+    .mul(S.day)
+    .mul(coverage.oneMinus())
+    .mul(smoothstep(8, 15, shp.y))
   interiorLight(rm, {
     field: maps.field,
     apertures: maps.apertures,
@@ -3168,7 +3177,7 @@ export async function loadShip(noise, onProgress, renderer) {
     admiral: flag('admiral', georgeTex(), 4.6, 3, J.flags.admiral),
   }
   const cabinFit = refurnish(node, M)
-  const lightwork = optics({ body, node, M, cutMask, U, time: T })
+  const lightwork = optics({ body, node, M, cutMask, U, time: T, suspended, field: maps.field })
   // The books, papers and smaller fittings do not use the shared hull
   // materials. Give them the same light, including when they are carried.
   const litProps = new Set(Object.values(M))
@@ -3204,7 +3213,7 @@ export async function loadShip(noise, onProgress, renderer) {
   const yard = finishYard(node, M, body, cutMask, maps, ropes, deckY, desk, innerSkin, U.lamps.mul(U.flick))
   keel(node)
   Object.assign(yard.stats, shading)
-  yard.stats.watch = inspectFit(body, node, M, cutMask, deckY)
+  yard.stats.watch = inspectFit(body, node, M, cutMask, deckY, lightwork.moving)
   yard.stats.carvings = finishCarvings(body, node, M, deckY, carvings)
   const passage = passageWorks(body, node, M, deckY, guns)
   // Rebuild imported bounds after the vertex-level fitting passes.

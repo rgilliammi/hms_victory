@@ -1,7 +1,8 @@
 import * as T from 'three/webgpu'
 import { workshop } from './battery.js'
+import { headTimber, fairShield } from './bowJoinery.js'
 import { openTimber } from './openTimber.js'
-import { boomkin, doors, seats, treadEnds } from './thresholds.js'
+import { boomkin, doors, seats, treadEnds, roundSteps } from './thresholds.js'
 
 const black = [0.021, 0.018, 0.015],
   oak = [0.19, 0.108, 0.054],
@@ -12,8 +13,10 @@ const black = [0.021, 0.018, 0.015],
 export function beakhead(group, M, body) {
   let wall = 0,
     grate = 0,
-    heels = 0
+    heels = 0,
+    shield = 0
   for (const o of group.children) {
+    if (o.material === M.gold || o.material === M.carved) shield += fairShield(o.geometry)
     if (o.material === M.paint) {
       const p = o.geometry.attributes.position
       for (let i = 0; i < p.count; i++) {
@@ -30,6 +33,23 @@ export function beakhead(group, M, body) {
         heels++
       }
       p.needsUpdate = true
+      for (const side of [-1, 1]) {
+        const z = side * 3.15
+        openTimber(o.geometry, [
+          [
+            [25.07, 6.92, z - 0.36],
+            [25.84, 8.7, z + 0.36],
+          ],
+          ...[-0.5, 0.1, 0.7].map((a) => {
+            const u = 25.75 + 0.62 * Math.cos(a),
+              v = z + side * 0.62 * Math.sin(a)
+            return [
+              [u - 0.092, 8.25, v - 0.079],
+              [u + 0.087, 8.5, v + 0.079],
+            ]
+          }),
+        ])
+      }
       wall += openTimber(
         o.geometry,
         doors.map((z) => [
@@ -39,16 +59,31 @@ export function beakhead(group, M, body) {
       )
     }
     if (o.material === M.grating)
-      grate += openTimber(
-        o.geometry,
-        doors.map((z) => [
-          [25.53, 6.74, z - 0.44],
-          [26.88, 7.12, z + 0.44],
-        ])
-      )
+      grate += openTimber(o.geometry, [
+        [
+          [25.54, 6.76, -4.2],
+          [32.5, 7.6, 4.2],
+        ],
+      ])
   }
   if (!wall || !grate) throw Error('Missing beakhead or grating')
   const { part, box, finish } = workshop()
+  headTimber({ part, box })
+  for (const z of [-3.15, 3.15]) {
+    for (const [a, b, h] of roundSteps) box((a + b) / 2, h - 0.054, z, b - a, 0.108, 0.73, edge, 0.008)
+    for (const side of [-1, 1]) {
+      box(25.14, 7.403, z + side * 0.394, 0.137, 1.16, 0.083, ochre, 0.008)
+      part(
+        'wood',
+        new T.BoxGeometry(1.32, 0.155, 0.067).rotateZ(0.65).translate(24.83, 6.39, z + side * 0.348),
+        edge,
+        0.64,
+        0,
+        0.1
+      )
+    }
+    box(25.14, 7.996, z, 0.135, 0.079, 0.86, ochre, 0.009)
+  }
   function pin(x, y, z, r, depth, rotation = 0) {
     part(
       'metal',
@@ -118,5 +153,5 @@ export function beakhead(group, M, body) {
     mesh.castShadow = mesh.receiveShadow = true
     body.add(mesh)
   }
-  return { wall, grate, doors: doors.length, heels }
+  return { wall, grate, doors: doors.length, heels, shield }
 }

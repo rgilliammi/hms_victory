@@ -54,6 +54,9 @@ export function magazine(add, lamps) {
       [15.054, 1],
       [19.346, -1],
     ]) {
+      // Keep the plated face with its laps even when the hull lining is trimmed.
+      for (let j = 0; j < 5; j++)
+        board(x - face * 0.014, -5.59 + j * 0.711, s * 1.128, 0.024, 0.71, 1.114, aged, 'metal', 0)
       for (let j = 0; j < 5; j++) {
         const y = -5.59 + 0.711 * j
         board(x, y, s * 1.128, 0.012, 0.018, 1.11, aged, 'metal', 0)
