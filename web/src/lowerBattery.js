@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { openTimber } from './openTimber.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
 // At sea the anchor cable goes to the tier. The smaller messenger, used
@@ -54,13 +55,66 @@ function jacket(centres, first, last, add) {
   }
 }
 
-function dressCable(mesh, deckY, level, hatch, add, foundry) {
+function dressCable(mesh, deckY, level, hatch, add, foundry, lining) {
   const geo = mesh.geometry
   const { path } = geo.parameters
   if (path.points[0].y < 0) return false
   const { n, k } = mesh.userData.cableGrid
   const { position, color, uv1 } = geo.attributes
   const side = Math.sign(path.points[0].z)
+  // Bore the manger at the actual cable centre and fit timber chafe liners.
+  let a = 0,
+    b = 1
+  for (let i = 0; i < 20; i++) {
+    const t = (a + b) / 2
+    if (path.getPointAt(t).x > 23.4) a = t
+    else b = t
+  }
+  const bore = path.getPointAt(a)
+  if (Math.abs(bore.x - 23.4) < 0.002) {
+    // Include the slope through both faces, plus the surface of the laid strands.
+    const section = new T.Box3()
+    for (let i = 0; i < position.count; i++)
+      if (Math.abs(position.getX(i) - 23.4) < 0.16)
+        section.expandByPoint(new T.Vector3().fromBufferAttribute(position, i))
+    if (section.isEmpty()) throw Error('Missing manger section')
+    const { y, z } = section.getCenter(new T.Vector3())
+    const dy = Math.max(0.154, (section.max.y - section.min.y) / 2 + 0.035)
+    const dz = Math.max(0.154, (section.max.z - section.min.z) / 2 + 0.035)
+    openTimber(lining, [
+      [
+        [23.3, y - dy, z - dz],
+        [23.5, y + dy, z + dz],
+      ],
+    ])
+    for (const s of [-1, 1]) {
+      add(
+        'wood',
+        new T.BoxGeometry(0.226, 0.052, 2 * dz + 0.104).translate(23.4, y + s * (dy + 0.026), z),
+        oak,
+        0.58,
+        0.18
+      )
+      add(
+        'wood',
+        new T.BoxGeometry(0.226, dy * 2, 0.052).translate(23.4, y, z + s * (dz + 0.026)),
+        oak,
+        0.58,
+        0.18
+      )
+      for (const sign of [-1, 1]) {
+        const pin = new T.CylinderGeometry(0.014, 0.014, 0.238, 10).rotateZ(Math.PI / 2)
+        add(
+          'metal',
+          pin.translate(23.4, y + s * (dy + 0.026), z + sign * (dz + 0.019)),
+          iron,
+          0.48,
+          0.1,
+          0.55
+        )
+      }
+    }
+  }
   const lip = deckY((hatch[0] + hatch[1]) / 2, level) + 0.2
   const before = []
   for (let i = 0; i <= n; i++) {
@@ -307,14 +361,22 @@ function garlands(body, M, deckY, add, J) {
   return count
 }
 
-export function lowerBattery({ body, M, deckY, add, J }) {
+export function lowerBattery({ body, node, M, deckY, add, J }) {
   const { LGD, MGD, ORL } = J.decks
   const stats = { cables: 0, rails: 0, shot: 0 }
   for (const o of body.children)
     if (
       o.userData.cableGrid &&
       o.material === M.cloth &&
-      dressCable(o, deckY, LGD, J.hatches.main, add, M.metalF)
+      dressCable(
+        o,
+        deckY,
+        LGD,
+        J.hatches.main,
+        add,
+        M.metalF,
+        node.Static_inside.children.find((m) => m.material === M.wood).geometry
+      )
     )
       stats.cables++
   for (const [lo, hi] of [
@@ -324,6 +386,90 @@ export function lowerBattery({ body, M, deckY, add, J }) {
     for (const forward of [false, true]) {
       handrails(forward ? J.hatches.fwd : J.hatches.aft, lo, hi, forward, deckY, add)
       stats.rails += 2
+    }
+  }
+  // Span the coamings and reeve the cask pendant over a fixed sheave.
+  const y = deckY(5.6, LGD) + 0.2
+  const timber = (x, y, z, w, h, d) =>
+    add('wood', new T.BoxGeometry(w, h, d).translate(x, y, z), oak, 0.61, 0.22)
+  timber(5.6, y + 0.27, 0, 0.17, 0.15, 2.42)
+  for (const s of [-1, 1]) {
+    timber(5.6, y + 0.011, s * 1.149, 0.183, 0.39, 0.108)
+    add(
+      'metal',
+      new T.BoxGeometry(0.044, 0.25, 0.103).translate(5.6 + s * 0.068, y + 0.105, 0.84),
+      iron,
+      0.49,
+      0.19,
+      0.55
+    )
+  }
+  add(
+    'wood',
+    new T.CylinderGeometry(0.081, 0.081, 0.11, 18).rotateZ(Math.PI / 2).translate(5.6, y + 0.072, 0.84),
+    oak,
+    0.44,
+    0.23
+  )
+  // Turn the fall around a pin on the inboard face, clear of the shot garland.
+  add(
+    'metal',
+    new T.CylinderGeometry(0.027, 0.027, 0.17, 14).rotateX(Math.PI / 2).translate(5.6, y + 0.044, 1.068),
+    iron,
+    0.55,
+    0.18,
+    0.5
+  )
+  add(
+    'cloth',
+    new T.TubeGeometry(
+      new T.CatmullRomCurve3([
+        V(5.6, y - 0.006, 0.75),
+        V(5.6, y + 0.072, 0.75),
+        V(5.6, y + 0.14, 0.776),
+        V(5.6, y + 0.161, 0.84),
+        V(5.6, y + 0.135, 1.008),
+        ...Array.from({ length: 15 }, (_, i) =>
+          V(5.6 + 0.044 * Math.sin(i * 0.65), y + 0.044 + 0.044 * Math.cos(i * 0.65), 1.012 + i * 0.005)
+        ),
+      ]),
+      54,
+      0.018,
+      8
+    ),
+    linen,
+    0.82
+  )
+  // Match the authored ladder pitch. The top tread ends half a tread short.
+  for (const [lo, hi] of [
+    [-6.15, ORL],
+    [ORL, LGD],
+    [LGD, MGD],
+    [MGD, J.decks.UGD],
+    [J.decks.UGD, J.decks.QD],
+  ]) {
+    for (const forward of [false, true]) {
+      if (forward && hi === J.decks.QD) continue
+      const [a, b, w] = forward ? J.hatches.fwd : J.hatches.aft
+      const direction = forward ? -1 : 1,
+        x = forward ? a + 0.05 : b - 0.05
+      const top = deckY(x, hi),
+        base = lo === -6.15 ? lo : deckY(forward ? b - 0.15 : a + 0.15, lo)
+      const n = Math.max(7, Math.floor((top - base) / 0.25)),
+        run = (b - a - 0.2) / n
+      const depth = run - 0.12 + 0.068
+      // Close the daylight slit below the lip down to the last authored step.
+      const width = 2 * w - 0.35
+      const landing = (offset, y, z, d, h, span) => {
+        const g = new T.BoxGeometry(d, h, span).translate(x + direction * offset, y, z)
+        g.userData.landing = true
+        add('wood', g, oak, 0.61, 0.22)
+      }
+      landing(0.063 - depth / 2, top - 0.042, 0, depth, 0.082, width)
+      const rise = (top - base) / n
+      landing(0.077 - depth, top - (rise + 0.07) / 2, 0, 0.036, rise - 0.07, width)
+      for (const side of [-1, 1])
+        landing(0.063 - depth / 2, top - rise / 2, side * (w - 0.0875), depth, rise, 0.175)
     }
   }
   stats.shot = garlands(body, M, deckY, add, J)

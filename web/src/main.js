@@ -205,14 +205,48 @@ async function boot() {
     .mul(0.82)
     .add(0.18)
     .mul(mix(1, ambientVisibility.mul(0.38).add(0.62), smoothstep(9, 2, abs(z))))
-  const bl = bloom(col, squall ? 0.21 : 0.128, 0.37, squall ? 1.65 : 2.1),
+  // An isolated HDR sample from a glossy fitting can light up a whole
+  // bench for one frame. Limit energy entering the blur, leaving the
+  // directly viewed flame, sun and exterior pass untouched.
+  const peak = col.r.max(col.g).max(col.b)
+  const spill = vec4(col.rgb.div(peak.div(8).max(1).mul(W.inboard).add(W.inboard.oneMinus())), col.a)
+  // Suppress single-sample flashes on dark interior seams. Test only
+  // bright fragments and leave features supported by a neighbour intact.
+  // Explicit LOD keeps the texture reads valid inside divergent flow.
+  const filtered =
+    profile.temporal || profile.reflect
+      ? col
+      : Fn(() => {
+          const color = col.toVar()
+          const pixel = screenUV.fwidth().toVar()
+          If(W.inboard.greaterThan(0).and(peak.greaterThan(0.045)), () => {
+            const support = float(0).toVar()
+            for (const [dx, dy] of [
+              [1, 0],
+              [-1, 0],
+              [0, 1],
+              [0, -1],
+            ]) {
+              const adjacent = col
+                .sample(screenUV.add(pixel.mul(vec2(dx, dy))))
+                .level(0)
+                .rgb.toVar()
+              support.assign(support.max(adjacent.r.max(adjacent.g).max(adjacent.b)))
+            }
+            const limit = support.mul(3).add(0.018)
+            const weight = W.inboard.mul(smoothstep(0.09, 0.025, support))
+            color.rgb.mulAssign(mix(1, limit.div(peak).min(1), weight))
+          })
+          return color
+        })()
+  const bl = bloom(spill, squall ? 0.21 : 0.128, 0.37, squall ? 1.65 : 2.1),
     vg = smoothstep(1.05, 0.35, length(screenUV.sub(0.5).mul(vec3(1.15, 1, 1).xy)))
       .mul(0.28)
       .add(0.72)
   post.outputColorTransform = false
   const gr = saturation(
     renderOutput(
-      col
+      filtered
         .mul(shade)
         .add(bl.mul(amber.mul(-0.73).add(1)))
         .mul(vg)
@@ -708,10 +742,7 @@ async function boot() {
   const size = () => {
     meter.fit()
     camera.aspect = innerWidth / Math.max(innerHeight, 1)
-    const pn =
-      innerWidth > 900 && !fp.on && !$('#ui').hidden && document.querySelector('.panel:not([hidden])')
-    if (pn) camera.setViewOffset(innerWidth, innerHeight, 174, 0, innerWidth, innerHeight)
-    else camera.clearViewOffset()
+    // Panels overlay the full canvas. Keep its optical centre fixed.
     camera.updateProjectionMatrix()
   }
   app.size = size
@@ -1252,7 +1283,7 @@ async function boot() {
       ui.say('Water on the gun deck · Crew closing gunports')
     }
     extraCanvas(sim.studding === true)
-    ship.lightwork.step(run, ship.root)
+    ship.lightwork.step(run, ship.root, fp.on ? walker : null)
     if (run && sim.ports >= 0.98)
       for (const g of ship.guns)
         if (g.queued) {
@@ -1731,7 +1762,7 @@ async function boot() {
     // There are no sea-facing ports below the lower battery. Omit
     // the displaced surface there, even when a crest passes eye height.
     if (!plate.active) ocean.visible = !(fp.on && deepD && !app.cutOn)
-    W.inboard.value = interior && Math.abs(localEye.z) < 7.76 ? 1 : 0
+    W.inboard.value = interior ? 1 - THREE.MathUtils.smoothstep(Math.abs(localEye.z), 7.4, 8.2) : 0
     // Reduce radial tessellation for aerial views. The horizon and the
     // fine normal bands are retained. Hysteresis avoids threshold chatter.
     const aerial = !fp.on && camera.position.y > (ocean.level === 1 ? 76 : 94)

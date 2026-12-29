@@ -160,8 +160,14 @@ for (const d in decks) {
       for (const b of [a - 1, a + 1, a - size, a + size])
         if (parent[b] === -1 && Math.abs(grid[a] - grid[b]) < 0.32) {
           const [u, v] = pos(b)
-          if ([0.21, 0.49, 0.78].some((t) => W.stable(x + (u - x) * t, grid[a], z + (v - z) * t) === null))
-            continue
+          // A free endpoint can still require climbing a chair at mid-step.
+          // Explore with the same four substeps as the replay below.
+          Object.assign(W.p, { x, y: grid[a], z })
+          W.air = false
+          W.vx = (u - x) * 8
+          W.vz = (v - z) * 8
+          W.step(0.125, W.vx, W.vz, false)
+          if (W.p.x !== u || W.p.z !== v || W.p.y !== grid[b]) continue
           parent[b] = a
           queue.push(b)
         }

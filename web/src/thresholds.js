@@ -58,3 +58,27 @@ export function stampDoors(bits, block) {
     block(25.09, 6.2, z + side * 0.461, 0.433, 1.68, 0.04)
   }
 }
+
+// Interpretive access from the upper battery to the raised roundhouse soles.
+export const roundSteps = [
+  [24.32, 24.57, 6.19],
+  [24.57, 24.82, 6.39],
+  [24.82, 25.07, 6.59],
+  [25.07, 25.32, 6.77],
+  [25.32, 26.12, 6.95],
+]
+export function stampRoundhouses(bits, block) {
+  for (const z of [-3.15, 3.15]) {
+    for (let i = 916; i < 947; i++)
+      for (let k = 0; k < 256; k++) {
+        if (Math.abs((k + 0.5) / 16 - 8 - z) > 0.365) continue
+        for (let j = 207; j < (i < 940 ? 236 : 248); j++) {
+          const q = (j * 256 + k) * 1088 + i
+          bits[q >> 3] &= ~(1 << (q & 7))
+        }
+      }
+    for (const [a, b, h] of roundSteps) block((a + b) / 2, 6.05, z, (b - a) / 2, h - 6.05, 0.36)
+    for (const side of [-1, 1]) block(25.54, 6.19, z + side * 0.407, 0.438, 1.69, 0.05)
+    block(26.14, 6.8, z, 0.1, 1.9, 0.39)
+  }
+}

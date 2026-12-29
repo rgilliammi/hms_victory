@@ -268,7 +268,7 @@ export function interiorLight(
             )
           )
         const amber = vec3(1, 0.407, 0.128).mul(lamps)
-        const lampPower = mix(mix(0.077, 0.024, upper), 0.355, deep)
+        const lampPower = mix(mix(0.101, 0.041, upper), 0.355, deep)
           .mul(hold.mul(2.65).add(1))
           .mul(S.day.mul(-0.13).add(1))
         const direct = dot(n, flame).max(0)

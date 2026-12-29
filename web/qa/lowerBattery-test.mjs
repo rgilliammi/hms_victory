@@ -50,7 +50,20 @@ function add(type, geo) {
   geo.computeBoundingBox()
   added.push({ type, geo })
 }
-const stats = lowerBattery({ body, M, J, deckY, add })
+const board = new T.BoxGeometry(0.14, 1, 10).translate(23.4, 1.8, 0)
+M.wood = new T.MeshBasicMaterial()
+const node = { Static_inside: { children: [{ material: M.wood, geometry: board }] } }
+const stats = lowerBattery({ body, node, M, J, deckY, add })
+test('each cable has a framed opening at the manger', () => {
+  assert(board.index.count > 36)
+  assert.equal(
+    added.filter(
+      ({ type, geo }) =>
+        type === 'wood' && Math.abs(geo.boundingBox.getCenter(new T.Vector3()).x - 23.4) < 0.001
+    ).length,
+    8
+  )
+})
 
 test('the two cables clear the main coaming without moving the tiers', () => {
   assert.equal(stats.cables, 2)
@@ -136,15 +149,36 @@ test('both companionways keep space for the walker in either direction', () => {
           const done = stairs.step(tr, 1 / 60, lateral)
           for (const { geo } of added) {
             const box = geo.boundingBox
+            // A landing tread may touch the feet, never the torso or head.
+            const landing = geo.userData.landing
+            if (landing && box.max.y <= w.p.y + 0.32) continue
             if (box.max.y < w.p.y || box.min.y > w.p.y + w.eye) continue
             const dx = Math.max(0, box.min.x - w.p.x, w.p.x - box.max.x)
             const dz = Math.max(0, box.min.z - w.p.z, w.p.z - box.max.z)
-            assert(Math.hypot(dx, dz) > 0.29, 'handhold crowds transit at ' + w.p.x)
+            assert(
+              Math.hypot(dx, dz) > (landing ? 0.166 : 0.29),
+              'fitting crowds transit at ' + JSON.stringify(w.p) + JSON.stringify(box)
+            )
           }
           if (done) break
         } while (tr.u < 1)
         assert.equal(w.p.x, to.x)
       }
     }
+  }
+})
+
+test('each of nine lips closes both cheeks and meets its last riser', () => {
+  const lands = added.filter(({ geo }) => geo.userData.landing).map(({ geo }) => geo.boundingBox)
+  assert.equal(lands.length, 36)
+  const lips = lands.filter((b) => b.max.z - b.min.z > 1 && b.max.y - b.min.y < 0.09)
+  assert.equal(lips.length, 9)
+  for (const lip of lips) {
+    const touching = lands.filter((b) => b !== lip && lip.intersectsBox(b))
+    assert.equal(touching.length, 3)
+    const riser = touching.find((b) => b.max.z - b.min.z > 1)
+    assert(riser && lip.max.y - riser.min.y >= 0.2)
+    for (const sign of [-1, 1])
+      assert(touching.some((b) => sign * (b.min.z + b.max.z) > 1.3 && b.min.y <= riser.min.y + 0.001))
   }
 })

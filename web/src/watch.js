@@ -171,9 +171,9 @@ export function refurnish(node, M) {
   }
   return audit
 }
-export function inspectFit(body, node, M, mask, deckY) {
-  const shop = workshop(),
-    report = { muskets: 0, onions: 0, frames: 0 }
+export function inspectFit(body, node, M, mask, deckY, moving = []) {
+  let shop = workshop()
+  const report = { muskets: 0, onions: 0, frames: 0 }
   const part = (g, c, t = 'metal', sky = 0.148) =>
     shop.part(t, g, c, t === 'metal' ? 0.32 : 0.59, t === 'metal' ? 0.63 : 0, sky)
   const box = (x, y, z, w, h, d, c, t = 'wood') => shop.box(x, y, z, w, h, d, c, 0.003, t, 0.164)
@@ -304,6 +304,9 @@ export function inspectFit(body, node, M, mask, deckY) {
       if (!group.length) continue
       const bottom = Math.min(...group.map((b) => b.mid[1])),
         top = deckY(x, 5.1, z)
+      box(x, top, z, 0.075, 0.079, 0.075, walnut)
+      const fixed = shop
+      shop = workshop()
       line(
         [
           [x, bottom - 0.042 * (1 + Math.sin(x * 9 + z)), z],
@@ -313,7 +316,6 @@ export function inspectFit(body, node, M, mask, deckY) {
         oak,
         'cloth'
       )
-      box(x, top, z, 0.075, 0.079, 0.075, walnut)
       // Bind the neck below the beam, with the short end returning into the hitch.
       line(
         [
@@ -374,6 +376,16 @@ export function inspectFit(body, node, M, mask, deckY) {
           )
         report.onions++
       }
+      const hook = new T.Group()
+      hook.position.set(x, top, z)
+      for (const [key, g] of shop.finish()) {
+        const mesh = new T.Mesh(g.translate(-x, -top, -z), M[key])
+        mesh.castShadow = mesh.receiveShadow = true
+        hook.add(mesh)
+      }
+      body.add(hook)
+      moving.push({ x, y: bottom, z, hook })
+      shop = fixed
     }
   // Canvas and chart are mounted just behind the original gilded mouldings.
   const artMap = new T.TextureLoader().load(art)

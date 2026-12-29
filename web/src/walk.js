@@ -1,7 +1,8 @@
+import { piles } from './caskStations.js'
 import { pillarStations } from './pillarStations.js'
 import { bittStations, standardProfile } from './bittStations.js'
 import { deskCentre } from './cockpitDesk.js'
-import { stampDoors } from './thresholds.js'
+import { stampDoors, stampRoundhouses } from './thresholds.js'
 import { stampGalley } from './pantry.js'
 import { stampBeds } from './capstanBeds.js'
 // Hull and fitted-out mesh are baked on 1/16 m centres. Moving guns stay in local coordinates.
@@ -19,8 +20,8 @@ export const capstanReach = 1.72
 // 1.68 m stature less 0.11 m from crown to eyes.
 export const eyeHeight = 1.57
 export class Walker {
-  constructor(bits, upper, fitted = true) {
-    stampFittings(bits, fitted)
+  constructor(bits, upper, fitted = true, roundhouses = true) {
+    stampFittings(bits, fitted, roundhouses)
     this.g = bits
     this.upper = upper
     this.p = { x: 0, y: 0, z: 0 }
@@ -220,7 +221,11 @@ export class Walker {
     const k = 1 - Math.exp(-dt * (this.air ? 3 : 14))
     this.vx += (wx - this.vx) * k
     this.vz += (wz - this.vz) * k
-    if (jump && !this.air) {
+    // Releasing crouch under a berth must still allow backing out. Keep the
+    // requested stance separate so standing resumes as soon as there is room.
+    const low = this.crouch || this.roof(p.x, p.y, p.z) < 1.34
+    const height = low ? 0.96 : 1.34
+    if (jump && !this.air && !low) {
       this.air = true
       this.vy = 2.86
       this.startY = p.y
@@ -230,8 +235,14 @@ export class Walker {
       const x = p.x + dx,
         z = p.z + dz
       const f = this.air ? this.floor(x, p.y, z, 0.09, 0.84) : this.floor(x, p.y, z)
-      if (f === null || !this.free(x, this.air ? Math.max(p.y, f) : f, z)) return false
+      if (f === null || !this.free(x, this.air ? Math.max(p.y, f) : f, z, height)) return false
       if (!this.air) {
+        // A rounded cask can raise the outer ring on successive probes while
+        // the centre still hangs over the deck. Accept only reversible steps.
+        if (f !== p.y) {
+          if (this.floor(p.x, f, p.z) !== p.y || this.floor(x, f, z) !== f) return false
+          if (f > p.y && f < -2.4 && f > -5.75) return false
+        }
         this.eye += p.y - f
         p.y = f
       }
@@ -290,7 +301,7 @@ export function fittings(level, rail, bucket) {
     }
   }
 }
-function stampFittings(bits, fitted) {
+function stampFittings(bits, fitted, roundhouses) {
   const deck = (x, h, z) => {
     const f = Math.min(1, Math.max(0, (h + 2) / 3.2))
     return (
@@ -308,6 +319,17 @@ function stampFittings(bits, fitted) {
         }
   }
   if (fitted) {
+    for (const pile of piles) {
+      const half = (pile.count - 1) * 0.27
+      const x = pile.x + pile.start + half,
+        z = pile.z - (pile.length < 0.7 ? 0.06 : 0)
+      block(x, deck(x, pile.level, z) - 0.06, z, half + 0.255, 1.08, pile.length / 2)
+    }
+    if (roundhouses) {
+      stampRoundhouses(bits, block)
+      block(22.5, 5.84, 0.85, 0.11, 1.84, 0.11)
+      block(22.81, 5.84, 0, 0.86, 0.6, 0.575)
+    }
     stampDoors(bits, block)
     stampGalley(bits, block, deck)
   }

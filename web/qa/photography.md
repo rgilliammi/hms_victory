@@ -2,6 +2,8 @@
 
 Work on one fitted space at a time. Start at the middle deck port gun P09 and follow the breeching from one ringbolt to the other. Check the iron loop, the run of the rope, wheel contact and overhead clearance together. A good isolated gun can still fail that test.
 
+For multi-command QA reviews, set `$env:VICTORY_REVIEW_SET = [guid]::NewGuid().ToString()` once before the first capture. Keep the ID through gallery assembly, then run `Remove-Item Env:VICTORY_REVIEW_SET`. Use a fresh ID for the next review and keep permanent portfolio masters separate.
+
 ## Rebuild the galleries
 
 From web, set $root to an existing private scratch parent outside the checkout and $blender to the Blender executable. Use a new child for each invocation. The commands below list the plates, check the gunroom at reduced resolution, render all 13 chapters at 3840 × 2160 and render the 13 sailing views at 5760 × 3240.

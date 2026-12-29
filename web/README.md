@@ -197,6 +197,8 @@ The underway harness selects its studies with `?qa=` switches on the development
 
 ## Capture storage
 
-Give the underway and browser survey scripts a fresh folder under one existing scratch parent outside Git. Each run creates a zero-byte marker named `.victory-capture`. The writer counts files directly in marked sibling folders at startup and adds each new write. Run captures sequentially. The default shared limit is 512 MiB with 1 GiB of free space reserved. Review the old runs if the writer stops, including partial runs. It never deletes earlier captures.
+Use one dedicated scratch parent outside Git across reviews. Each command writes to a fresh sibling directory. Run commands sequentially. Set `VICTORY_REVIEW_SET` to a unique ID for the whole review, including before, after, map and gallery runs. For example, in PowerShell use `$env:VICTORY_REVIEW_SET = [guid]::NewGuid().ToString()` before starting and `Remove-Item Env:VICTORY_REVIEW_SET` when finished. Without the variable each capture process creates its own set.
 
-For a deliberately larger study set `VICTORY_CAPTURE_MIB` for that command. Older unmarked runs, nested folders and external video encoders are outside the budget. Remove disposable source frames after checking the final movie.
+The writer checks retention before opening a run and on process exit. It keeps the two newest sets per parent, expiring a set 14 days after its first run even if fewer than two remain. To remove expired sets between runs, use `node ../scripts/review-retention.mjs <parent>`. The checks use the writer's recorded time, paths and SHA-256 file hashes. A changed, extra, missing or linked file protects the whole set. Empty legacy markers and unmarked folders stay untouched. Keep permanent outputs and original assets separate. Use the writer for encoded movies as well. External files in a managed folder prevent automatic removal.
+
+The shared limit is 512 MiB with 1 GiB of free space reserved. For a deliberately larger study set `VICTORY_CAPTURE_MIB` for that command. The limit includes flat files in older marked folders even when they are protected from automatic cleanup.

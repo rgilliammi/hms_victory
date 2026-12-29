@@ -324,6 +324,17 @@ export function trophies(node, M, shop, stats) {
   if (beads.length !== 92 || relief.length !== 27) throw Error('Check stern geometry after changes')
   const old = new Set([...beads, ...relief])
   replaceParts(g, all, (b) => old.has(b))
+  // The separate iron shot under the old guns otherwise hangs in free space.
+  let shot = 0
+  for (const mesh of exterior) {
+    if (mesh.material !== M.metal) continue
+    const balls = components(mesh.geometry, (_r, _g, _b, i) => {
+      const p = mesh.geometry.attributes.position
+      return p.getX(i) < -32.7 && p.getY(i) > 12.55 && p.getY(i) < 12.95 && Math.abs(p.getZ(i)) < 2.1
+    }).filter((b) => b.size.every((v) => Math.abs(v - 0.17) < 0.016) && Math.abs(b.mid[2]) > 1.3)
+    replaceParts(mesh.geometry, balls, () => true)
+    shot += balls.length
+  }
   const obsidian = [0.019, 0.018, 0.018],
     gold = [0.59, 0.323, 0.067],
     ochre = [0.612, 0.346, 0.179],
@@ -360,7 +371,7 @@ export function trophies(node, M, shop, stats) {
         .add(
           vec(
             0.038 * v - 0.033,
-            0.113 - v * (0.041 + 0.127 * (1 - Math.sqrt(Math.max(0, 1 - (2 * u - 1) ** 2)))),
+            0.113 - v * (0.057 + 0.107 * (1 - Math.sqrt(Math.max(0, 1 - (2 * u - 1) ** 2)))),
             0
           )
         )
@@ -380,8 +391,8 @@ export function trophies(node, M, shop, stats) {
   // The middle feather projects ahead of the outside pair. A keel, ribs
   // and curved return edge carry specular light even under a grazing sky.
   for (const side of [-1, 1, 0]) {
-    const scale = side ? 0.81 : 1,
-      angle = side * 0.618
+    const scale = side ? 0.84 : 1.05,
+      angle = side * 0.52
     const d = vec(-0.194, 0.981, 0)
     const up = d
       .clone()
@@ -456,6 +467,22 @@ export function trophies(node, M, shop, stats) {
     ],
     ivory
   )
+  // Bound feather stems projecting below the coronet.
+  for (const i of [-1, 0, 1]) {
+    const root = centre.clone().add(vec(-0.115, -0.128, i * 0.074))
+    turned(
+      root,
+      root.clone().add(vec(0.022, -0.158 + 0.034 * Math.abs(i), -i * 0.031)),
+      [
+        [0, 0.044],
+        [0.7, 0.032],
+        [1, 0.014],
+        [1, 0],
+      ],
+      ivory,
+      false
+    )
+  }
   for (let i = -5; i <= 5; i++) {
     const a = i * 0.258
     bead(centre.clone().add(vec(-0.168 * Math.cos(a), -0.029, 0.25 * Math.sin(a))), 0.017, ivory)
@@ -467,21 +494,21 @@ export function trophies(node, M, shop, stats) {
     const place = (z, h, depth) => vec(-32.967 - 0.206 * (h - 12.72) + 0.004 * z * z - depth, h, s * z)
     for (const [index, bands] of [
       [0, [ivory, red, ivory]],
-      [1, [red, gold, red]],
+      [1, [red, red, red]],
       [2, [blue, ivory, red, ivory, blue]],
     ]) {
       const outer = index === 0,
         inner = index === 1
       const fabric = (u, v) => {
-        const t = index * 1.86 + 11 * u + v * 2
+        const t = index * 1.86 + 14 * u + v * 2.8
         const z =
-          (outer ? 1.895 : inner ? 0.161 : 1.325) +
-          u * (outer ? 0.792 : inner ? 1.031 : 0.73) +
+          (outer ? 1.69 : inner ? 0.159 : 0.87) +
+          u * (outer ? 0.83 : inner ? 1.1 : 0.96) +
           0.066 * Math.sin(4.2 * v + u * 2)
-        const fall = (outer ? 0.347 : inner ? 0.345 : 0.49) * (1 - 0.34 * u)
+        const fall = (outer ? 0.41 : inner ? 0.435 : 0.51) * (1 - 0.24 * u)
         const y =
-          (outer ? 13.243 : inner ? 13.168 : 13.41) +
-          u * (outer ? -0.162 : inner ? 0.328 : 0.31) -
+          (outer ? 13.43 : inner ? 13.24 : 13.31) +
+          u * (outer ? -0.23 : inner ? 0.257 : 0.384) -
           v * fall +
           0.057 * Math.cos(t) +
           0.046 * Math.cos(6 * v + 7 * u)
@@ -494,6 +521,17 @@ export function trophies(node, M, shop, stats) {
             0.08 * Math.sin(v * Math.PI)
         )
       }
+      if (inner) {
+        // Raised gilt edging follows the folds of the red centre pennant.
+        for (const v of [0.09, 0.91])
+          wire(
+            series(34, (u) => fabric(0.08 + u * 0.84, v).add(vec(-0.008, 0, 0))),
+            0.007,
+            gold,
+            true,
+            35
+          )
+      }
       bands.forEach((c, k) => {
         const geo = new T.PlaneGeometry(1, 1, 32, 7)
         for (let i = 0; i < 264; i++)
@@ -502,8 +540,30 @@ export function trophies(node, M, shop, stats) {
             ...fabric((i % 33) / 32, (k + Math.floor(i / 33) / 7) / bands.length)
           )
         geo.computeVertexNormals()
-        add(geo, c)
+        // Cut the cross into the same folded grid. Paint shares the exact
+        // crease vertices, so there is no extra surface to flicker at range.
+        const groups = new Map()
+        for (let f = 0; f < geo.index.count; f += 3) {
+          const column = Math.min(...[0, 1, 2].map((j) => geo.index.getX(f + j) % 33))
+          const distance = Math.abs(column - 16.5)
+          const paint = inner ? c : distance < 3 ? red : !outer && distance < 5 && c !== red ? ivory : c
+          if (!groups.has(paint)) groups.set(paint, [])
+          for (let j = 0; j < 3; j++) groups.get(paint).push(geo.index.getX(f + j))
+        }
+        for (const [paint, faces] of groups) add(geo.clone().setIndex(faces), paint)
       })
+      if (inner)
+        for (const u of [0.32, 0.52, 0.72]) {
+          wire(
+            series(24, (t) =>
+              fabric(u + 0.052 * Math.cos(t * tau), 0.5 + 0.17 * Math.sin(t * tau)).add(vec(-0.009, 0, 0))
+            ),
+            0.009,
+            gold,
+            true,
+            24
+          )
+        }
       for (const j of [0, 1])
         wire(
           series(32, (u) => fabric(u, j)),
@@ -513,8 +573,8 @@ export function trophies(node, M, shop, stats) {
           34
         )
     }
-    const A = place(1.42, 12.91, 0.207),
-      B = place(2.274, 12.886, 0.269)
+    const A = place(1.21, 13.084, 0.304),
+      B = place(2.153, 12.954, 0.309)
     turned(
       A,
       B,
@@ -547,21 +607,38 @@ export function trophies(node, M, shop, stats) {
         ],
         brass
       )
-    const head = place(1.785, 13.01, 0.39)
-    add(new T.TorusGeometry(0.032, 0.008, 8, 19).rotateY(Math.PI / 2).translate(...head), ivory)
-    wire([head, head.clone().add(vec(0, -0.16, 0))], 0.009, ivory)
-    wire([head.clone().add(vec(0, -0.046, -0.057)), head.clone().add(vec(0, -0.046, 0.057))], 0.009, ivory)
-    wire(
+    // Smaller gilded astragals and a second splayed barrel behind the colours.
+    const breech = place(0.41, 13.13, 0.214),
+      muzzle = place(1.42, 13.725, 0.185)
+    turned(
+      breech,
+      muzzle,
       [
-        head.clone().add(vec(0, -0.106, -0.075)),
-        head.clone().add(vec(0, -0.16, 0)),
-        head.clone().add(vec(0, -0.106, 0.075)),
+        [0, 0],
+        [0.12, 0.103],
+        [0.54, 0.086],
+        [0.87, 0.073],
+        [0.92, 0.096],
+        [1, 0.091],
+        [1, 0.05],
+        [0.94, 0],
       ],
-      0.011,
-      ivory
+      obsidian
     )
+    for (const t of [0.44, 0.78, 0.93])
+      turned(
+        breech,
+        muzzle,
+        [
+          [t - 0.012, 0.07],
+          [t, 0.101],
+          [t + 0.021, 0.101],
+          [t + 0.03, 0.066],
+        ],
+        gold
+      )
   }
-  stats.trophies = { plumes: 3, scallops: 46 }
+  stats.trophies = { plumes: 3, scallops: 46, shot }
 }
 
 // The exported planking has one face. Grow its exact underside down to the

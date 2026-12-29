@@ -5,13 +5,15 @@ import { NodeIO } from '@gltf-transform/core'
 import { KHRDracoMeshCompression } from '@gltf-transform/extensions'
 import draco from 'draco3dgltf'
 import * as T from 'three'
+import { layCable } from '../src/joinery.js'
+import { lowerBattery } from '../src/lowerBattery.js'
 import { workshop } from '../src/battery.js'
 import { lining } from '../src/broadside.js'
 import { components } from '../src/components.js'
 import { deckY } from '../src/deckLevel.js'
 import { framing, hangingKnee } from '../src/framing.js'
 import { gunGear } from '../src/gunGear.js'
-import { orlopSide } from '../src/orlopSide.js'
+import { orlopSide, seatKneeFeet } from '../src/orlopSide.js'
 
 const J = JSON.parse(readFileSync(new URL('../public/ship/ship.json', import.meta.url)))
 const box = (g) => new T.Box3().setFromBufferAttribute(g.attributes.position)
@@ -47,7 +49,7 @@ async function structure() {
   const tables = components(paint('Static_inside', 'W_deck').geometry).filter((b) =>
     b.size.every((v, i) => Math.abs(v - [0.62, 0.04, 2][i]) < 0.002)
   )
-  return { node, tables, liningAt: lining(node, { paint: 'paint' }) }
+  return { node, tables, paint, liningAt: lining(node, { paint: 'paint' }) }
 }
 
 test('orlop lining follows both hull sides and stays inside the shell', async () => {
@@ -188,4 +190,112 @@ test('the deckhead fits the export, clears the hatches and leaves room for the g
       return gear.part(type, g, c, r, metal, sky)
     },
   })
+})
+
+test('forward, bread room and adjacent cockpit knees finish behind the orlop lining', async () => {
+  const { paint, liningAt } = await structure()
+  const g = paint('Static_inside', 'W_wood').geometry,
+    p = g.attributes.position
+  // Check the forward stores independently of the aft repair. A similar
+  // silhouette is not enough evidence to move already seated timbers.
+  const forward = components(
+    g,
+    (r, _, blue, i) =>
+      Math.abs(r - 0.49) < 0.003 &&
+      Math.abs(blue - 0.245) < 0.003 &&
+      p.getX(i) > 15 &&
+      p.getY(i) > -1 &&
+      p.getY(i) < 2
+  ).filter((b) => Math.abs(b.size[0] - 0.18) < 0.004 && Math.abs(b.size[1] - 1.01) < 0.004)
+  assert.equal(forward.length, 12)
+  for (const b of forward) {
+    const side = Math.sign(b.mid[2])
+    const feet = []
+    for (const f of b.faces)
+      for (let j = 0; j < 3; j++) {
+        const v = new T.Vector3().fromBufferAttribute(p, g.index.getX(f + j))
+        if (v.y < b.lo[1] + 0.002) feet.push(v)
+      }
+    feet.sort((a, b) => a.x - b.x)
+    assert(feet.at(-1).x - feet[0].x > 0.175)
+    for (let i = 0; i <= 20; i++) {
+      const { x, y, z } = feet[0].clone().lerp(feet.at(-1), i / 20)
+      const wall = liningAt(x, y, side)
+      assert(wall > 0 && side * z - wall >= 0.01, 'Exposed forward knee at ' + [x, y, z])
+    }
+  }
+  const feet = seatKneeFeet(g, liningAt)
+  assert.equal(feet, 8)
+  for (const side of [-1, 1])
+    for (const [cx, cy] of [
+      [-19.77, 0.185],
+      [-21.48, 0.324],
+      [-23.1865, 0.473],
+      [-24.893, 0.63],
+    ]) {
+      const cheeks = new Set()
+      const points = []
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i),
+          y = p.getY(i),
+          z = p.getZ(i)
+        if (side * z < 1 || Math.abs(x - cx) > 0.098 || Math.abs(y - cy) > 0.002) continue
+        cheeks.add(Math.sign(x - cx))
+        points.push(new T.Vector3(x, y, z))
+        assert(side * z >= liningAt(x, y, side), String([x, y, z]))
+      }
+      assert.equal(cheeks.size, 2)
+      // An endpoint test misses a triangular tip between two seated corners.
+      points.sort((a, b) => a.x - b.x)
+      for (let j = 0; j <= 20; j++) {
+        const { x, y, z } = points[0].clone().lerp(points.at(-1), j / 20)
+        const wall = liningAt(x, y, side)
+        assert(wall > 0 && side * z - wall >= 0.01, 'Exposed knee edge at ' + [x, y, z])
+      }
+    }
+})
+
+test('both full cable sections pass through the exported manger without touching oak', async () => {
+  const { paint } = await structure()
+  const wood = paint('Static_inside', 'W_wood')
+  const body = new T.Group(),
+    M = { wood: wood.material, cloth: new T.MeshBasicMaterial(), metal: new T.MeshBasicMaterial() }
+  const data = readFileSync(new URL('../public/ship/ropes.bin', import.meta.url))
+  layCable(new Float32Array(data.buffer, data.byteOffset, data.length / 4), body, M)
+  const surfaces = [wood.geometry]
+  const stats = lowerBattery({
+    body,
+    node: { Static_inside: { children: [wood] } },
+    M,
+    deckY,
+    J,
+    add: (_type, g) => surfaces.push(g),
+  })
+  assert.equal(stats.cables, 2)
+  let checked = 0
+  const tri = new T.Triangle()
+  for (const m of body.children) {
+    if (!m.userData.cableGrid) continue
+    const p = m.geometry.attributes.position
+    const swept = new T.Box3()
+    for (let i = 0; i < p.count; i++)
+      if (Math.abs(p.getX(i) - 23.4) < 0.155) swept.expandByPoint(new T.Vector3().fromBufferAttribute(p, i))
+    if (swept.isEmpty()) continue
+    checked++
+    swept.expandByScalar(0.015)
+    for (const g of surfaces) {
+      if (!box(g).intersectsBox(swept)) continue
+      const pos = g.attributes.position
+      for (let j = 0; j < (g.index?.count ?? pos.count); j += 3) {
+        tri.setFromAttributeAndIndices(
+          pos,
+          g.index?.getX(j) ?? j,
+          g.index?.getX(j + 1) ?? j + 1,
+          g.index?.getX(j + 2) ?? j + 2
+        )
+        assert(!swept.intersectsTriangle(tri), 'Blocked cable section ' + swept.min.toArray())
+      }
+    }
+  }
+  assert.equal(checked, 2)
 })

@@ -1,6 +1,6 @@
 # High-quality WebGPU frame pacing
 
-Follow-up to the [performance plan](performance-plan.md). Use the same deployed build throughout each series. Run from web with the existing capture root as $p, the LiveDesktop camera manifest and the LoadGrid data. Use fresh output names and run one browser workload at a time. The examples use PowerShell.
+Follow-up to the [performance plan](performance-plan.md). Use the same deployed build throughout each series. Run from web with the existing capture root as $p, the LiveDesktop camera manifest and the LoadGrid data. Use fresh output names and run one browser workload at a time. The examples use PowerShell. Set `$env:VICTORY_REVIEW_SET = [guid]::NewGuid().ToString()` once for the whole series so its inputs and reports expire together. Clear it with `Remove-Item Env:VICTORY_REVIEW_SET` when finished.
 
 ## What changed
 

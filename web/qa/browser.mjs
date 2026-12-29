@@ -199,6 +199,31 @@ try {
           assert.equal(await page.locator('#board button').count(), 14)
           if (mode === 'standard') {
             assert(await page.locator('#rescue').isHidden())
+            const fittings = await page.evaluate(() => {
+              const { yard, lightwork } = window.victory.ship
+              return {
+                shield: yard.stats.beakhead.shield,
+                lamps: lightwork.horn.length,
+                bundles: lightwork.moving.length,
+              }
+            })
+            assert(
+              fittings.shield > 4500 && fittings.lamps === 27 && fittings.bundles === 6,
+              JSON.stringify(fittings)
+            )
+            const centres = await page.evaluate(() => {
+              const centre = () => window.victory.camera.projectionMatrix.elements[8]
+              const samples = [centre()]
+              for (const tab of document.querySelectorAll('#tabs [aria-controls]')) {
+                tab.click()
+                samples.push(centre())
+                tab.click()
+                samples.push(centre())
+              }
+              document.querySelector('#tabs [aria-expanded=true]')?.click()
+              return samples
+            })
+            assert(centres.length > 3 && centres.every((x) => x === 0), 'Panel shifted the camera')
             await page.locator('[aria-controls="p-sails"]').click()
             await page.locator('#studding').check()
             await page.waitForFunction(
@@ -310,6 +335,31 @@ try {
             cabinFit: { frame: 3, telescope: 6, letters: 4, table: 3, cutlery: 50 },
           })
         }
+        // Exercise a complete round trip on each renderer's own loaded
+        // collision data, independently of the menu's camera teleports.
+        const traversed = await page.evaluate(() => {
+          const { stairs, walker } = window.aboard?.game ?? window.victory
+          const link = stairs.links.find((l) => l.a.deck === 'LGD' && l.b.deck === 'MGD')
+          if (!link) return false
+          const start = { ...walker.p },
+            eye = walker.eye
+          try {
+            for (const down of [false, true]) {
+              const from = down ? link.b : link.a,
+                to = down ? link.a : link.b
+              Object.assign(walker.p, from)
+              const trip = stairs.begin(walker.p, { link, down, to })
+              if (!trip) return false
+              for (let i = 0; i < 240 && !stairs.step(trip, 1 / 60, 0); i++) {}
+              if (Math.hypot(walker.p.x - to.x, walker.p.y - to.y, walker.p.z - to.z) > 0.001) return false
+            }
+            return true
+          } finally {
+            Object.assign(walker.p, start)
+            walker.eye = eye
+          }
+        })
+        assert(traversed, 'Gun deck stair return')
         const stayed = await page.evaluate(async () => {
           const w = (window.aboard?.game ?? window.victory).walker
           const start = { ...w.p }
