@@ -247,12 +247,11 @@ function loading(progress, stage) {
   st(progress, stage)
   return new Promise((resolve) => setTimeout(resolve, 0))
 }
-async function boot() {
+async function boot(check) {
   performance.mark('victory:boot')
   let renderer
   try {
-    if (!navigator.gpu || !(await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })))
-      throw Error('No WebGPU adapter available')
+    if (!(await check)) throw Error('No WebGPU adapter available')
     renderer = new THREE.WebGPURenderer({
       canvas: $('#view'),
       antialias: Boolean(profile.msaa),
@@ -1963,7 +1962,9 @@ async function boot() {
     ui.say('Course east, wind on the quarter')
   }
 }
-boot().catch((e) => {
-  console.error(e)
-  fail('The ship could not be loaded: ' + e.message)
-})
+export function launch(check) {
+  return boot(check).catch((e) => {
+    console.error(e)
+    fail('The ship could not be loaded: ' + e.message)
+  })
+}

@@ -679,6 +679,19 @@ try {
   const js = resources.filter(([name, , , , , size]) => name.endsWith('.js') && size > 100000)
   if (!js.length || js.some(([, , , encoded, , size]) => !(encoded > 0 && encoded < size)))
     errors.push('Preview JavaScript compression missing from cold trial')
+  if (!baseline) {
+    const timeline = new Map(result.stages)
+    const hulls = resources.filter(([name, , , bytes]) => name === 'ship.glb' && bytes > 0)
+    if (hulls.length !== (mode === 'aboard' ? 0 : 1)) errors.push('Unexpected desktop hull transfers')
+    if (mode !== 'aboard') {
+      if (!(timeline.get('victory:requestHull') <= timeline.get('victory:device')))
+        errors.push('Hull request postponed until after renderer setup')
+      const decoder = resources.find(([name]) => name === 'draco_decoder.wasm')
+      const fittings = resources.find(([name]) => name === 'ship.json')
+      if (!(decoder?.[1] <= fittings?.[1]))
+        errors.push('Hull decoder no longer requested with first ship inputs')
+    }
+  }
   if (mode === 'standard' && diagnostic && !baseline) {
     const pipelines = ['createRenderPipeline', 'createRenderPipelineAsync'].flatMap(
       (k) => result.startup?.[k]?.pipelines ?? []

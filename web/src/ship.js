@@ -2133,6 +2133,9 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   const load = (url, name) => surface(pool, url, name)
   const dl = new DRACOLoader()
   dl.setDecoderPath('draco/')
+  // Don't wait two more network round trips for the decoder after
+  // receiving the hull. Surface preload failure with the other inputs.
+  dl.preload()
   const gl = new GLTFLoader()
   gl.setDRACOLoader(dl)
   const [J, ropeB, gltf, oak, finish, stock, foldMap, maps, carvings, cast, noise] = await Promise.all([
@@ -2147,6 +2150,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
     chisel(),
     load(castURL),
     noiseSource,
+    dl.decoderPending,
   ]).finally(pool.close)
   performance.mark('victory:resources')
   await loading?.(35, 'Setting the spars')

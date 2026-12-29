@@ -96,6 +96,35 @@ try {
       '--disable-background-networking',
     ],
   })
+  // A browser can expose WebGPU without an adapter. The desktop
+  // preloader must respect that result, including a rejected probe.
+  if (modes.includes('standard')) {
+    const noGpu = await browser.newPage()
+    try {
+      let attempts = 0
+      noGpu.on('request', (r) => {
+        if (r.url() === origin + base + 'ship/ship.glb') attempts++
+      })
+      await noGpu.addInitScript(() => {
+        Object.defineProperty(navigator, 'gpu', {
+          value: {
+            requestAdapter: async () => {
+              throw Error('Adapter unavailable')
+            },
+          },
+        })
+      })
+      await noGpu.goto(origin + base + '?render=standard')
+      await noGpu.locator('.walkFallback').waitFor()
+      assert.equal(
+        await noGpu.locator('.walkFallback').getAttribute('href'),
+        origin + base + '?render=aboard'
+      )
+      assert.equal(attempts, 0, 'Unavailable GPU requested the desktop hull')
+    } finally {
+      await noGpu.close()
+    }
+  }
   for (const mode of modes) {
     assert(['model', 'aboard', 'standard', 'squall', 'cinema', 'temporal', 'reflection'].includes(mode))
     const portable = mode === 'aboard'
@@ -104,9 +133,11 @@ try {
       hasTouch: portable,
     })
     const errors = []
+    let hulls = 0
     if (!portable && mode !== 'model') await page.addInitScript(checkShaderLiterals)
     page.on('pageerror', (e) => errors.push(e.message))
     page.on('response', (r) => {
+      if (r.url() === origin + base + 'ship/ship.glb') hulls++
       if (r.status() >= 400) errors.push(r.status() + ' ' + r.url())
     })
     page.on('console', (msg) => {
@@ -451,6 +482,7 @@ try {
         await page.locator('#leavePhoto').click()
         await page.waitForFunction((t) => (window.aboard?.game.sim.t ?? window.victory.sim.t) > t, frozen)
       }
+      assert.equal(hulls, portable || mode === 'model' ? 0 : 1, 'Unexpected desktop hull transfers')
       assert.deepEqual(errors, [])
       console.log('Browser passed', mode)
     } catch (e) {
