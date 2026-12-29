@@ -26,7 +26,7 @@ test('the light screen clears the magazine passage and its lamp, with the uprigh
         min.y > -2.71 ||
         max.y < -3.21
     )
-    if (max.y - min.y > 2) uprights.push(b)
+    if (max.y - min.y > 2 && Math.abs(min.z) > 1) uprights.push(b)
   }
   assert.equal(uprights.length, 8)
   for (const { min, max } of uprights)
@@ -34,4 +34,27 @@ test('the light screen clears the magazine passage and its lamp, with the uprigh
       const center = 15.9 + i * 0.52
       assert(max.x < center - 0.21 || min.x > center + 0.21)
     }
+})
+
+test('all magazine seams have continuous backing and finish in a jamb', () => {
+  const boards = []
+  magazine((type, g) => {
+    g.computeBoundingBox()
+    boards.push({ type, b: g.boundingBox })
+  }, ship.lamps)
+  const laps = boards.filter(({ b }) => Math.abs(b.max.y - b.min.y - 0.018) < 0.001 && b.max.z - b.min.z > 1)
+  assert.equal(laps.length, 20)
+  for (const { b } of laps) {
+    assert(
+      boards.some(
+        ({ b: q }) =>
+          q.min.y < b.min.y &&
+          q.max.y > b.max.y &&
+          q.min.z < b.min.z &&
+          q.max.z > b.max.z &&
+          b.intersectsBox(q)
+      )
+    )
+    assert(boards.some(({ type, b: q }) => type === 'wood' && q.max.y - q.min.y > 3 && b.intersectsBox(q)))
+  }
 })

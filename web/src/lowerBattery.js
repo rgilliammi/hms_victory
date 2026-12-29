@@ -72,16 +72,47 @@ function dressCable(mesh, deckY, level, hatch, add, foundry, lining) {
   }
   const bore = path.getPointAt(a)
   if (Math.abs(bore.x - 23.4) < 0.002) {
-    const { y, z } = bore
+    // Include the slope through both faces, plus the surface of the laid strands.
+    const section = new T.Box3()
+    for (let i = 0; i < position.count; i++)
+      if (Math.abs(position.getX(i) - 23.4) < 0.16)
+        section.expandByPoint(new T.Vector3().fromBufferAttribute(position, i))
+    if (section.isEmpty()) throw Error('Missing manger section')
+    const { y, z } = section.getCenter(new T.Vector3())
+    const dy = Math.max(0.154, (section.max.y - section.min.y) / 2 + 0.035)
+    const dz = Math.max(0.154, (section.max.z - section.min.z) / 2 + 0.035)
     openTimber(lining, [
       [
-        [23.3, y - 0.157, z - 0.154],
-        [23.5, y + 0.157, z + 0.154],
+        [23.3, y - dy, z - dz],
+        [23.5, y + dy, z + dz],
       ],
     ])
     for (const s of [-1, 1]) {
-      add('wood', new T.BoxGeometry(0.2, 0.046, 0.4).translate(23.4, y + s * 0.177, z), oak, 0.58, 0.18)
-      add('wood', new T.BoxGeometry(0.2, 0.318, 0.046).translate(23.4, y, z + s * 0.177), oak, 0.58, 0.18)
+      add(
+        'wood',
+        new T.BoxGeometry(0.226, 0.052, 2 * dz + 0.104).translate(23.4, y + s * (dy + 0.026), z),
+        oak,
+        0.58,
+        0.18
+      )
+      add(
+        'wood',
+        new T.BoxGeometry(0.226, dy * 2, 0.052).translate(23.4, y, z + s * (dz + 0.026)),
+        oak,
+        0.58,
+        0.18
+      )
+      for (const sign of [-1, 1]) {
+        const pin = new T.CylinderGeometry(0.014, 0.014, 0.238, 10).rotateZ(Math.PI / 2)
+        add(
+          'metal',
+          pin.translate(23.4, y + s * (dy + 0.026), z + sign * (dz + 0.019)),
+          iron,
+          0.48,
+          0.1,
+          0.55
+        )
+      }
     }
   }
   const lip = deckY((hatch[0] + hatch[1]) / 2, level) + 0.2
@@ -427,7 +458,18 @@ export function lowerBattery({ body, node, M, deckY, add, J }) {
       const n = Math.max(7, Math.floor((top - base) / 0.25)),
         run = (b - a - 0.2) / n
       const depth = run - 0.12 + 0.068
-      timber(x - direction * (depth / 2 - 0.063), top - 0.042, 0, depth, 0.082, 2 * w - 0.35)
+      // Close the daylight slit below the lip down to the last authored step.
+      const width = 2 * w - 0.35
+      const landing = (offset, y, z, d, h, span) => {
+        const g = new T.BoxGeometry(d, h, span).translate(x + direction * offset, y, z)
+        g.userData.landing = true
+        add('wood', g, oak, 0.61, 0.22)
+      }
+      landing(0.063 - depth / 2, top - 0.042, 0, depth, 0.082, width)
+      const rise = (top - base) / n
+      landing(0.077 - depth, top - (rise + 0.07) / 2, 0, 0.036, rise - 0.07, width)
+      for (const side of [-1, 1])
+        landing(0.063 - depth / 2, top - rise / 2, side * (w - 0.0875), depth, rise, 0.175)
     }
   }
   stats.shot = garlands(body, M, deckY, add, J)

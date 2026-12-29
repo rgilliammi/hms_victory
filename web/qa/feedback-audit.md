@@ -4,7 +4,7 @@ This review covers the local viewer at f4f9149. The public Firefox shader fix is
 The latest geometry and lighting changes target desktop WebGPU. A portable startup or
 movement pass cannot establish visual parity with the separately baked WebGL assets.
 
-## What the checks establish
+## Baseline checks at f4f9149
 
 | Observation | Evidence and boundaries |
 | --- | --- |
@@ -58,3 +58,36 @@ the scene, not 18,000 unique positions.
 
 Each viewer had 414 attempts with less than 3 cm travel, excluded from departure scoring.
 Starting points with no supported standing pose are skipped before attempting a movement.
+
+## Seven follow-up checks against 10b2d9e
+
+Use the production desktop build with local Chrome. Give each run a fresh directory
+under the same external capture parent. From web, run the following commands, building
+the baseline before the first capture and the candidate before both subsequent captures.
+The capture harness must be identical for all three. The isolated run checks the candidate stern fittings.
+
+```sh
+node qa/walkthrough-review.mjs <baseline-dir>
+node qa/walkthrough-review.mjs <candidate-dir>
+node qa/walkthrough-review.mjs <isolated-dir> --isolate
+python -B qa/walkthrough_review.py <baseline-dir> <candidate-dir> <isolated-dir>
+```
+
+The comparison needs NumPy and Pillow. The motion tests use simulated 24 Hz steps.
+The records include world position, orientation, FOV and exposure. Confirm that
+camera poses match before comparing pixels. The optional dry pan pauses the ship.
+Use the isolated moving pan for measurements so ship roll matches.
+
+| Area | Regression check and remaining limits |
+| --- | --- |
+| Rigging | Compare the upper 260 rows to the same orbit without rope ribbons. Count pixels differing by more than 24 luma levels. Preserve visible lines. Check the whole orbit for breakup and shimmer as well. |
+| Sea flashes | Hide Sea during the same moving lower battery pan. Require a visible port response and flag large differences in the bottom 120 rows. Recheck these masks when the layout changes. No reliable baseline flash on this path. |
+| Manger | Test the exported wall and generated fittings against both swept cable sections plus 15 mm clearance. Also inspect the mess cords and their metal bushes. |
+| Stairs | Test nine full-width assemblies for contact at each cheek and riser and review from above. Other open ladder risers are intentional. |
+| Magazine | Check backing and jamb contact for every copper strip. Inspect the shelf ends from the entrance and from the passage inside the room. |
+| Stern | Six redundant iron balls must be removed. Inspect the two folded crosses, gun pairs, tied stems and moulding from aft and from the quarter. Reconstructed ornament is interpretive. |
+| Bread room | Sample 21 points across each of six knee feet, including both corners, with at least 10 mm behind the lining. Both recorded sides were clear at baseline. A different fragment forward would require separate localization. |
+
+The original comparison used Chrome WebGPU High on NVIDIA, 960 by 540 viewport,
+1132 by 637 drawing buffer, 14:00, 13 kn wind, 16% cloud. Rendered clips measure
+appearance only. No FPS claim or WebGL asset parity follows from these results.

@@ -2727,10 +2727,10 @@ export async function loadShip(noise, onProgress, renderer) {
   const ropeField = irradiance(maps.field, shp, strand)
   const visibility = ropeField.y.mul(0.68).add(0.32)
   rm.aoNode = mix(float(0.85), visibility.mul(0.077), ub)
-  rm.emissiveNode = vec3(0.17, 0.19, 0.21)
-    .mul(S.day)
-    .mul(coverage.oneMinus())
-    .mul(smoothstep(8, 15, shp.y))
+  // The ribbon expands to a pixel for stability. Cover only the MSAA
+  // samples owed to the real diameter, retaining one sample for fine lines.
+  rm.alphaToCoverage = true
+  rm.opacityNode = coverage.max(0.23).min(1)
   interiorLight(rm, {
     field: maps.field,
     apertures: maps.apertures,

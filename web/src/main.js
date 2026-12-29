@@ -1728,7 +1728,7 @@ async function boot() {
     // There are no sea-facing ports below the lower battery. Omit
     // the displaced surface there, even when a crest passes eye height.
     if (!plate.active) ocean.visible = !(fp.on && deepD && !app.cutOn)
-    W.inboard.value = interior && Math.abs(localEye.z) < 7.76 ? 1 : 0
+    W.inboard.value = interior ? 1 - THREE.MathUtils.smoothstep(Math.abs(localEye.z), 7.4, 8.2) : 0
     // Reduce radial tessellation for aerial views. The horizon and the
     // fine normal bands are retained. Hysteresis avoids threshold chatter.
     const aerial = !fp.on && camera.position.y > (ocean.level === 1 ? 76 : 94)

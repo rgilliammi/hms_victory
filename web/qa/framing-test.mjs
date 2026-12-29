@@ -5,6 +5,8 @@ import { NodeIO } from '@gltf-transform/core'
 import { KHRDracoMeshCompression } from '@gltf-transform/extensions'
 import draco from 'draco3dgltf'
 import * as T from 'three'
+import { layCable } from '../src/joinery.js'
+import { lowerBattery } from '../src/lowerBattery.js'
 import { workshop } from '../src/battery.js'
 import { lining } from '../src/broadside.js'
 import { components } from '../src/components.js'
@@ -203,14 +205,68 @@ test('both cheeks of every bread room knee finish behind the orlop lining', asyn
       [-24.893, 0.63],
     ]) {
       const cheeks = new Set()
+      const points = []
       for (let i = 0; i < p.count; i++) {
         const x = p.getX(i),
           y = p.getY(i),
           z = p.getZ(i)
         if (side * z < 1 || Math.abs(x - cx) > 0.092 || Math.abs(y - cy) > 0.002) continue
         cheeks.add(Math.sign(x - cx))
+        points.push(new T.Vector3(x, y, z))
         assert(side * z >= liningAt(x, y, side), String([x, y, z]))
       }
       assert.equal(cheeks.size, 2)
+      // An endpoint test misses a triangular tip between two seated corners.
+      points.sort((a, b) => a.x - b.x)
+      for (let j = 0; j <= 20; j++) {
+        const { x, y, z } = points[0].clone().lerp(points.at(-1), j / 20)
+        const wall = liningAt(x, y, side)
+        assert(wall > 0 && side * z - wall >= 0.01, 'Exposed knee edge at ' + [x, y, z])
+      }
     }
+})
+
+test('both full cable sections pass through the exported manger without touching oak', async () => {
+  const { paint } = await structure()
+  const wood = paint('Static_inside', 'W_wood')
+  const body = new T.Group(),
+    M = { wood: wood.material, cloth: new T.MeshBasicMaterial(), metal: new T.MeshBasicMaterial() }
+  const data = readFileSync(new URL('../public/ship/ropes.bin', import.meta.url))
+  layCable(new Float32Array(data.buffer, data.byteOffset, data.length / 4), body, M)
+  const surfaces = [wood.geometry]
+  const stats = lowerBattery({
+    body,
+    node: { Static_inside: { children: [wood] } },
+    M,
+    deckY,
+    J,
+    add: (_type, g) => surfaces.push(g),
+  })
+  assert.equal(stats.cables, 2)
+  let checked = 0
+  const tri = new T.Triangle()
+  for (const m of body.children) {
+    if (!m.userData.cableGrid) continue
+    const p = m.geometry.attributes.position
+    const swept = new T.Box3()
+    for (let i = 0; i < p.count; i++)
+      if (Math.abs(p.getX(i) - 23.4) < 0.155) swept.expandByPoint(new T.Vector3().fromBufferAttribute(p, i))
+    if (swept.isEmpty()) continue
+    checked++
+    swept.expandByScalar(0.015)
+    for (const g of surfaces) {
+      if (!box(g).intersectsBox(swept)) continue
+      const pos = g.attributes.position
+      for (let j = 0; j < (g.index?.count ?? pos.count); j += 3) {
+        tri.setFromAttributeAndIndices(
+          pos,
+          g.index?.getX(j) ?? j,
+          g.index?.getX(j + 1) ?? j + 1,
+          g.index?.getX(j + 2) ?? j + 2
+        )
+        assert(!swept.intersectsTriangle(tri), 'Blocked cable section ' + swept.min.toArray())
+      }
+    }
+  }
+  assert.equal(checked, 2)
 })

@@ -48,15 +48,21 @@ export function magazine(add, lamps) {
       board(17.404, -5.854 + i * 0.72, s * 1.333, 3.756, 0.057, 0.06, oak, 'wood')
       board(17.404, -5.76 + i * 0.72, s * 1.314, 3.756, 0.048, 0.038, oak, 'wood')
     }
+    // Pack the projecting shelf ends down to the copper sole.
+    for (const x of [15.55, 19.286]) board(x, -5.919, s * 1.715, 0.104, 0.162, 0.72, oak, 'wood')
     // Narrow lap joints follow the casing. Keep all seams on the room
     // side of the old bulkhead. Leave the doorway and racks untouched.
     for (const [x, face] of [
       [15.054, 1],
       [19.346, -1],
     ]) {
+      // Fold the copper against a full-height oak jamb. The plates below
+      // overlap along their long edges, including at oblique viewing angles.
+      board(x, -4.182, s * 0.575, 0.093, 3.636, 0.074, oak, 'wood')
+      board(x + face * 0.046, -4.182, s * 0.607, 0.012, 3.636, 0.033, aged, 'metal', 0)
       // Keep the plated face with its laps even when the hull lining is trimmed.
       for (let j = 0; j < 5; j++)
-        board(x - face * 0.014, -5.59 + j * 0.711, s * 1.128, 0.024, 0.71, 1.114, aged, 'metal', 0)
+        board(x - face * 0.014, -5.59 + j * 0.711, s * 1.128, 0.024, 0.711, 1.114, aged, 'metal', 0)
       for (let j = 0; j < 5; j++) {
         const y = -5.59 + 0.711 * j
         board(x, y, s * 1.128, 0.012, 0.018, 1.11, aged, 'metal', 0)

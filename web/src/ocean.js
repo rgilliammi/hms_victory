@@ -1176,7 +1176,7 @@ export function makeOcean() {
       .mul(
         min(
           Fs.mul(density)
-            .mul(sparkle)
+            .mul(mix(sparkle, float(1), W.inboard))
             .div(
               nv
                 .mul(4)
