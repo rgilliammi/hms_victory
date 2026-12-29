@@ -1,3 +1,4 @@
+import { BALLAST } from './hold.js'
 import * as T from 'three/webgpu'
 import { clearanceAt, fitBearer } from './trim.js'
 import { components } from './components.js'
@@ -300,7 +301,7 @@ export function stores(group, M, body, hold) {
       -6.142 - 0.128 * T.MathUtils.smoothstep(Math.abs(z), 0.28, 0.558) + 0.013 * Math.sin(5 * x + 6 * z)
     for (const i of unique) pos.setY(i, level(pos.getX(i), pos.getZ(i)))
     pos.needsUpdate = true
-    hold.add((group) => gravelBed(group, M, level))
+    hold.add((group) => gravelBed(group, M, level), BALLAST)
   }
   const levelsY = [-5.65, -4.63, -3.728]
   for (const [k, bin] of bins.entries()) {

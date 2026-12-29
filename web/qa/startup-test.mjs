@@ -9,7 +9,7 @@ import { components, replaceParts } from '../src/components.js'
 import { workshop } from '../src/battery.js'
 import { restoreField } from '../src/packedField.js'
 import { packField } from '../pack-fields.mjs'
-import { behindShell, canSeeHold, cargoHold } from '../src/hold.js'
+import { BALLAST, behindShell, canSeeHold, cargoHold, holdSight } from '../src/hold.js'
 import { weld, splitSurface } from '../src/sectorData.js'
 import { prepareSurfaces } from '../src/sectorJobs.js'
 import { shell } from '../src/broadside.js'
@@ -127,6 +127,71 @@ test('No sightline through a possible hold opening is culled', () => {
               const eye = new T.Vector3(x, y, z).lerp(new T.Vector3(i, 0.4, j), distance)
               assert(canSeeHold(eye, false), eye.toArray().join(','))
             }
+})
+
+test('Cargo can be seen along the full aperture of each hatch from either rendering convention', () => {
+  for (const coordinateSystem of [T.WebGLCoordinateSystem, T.WebGPUCoordinateSystem]) {
+    const cam = new T.PerspectiveCamera(34, 1.78, 0.05, 600)
+    cam.coordinateSystem = coordinateSystem
+    cam.updateProjectionMatrix()
+    const f = new T.Frustum(),
+      m = new T.Matrix4()
+    for (const [x, w, r] of [
+      [-8.25, 1.05, 0.9],
+      [5.6, 1.6, 1.2],
+      [13.9, 1, 0.9],
+    ])
+      for (const side of [-1, 1])
+        for (const edge of [-1, 1])
+          for (const y of [-2, 0, 2, 4.5, 7, 11, 44, 200]) {
+            // Through opposite corners of the hatch trunk at y=5.45
+            // and y=-1.6. Include rays nearly grazing the coaming.
+            const at = (h) =>
+              new T.Vector3(x + (side * w * (h - 1.92)) / 3.99, h, (edge * r * (h - 1.92)) / 3.99)
+            const p = cam.position.copy(at(y))
+            cam.lookAt(at(-6.2))
+            cam.updateMatrixWorld(true)
+            f.setFromProjectionMatrix(
+              m.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),
+              coordinateSystem
+            )
+            assert.equal(holdSight(p, false, f), 3, [x, side, edge, y].join(','))
+          }
+  }
+})
+
+test('Hidden rock does not build with the barrels, and slice and deck views can alternate', () => {
+  const ship = new T.Group()
+  const h = cargoHold(ship, true)
+  const seen = []
+  h.add(() => seen.push('rock'), BALLAST)
+  h.add(() => seen.push('barrels'))
+  h.seal()
+  const eye = (...a) => new T.Vector3(...a)
+  const helm = eye(-17, 9.7, 1.33)
+  const bay = eye(-50.93, 8.09, 6.7)
+  const p = eye(5.4, 4.82, 0.55)
+  const camera = new T.PerspectiveCamera(45, 16 / 9, 0.02, 2000)
+  camera.position.copy(p)
+  camera.lookAt(5.4, 8, 1)
+  camera.updateMatrixWorld()
+  const f = new T.Frustum().setFromProjectionMatrix(
+    camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse)
+  )
+  for (const q of [helm, eye(-24.6, 8.13, 2.85), eye(-83.08, 99.22, -73.96)]) assert(!h.step(q, false))
+  assert(!h.step(p, false, f))
+  assert.deepEqual(seen, [])
+  assert(h.step(bay, false))
+  assert.deepEqual(seen, ['barrels'])
+  assert(!h.stats.stonesLoaded)
+  assert(h.step(p, false))
+  assert.deepEqual(seen, ['barrels', 'rock'])
+  assert(h.stats.stonesActive)
+  assert(!h.step(helm, false))
+  assert(h.step(helm, true, f))
+  assert(h.stats.stonesActive && h.stats.casksActive)
+  assert(!h.step(helm, false))
+  assert.deepEqual(seen, ['barrels', 'rock'])
 })
 
 test('Enclosed workshops stay cold on approach and visible through any possible opening', () => {

@@ -1,3 +1,4 @@
+import { BALLAST } from './hold.js'
 import { plankDepth } from './deckLevel.js'
 import { binnacleX, binnacleBase } from './helmLayout.js'
 import { finishes } from './finishes.js'
@@ -1357,7 +1358,7 @@ export function survey({ body, node, M, J, deckY, cutMask, U, paintings, hold })
       for (const i of [a, b, c]) bed.push(p.getX(i), p.getY(i), p.getZ(i))
     }
   }
-  hold.add((group) => scatterBed(group, M, bed, stats))
+  hold.add((group) => scatterBed(group, M, bed, stats), BALLAST)
   // Round the original mast partners without covering up the new iron eyes.
   for (const o of node.Static_outside.children) {
     const g = o.geometry

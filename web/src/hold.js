@@ -1,4 +1,99 @@
-import { Group } from 'three'
+import { Box3, Group, Vector3 } from 'three'
+
+// Bounds of loose objects from the fitted hold, including the end tier.
+// Keep solid support timbers and the continuous ballast bed in the ship.
+const stores = new Box3(new Vector3(-19.42, -6.52, -5.98), new Vector3(19.91, -3.03, 5.98))
+const stones = new Box3(new Vector3(-20.35, -6.51, -4.39), new Vector3(20.35, -5.76, 4.39))
+
+// If a ray reaches either tier it must fit through *every* intervening
+// deck. Bound the three common hatchways (scripts/interior.py) and
+// allow for camber, sheer and quantization. The orlop and lower deck
+// reach the lining. Include the tapered ends as possible openings.
+// Higher up, keep everything outside the central planked area open.
+function gap(x, X, y, Y, z, Z) {
+  return new Box3(new Vector3(x, y, z), new Vector3(X, Y, Z))
+}
+function apertures(low, high, mainHigh = high) {
+  return [
+    gap(-9.46, -7.04, low, high, -1.05, 1.05),
+    gap(3.84, 7.36, low, mainHigh, -1.36, 1.36),
+    gap(12.74, 15.06, low, high, -1.05, 1.05),
+  ]
+}
+const orlop = [
+  ...apertures(-1.8, -1.49),
+  gap(-34, -24.94, -1.8, -1.49, -2.38, 2.38),
+  gap(22.79, 34, -1.8, -1.49, -4.14, 4.14),
+]
+const lower = [
+  ...apertures(0.55, 1.2, 0.94),
+  gap(-34, -27.1, 2.01, 2.36, -3.5, 3.5),
+  gap(25.3, 34, 1.32, 1.69, -4.5, 4.5),
+]
+function openSides(level) {
+  const a = level - 0.14,
+    b = level + 1.64
+  return [
+    ...apertures(a, b),
+    gap(-3000, -22.3, a, b, -3000, 3000),
+    gap(20, 3000, a, b, -3000, 3000),
+    gap(-22.3, 20, a, b, -3000, -5.65),
+    gap(-22.3, 20, a, b, 5.65, 3000),
+  ]
+}
+const upper = openSides(5.1)
+// Forward grating on the upper gun deck.
+upper.push(gap(8.29, 10.91, 4.96, 5.63, -1.29, 1.29))
+const layers = [orlop, lower, openSides(2.9), upper]
+
+// A conservative rectangle of possible slopes per metre of descent.
+// Carry its intersection down each path. A near-tangent view may
+// admit extra pieces, but a ray clearing the actual openings survives.
+function minSlope(x, near, far) {
+  return x / (x < 0 ? near : far)
+}
+function maxSlope(x, near, far) {
+  return x / (x > 0 ? near : far)
+}
+function intersects(p, frustum, box, i, x0, x1, z0, z1) {
+  if (frustum && !frustum.intersectsBox(box)) return false
+  const a = box.min,
+    b = box.max
+  const near = p.y - b.y,
+    far = p.y - a.y
+  x0 = Math.max(x0, minSlope(a.x - p.x, near, far))
+  x1 = Math.min(x1, maxSlope(b.x - p.x, near, far))
+  z0 = Math.max(z0, minSlope(a.z - p.z, near, far))
+  z1 = Math.min(z1, maxSlope(b.z - p.z, near, far))
+  if (x0 > x1 || z0 > z1) return false
+  const next = layers[i]
+  if (!next) return true
+  for (const opening of next) {
+    // A camera below the high end of the sheer can see around it.
+    if (p.y <= opening.max.y + 0.02) return true
+    if (intersects(p, frustum, opening, i + 1, x0, x1, z0, z1)) return true
+  }
+  return false
+}
+function through(p, frustum, box) {
+  if (p.y <= orlop[0].max.y + 0.02) return !frustum || frustum.intersectsBox(box)
+  return intersects(p, frustum, box, 0, -Infinity, Infinity, -Infinity, Infinity)
+}
+
+// The viewer fit check derives each range from every instance, including
+// the uncropped stowage stream. A moved barrel must enlarge this bound.
+export function containsCargo({ casks, stones: rock }) {
+  const covers = (b, range) => !range || range.every((v) => b.containsPoint(new Vector3(...v)))
+  return covers(stores, casks) && covers(stones, rock)
+}
+
+const CASKS = 1
+export const BALLAST = 2
+export function holdSight(p, cut, frustum) {
+  if (cut) return CASKS | BALLAST
+  if (!canSeeHold(p, false)) return 0
+  return (through(p, frustum, stores) ? CASKS : 0) | (through(p, frustum, stones) ? BALLAST : 0)
+}
 
 // All of the loose ballast and the stowed casks are below y=-3 and
 // within x=±22, z=±8. Below the sill of the lowest gunport there is no
@@ -32,47 +127,80 @@ export function behindShell(p, box, cut) {
 // place. Build loose pieces exactly once and before the first visible
 // frame. Exporters need the complete original hierarchy immediately.
 export function cargoHold(body, live) {
-  const group = live ? new Group() : body
   const queue = []
-  if (live) {
-    group.name = 'Hold stores'
-    group.visible = false
-    body.add(group)
-  }
-  const stats = { loaded: false, active: false, instances: 0, ms: 0 }
   const casks = [],
     ballast = [],
     seats = []
-  function build() {
+  const stats = {
+    loaded: false,
+    active: false,
+    instances: 0,
+    ms: 0,
+    casksActive: false,
+    stonesActive: false,
+    casksLoaded: false,
+    stonesLoaded: false,
+  }
+  let sealed = false
+  const barrels = live ? new Group() : body
+  const bed = live ? new Group() : body
+  if (live) {
+    barrels.name = 'Hold stores'
+    bed.name = 'Loose ballast'
+    barrels.visible = bed.visible = false
+    body.add(barrels, bed)
+  }
+  function build(mask) {
+    if (!queue.length) return
     const start = performance.now()
-    for (const task of queue) task(group)
-    queue.length = 0
-    for (const o of group.children) {
-      if (o.userData.cooperage) casks.push(o)
-      else if (o.userData.shingle) ballast.push(o)
-      else continue
-      stats.instances += o.count
+    for (let i = 0; i < queue.length; ) {
+      const { type, task } = queue[i]
+      if (!(mask & type)) {
+        i++
+        continue
+      }
+      const group = type === CASKS ? barrels : bed
+      const first = group.children.length
+      task(group)
+      queue.splice(i, 1)
+      if (type === CASKS) stats.casksLoaded = true
+      else stats.stonesLoaded = true
+      for (let j = first; j < group.children.length; j++) {
+        const o = group.children[j]
+        if (o.userData.cooperage) casks.push(o)
+        else if (o.userData.shingle) ballast.push(o)
+        else continue
+        stats.instances += o.count
+      }
     }
-    stats.ms = performance.now() - start
-    stats.loaded = true
+    stats.ms += performance.now() - start
+    stats.loaded = stats.stonesLoaded || stats.casksLoaded
   }
   return {
     stats,
     casks,
     ballast,
     seats,
-    add(task) {
-      if (stats.loaded) throw Error('Hold already fitted')
-      queue.push(task)
+    add(task, type = CASKS) {
+      if (sealed) throw Error('Hold already fitted')
+      queue.push({ task, type })
     },
     seal() {
+      sealed = true
       seats.length = 0
-      if (!live) build()
+      if (!live) build(CASKS | BALLAST)
     },
-    step(p, cut) {
-      stats.active = !live || canSeeHold(p, cut)
-      if (stats.active && !stats.loaded) build()
-      if (live) group.visible = stats.active
+    step(p, cut, frustum) {
+      const mask = live ? holdSight(p, cut, frustum) : CASKS | BALLAST
+      stats.active = !!mask
+      stats.casksActive = !!(mask & CASKS)
+      stats.stonesActive = !!(mask & BALLAST)
+      if ((stats.casksActive && !stats.casksLoaded) || (stats.stonesActive && !stats.stonesLoaded))
+        build(mask)
+      if (live) {
+        barrels.visible = stats.casksActive
+        bed.visible = stats.stonesActive
+      }
       return stats.active
     },
   }

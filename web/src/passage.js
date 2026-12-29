@@ -1271,8 +1271,8 @@ export function passageWorks(body, node, M, deckY, guns, hold) {
         }
         return false
       }
-      const casks = hold?.step(p, cut) ? hold.casks : []
       this.visibility?.(camera, p, cut, blocked)
+      const casks = hold?.stats.casksActive ? hold.casks : []
       stats.guns = guns.cull?.(p, blocked, camera, body)
       for (const mesh of casks) mesh.userData.cull?.(p, blocked, camera)
       stats.occluded = hidden

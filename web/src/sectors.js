@@ -467,6 +467,7 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
     shellDepth(cut)
     matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(body.matrixWorld)
     frustum.setFromProjectionMatrix(matrix, camera.coordinateSystem, camera.reversedDepth)
+    hold?.step(p, cut, frustum)
     camera.getWorldDirection(dir).transformDirection(matrix.copy(body.matrixWorld).invert())
     const travel = last.distanceToSquared(p),
       facing = dir.dot(forward)
@@ -535,7 +536,7 @@ export async function sectors(body, M, node, leads = [], loading, hold) {
     report.cameraFallback = budget.fallback
     report.cameraIndices = budget.indices
     submit(cut, stillFrames < 3)
-    if (hold?.stats.active)
+    if (hold?.stats.stonesActive)
       for (const o of hold.ballast) {
         const s = o.boundingSphere
         o.visible =

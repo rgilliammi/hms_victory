@@ -3,6 +3,7 @@
 import { preview } from 'vite'
 import { chromium } from 'playwright-core'
 import { captureWriter } from '../../scripts/capture-budget.mjs'
+import { containsCargo } from '../src/hold.js'
 import { inspectBilge } from './inner-envelope.mjs'
 import { crossings } from './crossings.mjs'
 import { checkBow } from './bow-fit.mjs'
@@ -79,7 +80,40 @@ const poses = {
   ballast: { deck: 'HOLD', p: [-17, -5.35, 0.1], q: [-15.94, -6, 0.19] },
   slice: { view: 'section', cut: [1, 0, 7] },
   return: { view: 'portrait' },
+  hatchDown: { deck: 'MGD', p: [5.4, 4.82, 0.55], q: [5.46, -6.1, -0.4] },
 }
+function cargoBounds() {
+  const parent = window.victory.ship.body
+  const result = {}
+  for (const [type, name] of [
+    ['casks', 'Hold stores'],
+    ['stones', 'Loose ballast'],
+  ]) {
+    const group = parent.getObjectByName(name)
+    if (!group?.children.length) continue
+    let extent
+    const scratch = group.matrix.clone()
+    for (const mesh of group.children) {
+      const packed = mesh.userData.stowage
+      if (!packed) {
+        if (!mesh.userData.shingle) continue
+        mesh.computeBoundingBox()
+        if (!extent) extent = mesh.boundingBox.clone()
+        else extent.union(mesh.boundingBox)
+        continue
+      }
+      mesh.geometry.computeBoundingBox()
+      const local = mesh.geometry.boundingBox
+      const tmp = local.clone()
+      if (!extent) extent = tmp.clone().makeEmpty()
+      for (let i = 0; i < packed.length; i += 16)
+        extent.union(tmp.copy(local).applyMatrix4(scratch.fromArray(packed, i)))
+    }
+    if (extent) result[type] = [extent.min.toArray(), extent.max.toArray()]
+  }
+  return result
+}
+
 function snapshot({ name, pose }) {
   const a = window.victory
   a.go(pose.view || (pose.p ? 'marine' : name))
@@ -184,7 +218,16 @@ try {
           shot.hold.instances <= shot.stones)
       )
         errors.push('Incomplete cargo at ' + name)
-      if (name === 'return' && shot.hold.active) errors.push('Cargo still active at sea')
+      if (
+        ['portrait', 'beam', 'quarter', 'high', 'helm', 'cabin', 'return'].includes(name) &&
+        shot.hold.active
+      )
+        errors.push('Hidden cargo activated at ' + name)
+      if (
+        name === 'hatchDown' &&
+        !(shot.hold.stonesActive && shot.hold.casksActive && shot.hold.casksLoaded && shot.hold.stonesLoaded)
+      )
+        errors.push('Missing cargo under hatch')
     }
     console.log(
       name,
@@ -195,6 +238,13 @@ try {
       shot.stones
     )
   }
+  const cargo = await page.evaluate(cargoBounds)
+  if (
+    !containsCargo(cargo) ||
+    (shots.some((r) => r.hold?.stonesLoaded) && !cargo.stones) ||
+    (shots.some((r) => r.hold?.casksLoaded) && !cargo.casks)
+  )
+    errors.push('Hold sight bounds do not cover the fitted cargo')
   const routes = await page.evaluate(crossings, false)
   const heads = await checkHeads(page, routes.roundhouses)
   console.log('Roundhouse clearances', heads)
@@ -206,7 +256,11 @@ try {
   console.log('Bow clearances', bow)
   save(
     'fit.json',
-    JSON.stringify({ device, viewport, shots, errors, bilge, routes, heads, helm, bow, braces }, null, 2)
+    JSON.stringify(
+      { device, viewport, shots, errors, bilge, cargo, routes, heads, helm, bow, braces },
+      null,
+      2
+    )
   )
   if (errors.length) throw Error(errors.join('\n'))
 } finally {
