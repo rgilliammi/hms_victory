@@ -693,7 +693,7 @@ try {
     if (flags.length < 2 || flags.some((row) => row[4] > timeline.get('victory:prime')))
       errors.push('Flag textures submitted after shader work')
     if (
-      primed < 49 ||
+      primed < 48 ||
       ['clouds', 'waves', 'filters'].some(
         (k) => !(timeline.get('victory:' + k) <= timeline.get('victory:prime'))
       ) ||
@@ -738,7 +738,11 @@ try {
       ([, origin, , , samples]) => samples === 1 && ['admiral', 'ensign'].includes(origin?.[1])
     )
     if (flagCasters.length !== 1) errors.push('Expected one shared flag shadow pipeline')
-    if (all.length > 99) errors.push('Check for duplicate viewer pipelines ' + all.length)
+    // The deck chart, tabletop, roll and both books use a common
+    // print layout. Two lookalike shader variants used to compile here.
+    const printing = all.filter((row) => row[6].label.startsWith('renderPipeline_Cabin printing_'))
+    if (printing.length !== 1) errors.push('Unexpected paper shader count ' + printing.length)
+    if (all.length > 97) errors.push('Check for duplicate viewer pipelines ' + all.length)
     if (count >= 60) {
       const unused = result.startup?.createRenderPipelineAsync?.pipelines?.filter((p) => !p[6].calls) || []
       if (unused.length) errors.push('Unused primed shaders ' + unused.map((p) => p[6].label))

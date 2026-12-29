@@ -90,6 +90,10 @@ const poses = {
   pairClosed: { deck: 'QD', p: [25.776, 5.177, 7.34], q: [24.39, 4.825, 4.89], shut: true },
   battery: {},
   cabin: {},
+  floorChart: { deck: 'UGD', p: [-25.1, 7.12, 0.73], q: [-25.35, 6.31, -0.25] },
+  book: {},
+  chart: {},
+  chartRoll: { deck: 'QD', p: [-27.28, 10.031, -0.18], q: [-27.482, 9.672, 0.202] },
   waist: {},
   hold: { deck: 'HOLD', p: [6, -5.15, 0.17], q: [8.9, -5.26, 0] },
   ballast: { deck: 'HOLD', p: [-17, -5.35, 0.1], q: [-15.94, -6, 0.19] },
@@ -214,7 +218,7 @@ async function snapshot({ name, pose, inspect, lossless }) {
   const a = window.victory
   // Keep the same map and book scans while the GPU catches up. The full
   // Bellin chart can otherwise arrive between reads in the great cabin.
-  if (inspect) a.ship.desk.focus = () => {}
+  if (inspect || lossless) a.ship.desk.focus = () => {}
   a.go(pose.view || (pose.p ? 'marine' : name))
   if (pose.cut || a.cutOn) a.cut(...(pose.cut || [0, 0, 7]))
   const ports = pose.shut ? 0 : 1

@@ -10,6 +10,7 @@ import {
   chairDrape,
   seatPapers,
   cabinChart,
+  paperMesh,
   levelChartTable,
   chartTableY,
   chartRise,
@@ -158,6 +159,14 @@ test('the chart rests on the cambered floorcloth and the stationary props follow
   const chart = cabinChart(deckY, { colorNode: vec3(1), userData: { print: 'bellin' } }, () => bool(true))
   assert.equal(chart.material.userData.print, 'bellin')
   const p = chart.geometry.attributes.position
+  const shade = chart.geometry.attributes.pageShade
+  assert.equal(shade.count, p.count)
+  assert.ok(shade.array.every((x) => x >= 0))
+  assert.ok(Math.min(...shade.array) < 0.35 && Math.max(...shade.array) > 0.6)
+  const flat = paperMesh(new T.PlaneGeometry(2, 1, 8, 3), chart.material)
+  assert.equal(flat.material, chart.material)
+  assert.equal(flat.geometry.attributes.pageShade.count, flat.geometry.attributes.position.count)
+  assert.ok(flat.geometry.attributes.pageShade.array.every((x) => x < 0))
   for (let i = 0; i < p.count; i++) {
     const h = offset(p, i)
     assert(h > 0.013 && h < 0.022)

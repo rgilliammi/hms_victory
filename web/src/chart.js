@@ -1,10 +1,11 @@
 import { facsimile, releasePrints } from './bellin.js'
-import { cabinChart, seatPapers, levelChartTable, chartTableY, chartRise } from './cabinDetails.js'
+import { cabinChart, paperMesh, seatPapers, levelChartTable, chartTableY, chartRise } from './cabinDetails.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import * as T from 'three/webgpu'
 import {
   texture,
   attribute,
+  select,
   uv,
   vec3,
   normalize,
@@ -31,9 +32,10 @@ export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
     // and the actual room light also reach the paper and the turned leaf.
     const m = new T.MeshStandardNodeMaterial({ side: T.DoubleSide, roughness: 0.84 })
     m.maskNode = cutMask()
-    m.colorNode = ink.rgb.mul(0.86)
+    m.name = 'Cabin printing'
+    const shade = attribute('pageShade', 'float')
+    m.colorNode = ink.rgb.mul(0.86).mul(select(shade.lessThan(0), 1, shade))
     illuminate(m)
-    if (name !== 'bellin') m.colorNode = m.colorNode.mul(attribute('fold', 'float'))
     m.userData.print = name
     papers.set(name, m)
     return m
@@ -151,10 +153,9 @@ export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
         a.setY(i, 0.017 + 0.019 * Math.sin(Math.PI * u ** 0.71) ** 0.8 + lift)
         fold[i] = 0.97 - 0.48 * Math.exp(-u * 18) + 0.055 * Math.sin(u * 5.5)
       }
-      g.setAttribute('fold', new T.BufferAttribute(fold, 1))
       g.computeVertexNormals()
       g.translate(side * w * 0.5, 0, 0)
-      const leaf = new T.Mesh(g, paper(side < 0 ? spread : spread + 1))
+      const leaf = paperMesh(g, paper(side < 0 ? spread : spread + 1), fold)
       leaves.push(leaf)
       book.add(leaf)
     }
@@ -228,7 +229,7 @@ export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
     edge.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
     const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide, color: 0x8a704f, roughness: 0.82 })
     material.maskNode = cutMask()
-    const sheet = new T.Mesh(g, paper('bellin'))
+    const sheet = paperMesh(g, paper('bellin'))
     const edging = new T.Mesh(edge, material)
     illuminate(material)
     edging.receiveShadow = true
@@ -252,7 +253,6 @@ export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
   replaceParts(paint, list, (b) => erase.has(b))
   seatPapers(node, M, deckY)
   const floorChart = cabinChart(deckY, paper('bellin'), cutMask)
-  illuminate(floorChart.material)
   floorChart.receiveShadow = true
   body.add(floorChart)
   // Separate the original baked instruments, preserving their vertex material channels.
@@ -525,7 +525,7 @@ export function charts(body, cutMask, node, M, lightwork, deckY, illuminate) {
     pts.setXYZ(i, r * Math.sin(t), r * Math.cos(t), 0.365 * (v - 0.5) + 0.002 * Math.sin(t))
   }
   spiral.computeVertexNormals()
-  roll.add(new T.Mesh(spiral, paper('bellin')))
+  roll.add(paperMesh(spiral, paper('bellin')))
   for (const dz of [-0.002, 0.002])
     roll.add(new T.Mesh(new T.TorusGeometry(0.0375, 0.002, 8, 56).translate(0, 0, dz), cord))
   roll.add(new T.Mesh(new T.SphereGeometry(0.005, 14, 9).translate(0, 0.039, 0), cord))
