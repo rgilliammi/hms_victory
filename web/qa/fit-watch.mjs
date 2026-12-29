@@ -170,6 +170,46 @@ function cargoBounds() {
   return result
 }
 
+// A camera may miss a surface changed after an early worker handoff.
+// Fingerprint each immutable source stream once, including the ones
+// behind the planking. Never read the transient camera draw buffers.
+async function streams() {
+  const entries = []
+  const hashes = new Map()
+  const { body, materials } = window.victory.ship
+  const names = new Map(Object.entries(materials).map(([k, m]) => [m, k]))
+  body.traverse((o) => {
+    const g = o.userData.sectionGeometry
+    if (g) entries.push([o.name, names.get(o.material), g])
+  })
+  let bytes = 0
+  const parts = []
+  for (const [name, material, g] of entries) {
+    const channels = []
+    for (const [key, a] of Object.entries({ index: g.index, ...g.attributes })) {
+      if (!a) continue
+      const data = a.array
+      if (!hashes.has(data)) {
+        bytes += data.byteLength
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data))
+        hashes.set(data, Array.from(digest, (x) => x.toString(16).padStart(2, '0')).join(''))
+      }
+      channels.push([
+        key,
+        a.itemSize,
+        a.normalized,
+        a.data?.stride,
+        a.offset,
+        data.constructor.name,
+        hashes.get(data),
+      ])
+    }
+    parts.push(JSON.stringify([name, material, channels]))
+  }
+  if (!entries.length || !bytes) throw Error('No static surfaces found')
+  return { bytes, parts }
+}
+
 async function snapshot({ name, pose, inspect, lossless }) {
   const a = window.victory
   // Keep the same map and book scans while the GPU catches up. The full
@@ -275,6 +315,7 @@ async function snapshot({ name, pose, inspect, lossless }) {
 
 for (const name of selected) if (!Object.hasOwn(poses, name)) throw Error('Unknown camera ' + name)
 const originals = new Map()
+let referenceStreams
 for (const revision of pair ? [out, null] : [visibility && process.env.VICTORY_FIT_COMMIT]) {
   const control = revision ? await previousViewer(revision) : null
   const server = await preview({
@@ -322,6 +363,20 @@ for (const revision of pair ? [out, null] : [visibility && process.env.VICTORY_F
         quality: a.q,
       }
     })
+    if (pair && process.env.VICTORY_MATCH_SURFACES === '1') {
+      const current = await page.evaluate(streams)
+      if (control) referenceStreams = current
+      else {
+        const diff = current.parts.findIndex((p, i) => referenceStreams.parts[i] !== p)
+        if (
+          current.parts.length !== referenceStreams.parts.length ||
+          current.bytes !== referenceStreams.bytes ||
+          diff !== -1
+        )
+          throw Error('Different section streams at ' + diff)
+        console.log('Compared', current.parts.length, 'section streams,', current.bytes, 'bytes')
+      }
+    }
     const bilge = await page.evaluate(inspectBilge)
     console.log('Hull clearance', bilge)
     const shots = []

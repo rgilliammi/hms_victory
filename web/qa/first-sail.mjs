@@ -506,6 +506,7 @@ async function sail({ count, salvo }) {
     sources: startup && a?.ship.yard.stats.sectors.sources,
     assembly: a && {
       workers: a.ship.yard.stats.sectors.workers,
+      overlapped: a.ship.yard.stats.sectors.overlapped,
       work: a.ship.yard.stats.sectors.work,
       fallback: a.ship.yard.stats.sectors.fallback,
       triangles: a.ship.yard.stats.sectors.triangles,
@@ -653,11 +654,17 @@ try {
     const kernels = ['createComputePipeline', 'createComputePipelineAsync'].flatMap(
       (key) => result.startup?.[key]?.kernels ?? []
     )
-    const waves = kernels.filter(([, name]) => name?.includes('Sea spectrum'))
-    if (!waves.length || waves.length > 4 || kernels.length > 20)
-      errors.push('Check wave dispatches and startup kernels ' + waves.length + '/' + kernels.length)
-    const sailPipelines = pipelines.filter(([, origin]) => origin?.[1].startsWith('Sail_')).length
+    // A live frame can beat the 16 ms ready-button poll. In that case
+    // the four alternating wake passes appear in the same trace. Count
+    // startup up to the actual submission and check FFT duplication
+    // over the complete trace, including those first live frames.
     const timeline = new Map(result.stages)
+    const submitted = Math.round(timeline.get('victory:submitted'))
+    const openingKernels = kernels.filter(([at]) => at <= submitted)
+    const waves = kernels.filter(([, name]) => name?.includes('Sea spectrum'))
+    if (!openingKernels.length || !waves.length || waves.length > 4 || openingKernels.length > 20)
+      errors.push('Check wave dispatches and startup kernels ' + waves.length + '/' + openingKernels.length)
+    const sailPipelines = pipelines.filter(([, origin]) => origin?.[1].startsWith('Sail_')).length
     const primed = result.startup?.createRenderPipelineAsync?.calls || 0
     const canvas = result.startup?.copyExternalImageToTexture?.images ?? []
     const flags = canvas.filter(([, w, h]) => (w === 768 || w === 1024) && h === 512)
@@ -670,6 +677,8 @@ try {
       primed,
       flagUploadMs: flags.reduce((sum, row) => sum + row[3], 0),
       sailPipelines,
+      openingKernels: openingKernels.length,
+      followingKernels: kernels.length - openingKernels.length,
       assembly: result.assembly,
       cargo: result.coldHold,
     })
@@ -703,6 +712,8 @@ try {
       )
         errors.push('Late opaque hull shader on ' + origin.join(' '))
     }
+    if (!result.assembly.fallback && result.assembly.workers && !(result.assembly.overlapped >= 8))
+      errors.push('Missing overlap between surface workers and fitting')
     if (sailPipelines > 4) errors.push('Canvas is compiling per-sail pipelines again')
     // Exercise actual browser submissions. A mock can miss a renderer version
     // which routes every object around the shared uniform pages.

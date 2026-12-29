@@ -101,3 +101,53 @@ export async function prepareSurfaces(
   await Promise.all(Array.from({ length: slots || 1 }, consume))
   return results
 }
+
+// The completed fabric and support timbers can weld while the gun
+// gear, optics and joinery are still being fitted. They are immutable
+// from the survey on. If a later fit replaces a stream or marks it
+// dirty, discard the early result and resubmit that surface normally.
+export function stageSurfaces(jobs, leads, make = typeof Worker === 'function' ? launch : null) {
+  if (!make || !jobs.length) return
+  const entries = new Map()
+  const stats = {}
+  for (const { parent, protect } of jobs) {
+    const geometry = parent.geometry
+    const fields = Object.entries(geometry.attributes).map(([k, a]) => [k, a, a.array, a.version])
+    entries.set(parent, (job) => {
+      const attrs = geometry.attributes
+      return (
+        job.protect === protect &&
+        parent.geometry === geometry &&
+        Object.keys(attrs).length === fields.length &&
+        fields.every(([k, a, array, version]) => attrs[k] === a && a.array === array && a.version === version)
+      )
+    })
+  }
+  const start = performance.now()
+  const prepared = prepareSurfaces(jobs, leads, true, stats, make).catch(() => null)
+  return async (all, report) => {
+    const early = await prepared
+    const saved = new Map()
+    const pending = []
+    for (const job of all) {
+      if (early?.has(job.parent) && entries.get(job.parent)(job)) saved.set(job.parent, early.get(job.parent))
+      else pending.push(job)
+    }
+    // The final pass releases these streams as soon as they are joined.
+    // Don't retain a second reference to them in the pending promise.
+    early?.clear()
+    entries.clear()
+    const offset = performance.now() - start
+    const rest = await prepareSurfaces(pending, leads, true, report, make)
+    report.overlapped = saved.size
+    report.workers = Math.max(report.workers, stats.workers)
+    report.fallback ||= stats.fallback || !early
+    for (const t of report.work) {
+      t.start += offset
+      t.end += offset
+    }
+    report.work.unshift(...stats.work)
+    for (const [parent, parts] of saved) rest.set(parent, parts)
+    return rest
+  }
+}

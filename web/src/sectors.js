@@ -5,7 +5,7 @@ import { batchSectors } from './batchSectors.js'
 import { trimOptics } from './glassBounds.js'
 import { behindShell } from './hold.js'
 import { weld } from './sectorData.js'
-import { prepareSurfaces } from './sectorJobs.js'
+import { prepareSurfaces, stageSurfaces } from './sectorJobs.js'
 
 function restore(attributes, { buffers, indices }) {
   const g = new T.BufferGeometry()
@@ -230,7 +230,59 @@ export function visibilityTestMaterial() {
   return new T.MeshBasicNodeMaterial({ side: T.DoubleSide, colorWrite: false, depthWrite: false })
 }
 
-export async function sectors(body, M, node, leads = [], loading, hold, test = visibilityTestMaterial()) {
+function surfaceJobs(body, M, importedGroups, eligible) {
+  const sources = []
+  for (const parent of [...body.children, ...importedGroups]) {
+    if (
+      !parent.isMesh ||
+      parent.isInstancedMesh ||
+      !eligible.has(parent.material) ||
+      parent.material.positionNode ||
+      !parent.visible ||
+      parent.children.length ||
+      parent.userData.cull ||
+      !parent.matrixAutoUpdate
+    )
+      continue
+    const src = parent.geometry,
+      imported = parent.parent !== body
+    if (src.isInstancedBufferGeometry || src.drawRange.count !== Infinity || !!src.index !== imported)
+      continue
+    if (
+      !parent.position.equals(new T.Vector3()) ||
+      parent.quaternion.w !== 1 ||
+      !parent.scale.equals(new T.Vector3(1, 1, 1))
+    )
+      continue
+    const p = src.attributes.position
+    if ((src.index?.count ?? p.count) < (imported ? 240000 : 145000)) continue
+    if (
+      !imported &&
+      Object.values(src.attributes).some(
+        (a) => a.isInterleavedBufferAttribute || a.isInstancedBufferAttribute
+      )
+    )
+      continue
+    sources.push({ parent, imported, protect: [M.metal, M.wood].includes(parent.material) })
+  }
+  return sources
+}
+
+export function stageFittings(body, M, leads) {
+  const fixed = surfaceJobs(body, M, [], new Set([M.cloth, M.wood]))
+  return stageSurfaces(fixed, leads)
+}
+
+export async function sectors(
+  body,
+  M,
+  node,
+  leads = [],
+  loading,
+  hold,
+  test = visibilityTestMaterial(),
+  staged
+) {
   performance.mark('victory:fittings')
   await loading?.(69, 'Joining the timbers')
   const report = {
@@ -274,46 +326,16 @@ export async function sectors(body, M, node, leads = [], loading, hold, test = v
       mesh.parent.add(proxy)
     }
   }
-  const sources = []
-  for (const parent of [...body.children, ...node.Static_inside.children, ...node.Static_outside.children]) {
-    if (
-      !parent.isMesh ||
-      parent.isInstancedMesh ||
-      !eligible.has(parent.material) ||
-      parent.material.positionNode ||
-      !parent.visible ||
-      parent.children.length ||
-      parent.userData.cull ||
-      !parent.matrixAutoUpdate
-    )
-      continue
-    const src = parent.geometry,
-      imported = parent.parent !== body
-    if (src.isInstancedBufferGeometry || src.drawRange.count !== Infinity || !!src.index !== imported)
-      continue
-    if (
-      !parent.position.equals(new T.Vector3()) ||
-      parent.quaternion.w !== 1 ||
-      !parent.scale.equals(new T.Vector3(1, 1, 1))
-    )
-      continue
-    const p = src.attributes.position
-    if ((src.index?.count ?? p.count) < (imported ? 240000 : 145000)) continue
-    if (
-      !imported &&
-      Object.values(src.attributes).some(
-        (a) => a.isInterleavedBufferAttribute || a.isInstancedBufferAttribute
-      )
-    )
-      continue
-    sources.push({ parent, imported, protect: [M.metal, M.wood].includes(parent.material) })
-  }
-  const prepared = await prepareSurfaces(
-    sources.filter((s) => !s.imported),
-    leads,
-    !!loading,
-    report
+  const sources = surfaceJobs(
+    body,
+    M,
+    [...node.Static_inside.children, ...node.Static_outside.children],
+    eligible
   )
+  const workshop = sources.filter((s) => !s.imported)
+  const prepared = staged
+    ? await staged(workshop, report)
+    : await prepareSurfaces(workshop, leads, !!loading, report)
   performance.mark('victory:weld')
   for (const { parent, imported } of sources) {
     const src = parent.geometry,

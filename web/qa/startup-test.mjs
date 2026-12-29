@@ -14,7 +14,7 @@ import { restoreField } from '../src/packedField.js'
 import { packField } from '../pack-fields.mjs'
 import { BALLAST, behindShell, canSeeHold, cargoHold, holdSight } from '../src/hold.js'
 import { weld, splitSurface } from '../src/sectorData.js'
-import { prepareSurfaces } from '../src/sectorJobs.js'
+import { prepareSurfaces, stageSurfaces } from '../src/sectorJobs.js'
 import { shell } from '../src/broadside.js'
 
 test('Port linings preserve the outermost face, station and row edges, and open gaps', () => {
@@ -118,6 +118,45 @@ test('A worker failure leaves all workshop buffers usable for inline completion'
     assert.deepEqual(result.get(a), expected)
     assert.deepEqual(result.get(b), expected)
   }
+})
+
+test('Overlapped assembly keeps only matching surfaces and retries changed or added pieces', async () => {
+  const make = () => ({
+    parent: { geometry: new T.BoxGeometry(0.4, 0.7, 1, 4, 5, 8).toNonIndexed() },
+    protect: false,
+  })
+  const jobs = Array.from({ length: 6 }, make)
+  const early = stageSurfaces(jobs, [], () => ({
+    postMessage({ attributes, leads }) {
+      const times = {}
+      splitSurface(attributes, leads, times).then(
+        (parts) => this.onmessage({ data: { parts, times } }),
+        (error) => this.onmessage({ data: { error: String(error) } })
+      )
+    },
+    terminate() {},
+  }))
+  const position = jobs[1].parent.geometry.attributes.position
+  position.setX(3, 12)
+  position.needsUpdate = true
+  const normal = jobs[2].parent.geometry.attributes.normal
+  normal.array = normal.array.slice()
+  normal.array[0] = 0.83
+  jobs[3].parent.geometry = make().parent.geometry
+  jobs[4].protect = true
+  const removed = jobs.pop()
+  jobs.push(make())
+  const report = {}
+  const parts = await early(jobs, report)
+  assert.equal(report.fallback, false)
+  assert.equal(report.overlapped, 1)
+  assert.equal(report.work.length, 11)
+  assert(!parts.has(removed.parent))
+  for (const job of jobs) {
+    const expected = await splitSurface(job.parent.geometry.attributes, [])
+    assert.deepEqual(parts.get(job.parent), expected)
+  }
+  assert.equal(stageSurfaces(jobs, [], null), undefined)
 })
 
 test('Cargo stays cold at sea, appears on the first slice, and survives a return trip', () => {
