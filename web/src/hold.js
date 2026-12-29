@@ -1,4 +1,5 @@
 import { Box3, Group, Vector3 } from 'three'
+import { deckY, plankDepth } from './deckLevel.js'
 import { deckPlan } from './deckSight.js'
 
 // Bounds of loose objects from the fitted hold, including the end tier.
@@ -14,20 +15,23 @@ const stones = new Box3(new Vector3(-20.35, -6.51, -4.39), new Vector3(20.35, -5
 function gap(x, X, y, Y, z, Z) {
   return new Box3(new Vector3(x, y, z), new Vector3(X, Y, Z))
 }
-function apertures(low, high, mainHigh = high) {
-  return [
-    gap(-9.46, -7.04, low, high, -1.05, 1.05),
-    gap(3.84, 7.36, low, mainHigh, -1.36, 1.36),
-    gap(12.74, 15.06, low, high, -1.05, 1.05),
-  ]
+function apertures(h) {
+  // Use the camber of each coaming, independent of the tall sheer at
+  // the ends. None of these three spans crosses the sheer minimum x=3.
+  function hatch(x, X, width) {
+    const low = Math.min(deckY(x, h, width), deckY(X, h, width)) - plankDepth - 0.05
+    const high = Math.max(deckY(x, h), deckY(X, h)) + 0.05
+    return gap(x, X, low, high, -width, width)
+  }
+  return [hatch(-9.46, -7.04, 1.05), hatch(3.84, 7.36, 1.36), hatch(12.74, 15.06, 1.05)]
 }
 const orlop = [
-  ...apertures(-1.8, -1.49),
+  ...apertures(-1.75),
   gap(-34, -24.94, -1.8, -1.49, -2.38, 2.38),
   gap(22.79, 34, -1.8, -1.49, -4.14, 4.14),
 ]
 const lower = [
-  ...apertures(0.55, 1.2, 0.94),
+  ...apertures(0.62),
   gap(-34, -27.1, 2.01, 2.36, -3.5, 3.5),
   gap(25.3, 34, 1.32, 1.69, -4.5, 4.5),
 ]
@@ -35,7 +39,7 @@ function openSides(level) {
   const a = level - 0.14,
     b = level + 1.64
   return [
-    ...apertures(a, b),
+    ...apertures(level),
     gap(-3000, -22.3, a, b, -3000, 3000),
     gap(20, 3000, a, b, -3000, 3000),
     gap(-22.3, 20, a, b, -3000, -5.65),
@@ -45,13 +49,21 @@ function openSides(level) {
 const upper = openSides(5.1)
 // Forward grating on the upper gun deck.
 upper.push(gap(8.29, 10.91, 4.96, 5.63, -1.29, 1.29))
-const original = [orlop, lower, openSides(2.9), upper]
+// Even a path around the end of the lower deck has to be inside the
+// hull below the gunports. The fit test intersects every edge at this
+// height. Keep at least 0.25 m spare beyond the finished shell.
+export const sill = gap(-29.3, 29.8, 1.2, 1.2, -8.4, 8.4)
+const decks = [orlop, lower, openSides(2.9), upper]
+const withSill = ([base, ...rest]) => [base, [sill], ...rest]
+const original = withSill(decks)
 function fittedLayers(body) {
   const plan = deckPlan(body)
-  return original.map((layer, i) => {
-    const extra = plan[i].cuts.map(([x, y, z, X, Y, Z]) => gap(x, X, y, Y, z, Z))
-    return [...layer, ...extra.filter((box) => !layer.some((g) => g.containsBox(box)))]
-  })
+  return withSill(
+    decks.map((layer, i) => {
+      const extra = plan[i].cuts.map(([x, y, z, X, Y, Z]) => gap(x, X, y, Y, z, Z))
+      return [...layer, ...extra.filter((box) => !layer.some((g) => g.containsBox(box)))]
+    })
+  )
 }
 
 // A conservative rectangle of possible slopes per metre of descent.

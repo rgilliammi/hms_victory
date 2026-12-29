@@ -199,6 +199,27 @@ test('Cargo can be seen along the full aperture of each hatch from either render
   }
 })
 
+test('A sightline through a theoretical hatch pair still has to clear the lower hull', () => {
+  const h = cargoHold(new T.Group(), true)
+  const seen = []
+  h.add(() => seen.push('stone'), BALLAST)
+  h.add(() => seen.push('cask'))
+  h.seal()
+  for (const [x, y, z] of [
+    [-36, 2, 12],
+    [36, 2, 12],
+    [38, 2, 0],
+    [38, 2, 4],
+    [-38, 2, 16],
+  ])
+    for (const sign of [-1, 1]) {
+      const p = new T.Vector3(x, y, sign * z)
+      assert.equal(h.step(p, false), false, p.toArray().join(','))
+      assert.deepEqual(seen, [])
+      assert.equal(holdSight(p, true), 3)
+    }
+})
+
 test('Hidden rock does not build with the barrels, and slice and deck views can alternate', () => {
   const ship = new T.Group()
   const h = cargoHold(ship, true)

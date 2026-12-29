@@ -3,6 +3,7 @@ import { BufferAttribute } from 'three'
 import { shell } from '../src/broadside.js'
 import { acrossDeck } from '../src/deckSight.js'
 import { acrossSide, beam, planks, top, quarters } from '../src/sideSight.js'
+import { sill } from '../src/hold.js'
 import { deckY } from '../src/deckLevel.js'
 
 // Read the finished floor meshes, after all of the shipwrights have cut them.
@@ -52,7 +53,30 @@ function floats(base64, Type = Float32Array) {
 // A model change can cut another port, change a rail or narrow the bow.
 // Check the *outermost* triangle on both sides in every overlapping
 // region. Adjacent points are closer than half the aperture margin.
+function checkSill(p, ids) {
+  const { min: a, max: b } = sill
+  let crossings = 0
+  for (let i = 0; i < ids.length; i += 3)
+    for (let k = 0; k < 3; k++) {
+      const u = ids[i + k] * 3,
+        v = ids[i + ((k + 1) % 3)] * 3
+      const y = p[u + 1],
+        Y = p[v + 1]
+      if (y > a.y || Y < a.y || y === Y) continue
+      const t = (a.y - y) / (Y - y)
+      const x = p[u] + t * (p[v] - p[u]),
+        z = p[u + 2] + t * (p[v + 2] - p[u + 2])
+      assert(
+        Math.min(x - a.x, b.x - x, z - a.z, b.z - z) > 0.25,
+        'Hold sight bounds cut through the fitted shell'
+      )
+      crossings++
+    }
+  assert(crossings > 400, 'Missing hull surface at the hold visibility test')
+}
+
 function checkSides(xyz, ids) {
+  checkSill(floats(xyz), floats(ids, Uint32Array))
   const at = shell(
     {
       attributes: { position: new BufferAttribute(floats(xyz), 3) },
