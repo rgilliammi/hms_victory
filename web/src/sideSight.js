@@ -5,13 +5,16 @@ import { sheer } from './deckLevel.js'
 // these limits on both sides. The tests sample the *cut* hull, including
 // the holes, independently of the procedural port layout.
 export const planks = [
+  [14, -1.65, 6.0],
   [17, 0.06, 6.0],
   [20.5, 0.8, 5.42],
   [23, 0.8, 4.25],
+  [19.6, -1.75, 3.9],
 ]
 // Shorter and narrower than the broadside. Check these masks against
 // both sides of the fitted skin, including the aftermost quarterdeck port.
 export const quarters = [
+  [-29.05, -24, 8.14, 10.55, 5.14, 6.15],
   [-29.05, -17.32, 8.14, 10.55, 5.08, 6.53],
   [-28.7, -22.85, 5.08, 7.87, 5.38, 6.72],
 ]
@@ -19,14 +22,16 @@ export const top = 8.38
 export const beam = 8.17
 
 // Cutters are vertical in scripts/hull.py. Leave at least 9 cm around
-// the actual apertures and allow a port at every possible QD station.
+// the actual apertures. Keep the wider carronade opening forward.
 const rows = [
   [-0.4, 1.37, 2.25, 0.62],
   [1.3, 3.62, 4.44, 0.59],
   [-0.4, 5.82, 6.56, 0.54],
-  [1.3, 7.9, 8.75, 0.62],
+  [1.3, 7.93, 8.65, 0.52],
 ]
 function clear(x, X, y, Y) {
+  // The carronade cuts a metre-wide opening at x=18.3.
+  if (x <= 18.96 && X >= 17.64 && y <= 8.86 + sheer(18.3) && Y >= 7.79 + sheer(18.3)) return false
   // Entry port.
   if (x <= 3.59 && X >= 2.41 && y <= 5.01 && Y >= 2.89) return false
   for (let i = 0; i < rows.length; i++) {
@@ -77,7 +82,9 @@ export function acrossSide(p, x, y, z, rx, ry, rz, guard = 0) {
     if (left < -r[0] || right > r[0]) continue
     const low = p.y + (dy - ry) * (dy < ry ? b : a) - guard
     const high = p.y + (dy + ry) * (dy > -ry ? b : a) + guard
-    if (low < r[1] || high > top) return false
+    // Under the waterline the ship narrows again. A deeper band can
+    // still hide this object, provided it also fits inside that taper.
+    if (low < r[1] || high > top) continue
     return clear(left, right, low, high)
   }
   return false

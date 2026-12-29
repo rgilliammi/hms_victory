@@ -58,3 +58,18 @@ test('Raised quarters leave the aftermost port and the full stern gallery clear'
     assert(!at(-29.56, 9.64))
   }
 })
+
+test('The tapered shell hides both orlop books but preserves cutouts and close views', () => {
+  for (const side of [-1, 1]) {
+    const eye = { x: 1.934, y: 19.496, z: side * 145.36 }
+    assert(acrossSide(eye, -6.35, -0.78, 3.35, 0.28, 0.05, 0.25))
+    assert(acrossSide(eye, -18.1, -0.79, 0.1, 0.31, 0.05, 0.25))
+    const at = (x, y, z, r = 0.01) => acrossSide({ x, y, z: side * 40 }, x, y, z * side, r, r, r)
+    assert(!at(-19, -1, 4.62))
+    assert(!at(14, -2.3, 2.7))
+    assert(!at(-21, -1.6, 0))
+    assert(!at(-25.9 + 0.47, 8.05 + sheer(-25.9), 0))
+    assert(at(-25.9 + 0.57, 8.05 + sheer(-25.9), 0))
+    assert(!at(18.3 + 0.55, 8.01 + sheer(18.3), 0))
+  }
+})

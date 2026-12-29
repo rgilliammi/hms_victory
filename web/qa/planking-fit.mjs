@@ -82,7 +82,7 @@ function checkSides(xyz, ids) {
       attributes: { position: new BufferAttribute(floats(xyz), 3) },
       index: { array: floats(ids, Uint32Array) },
     },
-    -1
+    -3
   )
   for (const sign of [-1, 1]) {
     let n = 0
