@@ -280,6 +280,7 @@ const passes = [evolve]
       ;[s, d] = [d, s]
     }
 }
+const transform = passes.slice()
 const stx = (n) => {
   const t = new THREE.StorageTexture(n, n)
   t.type = THREE.HalfFloatType
@@ -529,6 +530,13 @@ export function initWake(noiseTex, foam, cells, field) {
   patch = pressurePatch(W, wetBeam, stx, disp[0])
   nearWake = wakeField(64)
   farWake = wakeField(WS)
+}
+// Compile the spectrum and both FFT sweeps during assembly. They write
+// only scratch buffers overwritten in full by the next transform. Leave
+// all persistent foam, displacement and derivative passes to the real sea.
+export function prepareWaves(renderer) {
+  renderer.compute(transform)
+  performance.mark('victory:waves')
 }
 let nearTime = 0,
   farTime = 0

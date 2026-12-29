@@ -45,6 +45,28 @@ function traceGPU() {
       Object.defineProperty(window, 'victory', { configurable: true, writable: true, value: a })
       const names = new Map(Object.entries(a.ship.materials).map(([k, m]) => [m, k]))
       const backend = a.renderer.backend
+      // Attach a draw name to newly resident buffers and CPU time.
+      // Driver calls can return quickly even when JS waits on mapped memory.
+      for (const path of ['_geometries', '_nodes', '_bindings', '_pipelines']) {
+        const manager = a.renderer[path]
+        const update = manager.updateForRender
+        manager.updateForRender = function (ro, ...args) {
+          const start = performance.now()
+          const bytes = counters['createBuffer:large']?.bytes || 0
+          const result = update.call(this, ro, ...args)
+          const t = performance.now() - start
+          const allocated = (counters['createBuffer:large']?.bytes || 0) - bytes
+          if (t >= 4 || allocated > 512 * 1024) {
+            const key = [
+              path,
+              ro.object.name || ro.object.parent?.name || ro.object.type,
+              names.get(ro.object.material) || ro.object.material?.name || ro.object.material?.type,
+            ]
+            ;(counters.costs ??= []).push([...key, Math.round(t), Math.round(allocated / 1024)])
+          }
+          return result
+        }
+      }
       const original = backend.createRenderPipeline
       backend.createRenderPipeline = function (ro, ...args) {
         origin = [
@@ -170,6 +192,10 @@ function traceGPU() {
           vertex?.buffers?.map((b) => b?.arrayStride),
         ])
       }
+      if (name === 'createComputePipeline' || name === 'createComputePipelineAsync') {
+        const s = args[0].compute
+        ;(bin.kernels ??= []).push([Math.round(start), args[0].label, shaders.get(s.module)])
+      }
       if (name === 'copyExternalImageToTexture') {
         const s = args[0].source
         ;(bin.images ??= []).push([
@@ -193,6 +219,8 @@ function traceGPU() {
     'createShaderModule',
     'createRenderPipeline',
     'createRenderPipelineAsync',
+    'createComputePipeline',
+    'createComputePipelineAsync',
   ])
     track(GPUDevice, key)
   for (const key of ['submit', 'copyExternalImageToTexture', 'writeTexture']) track(GPUQueue, key)
@@ -253,6 +281,40 @@ async function sail(count) {
   const first = await new Promise((resolve) =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve(performance.now())))
   )
+  // The opening and camera changes can stall several frames before
+  // steady sampling. Keep the compile and upload events in frame order
+  // so we can also inspect the two frames ahead of a queue fence.
+  function transition(i, dt) {
+    const c = window.flushGPU()
+    const render = [
+      ...(c.createRenderPipeline?.pipelines || []),
+      ...(c.createRenderPipelineAsync?.pipelines || []),
+    ]
+    const compute = [
+      ...(c.createComputePipeline?.kernels || []),
+      ...(c.createComputePipelineAsync?.kernels || []),
+    ]
+    const upload = (c['writeBuffer:large']?.bytes || 0) + (c['writeBuffer:small']?.bytes || 0)
+    const allocated = (c['createBuffer:large']?.bytes || 0) + (c['createBuffer:small']?.bytes || 0)
+    const slow = Object.entries(c)
+      .filter(([, v]) => v.max >= 4)
+      .map(([k, v]) => [k, Math.round(v.max)])
+    return {
+      i,
+      ms: Math.round(dt),
+      cpu: Math.round(a.metrics.cpu),
+      gpu: Math.round(a.metrics.gpu),
+      kb: Math.round(upload / 1024),
+      newKB: Math.round(allocated / 1024),
+      ...(slow.length ? { slow } : {}),
+      ...(c.costs ? { costs: c.costs } : {}),
+      ...(c.copyExternalImageToTexture ? { images: c.copyExternalImageToTexture.images } : {}),
+      ...(render.length ? { render } : {}),
+      ...(compute.length ? { compute } : {}),
+    }
+  }
+  const trace = a && !!window.flushGPU
+  const opening = trace ? transition(-1, first - ready) : undefined
   const runs = []
   async function sampleDraws() {
     if (!window.flushGPU || !a) return
@@ -297,6 +359,7 @@ async function sail(count) {
   }
   // Zero samples is a cold-start-only trial, still requiring two live frames.
   for (const view of !count ? [] : a ? ['beam', 'mgd', 'cabin', 'qd', 'beam'] : ['aboard']) {
+    const events = trace ? [] : undefined
     const times = [],
       cpu = [],
       gpu = [],
@@ -313,6 +376,7 @@ async function sail(count) {
       const now = performance.now()
       if (document.hidden || (!a && !b) || a?.metrics.auto)
         throw Error('Benchmark lost visibility or fixed quality')
+      if (trace) events.push(transition(i, now - last))
       times.push(now - last)
       last = now
       if (a) {
@@ -357,6 +421,7 @@ async function sail(count) {
       draws: stats(draws.slice(36)),
       triangles: stats(triangles.slice(36)),
       times,
+      events,
       probe: await sampleDraws(),
     })
   }
@@ -374,6 +439,7 @@ async function sail(count) {
     resources,
     stages,
     startup,
+    opening,
     sources: startup && a?.ship.yard.stats.sectors.sources,
     assembly: a && {
       workers: a.ship.yard.stats.sectors.workers,
@@ -613,7 +679,10 @@ try {
     if (flags.length < 2 || flags.some((row) => row[4] > timeline.get('victory:prime')))
       errors.push('Flag textures submitted after shader work')
     if (
-      primed < 36 ||
+      primed < 46 ||
+      ['clouds', 'waves', 'filters'].some(
+        (k) => !(timeline.get('victory:' + k) <= timeline.get('victory:prime'))
+      ) ||
       !(timeline.get('victory:prime') < timeline.get('victory:weatherDeck')) ||
       !(timeline.get('victory:primed') <= timeline.get('victory:ship'))
     )

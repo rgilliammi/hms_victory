@@ -87,7 +87,7 @@ function examples({ body, rig, sails, ropes, flags, props }, add) {
   })
 }
 
-export async function primeShip(renderer, scene, pass, M, fittings) {
+export async function primeShip(renderer, scene, pass, M, fittings, horizon = []) {
   const group = new Group()
   const formats = new Set()
   const add = (name, g, receive = true, instanced = false) => {
@@ -101,6 +101,10 @@ export async function primeShip(renderer, scene, pass, M, fittings) {
   }
   if (fittings) examples(fittings, add)
   else {
+    for (const o of horizon) {
+      const format = formatOf(o.geometry)
+      if (format) add(o.material, format, o.receiveShadow)
+    }
     const simple = layout(true, false, false),
       wide = layout(true, true, false),
       source = layout(false, false, false, true),

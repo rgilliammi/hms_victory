@@ -40,7 +40,18 @@ import raftsURL from './materials/rafts.webp'
 import foamURL from './materials/foam.webp'
 import { stations, sprayBand, hullWidth, impactRate, sprayLaunch, waterMark } from './wake.js'
 import { condition, hullElevation, readKelvin } from './kelvin.js'
-import { W, spec, rebuild, settle, compute, makeOcean, setHull, initWake, height } from './ocean.js'
+import {
+  W,
+  spec,
+  rebuild,
+  settle,
+  compute,
+  makeOcean,
+  setHull,
+  initWake,
+  prepareWaves,
+  height,
+} from './ocean.js'
 import { loadShip, U, T, gustPh, soak, deckY, sheer, bones } from './ship.js'
 import { Sim } from './sim.js'
 import { controller } from './gamepad.js'
@@ -59,159 +70,7 @@ const $ = (s) => document.querySelector(s),
   EYE_HOLD = 0.75,
   V = (x, y, z) => new THREE.Vector3(x, y, z),
   calm = matchMedia('(prefers-reduced-motion: reduce)').matches
-function fail(message, graphics = false) {
-  const url = new URL(location.href)
-  const automatic = !url.searchParams.get('render')
-  url.searchParams.set('render', 'aboard')
-  // A renderer may already have claimed the canvas. Start WebGL on a clean
-  // page, preserving any other options and avoiding a fallback loop.
-  if (graphics && automatic) {
-    location.replace(url)
-    return
-  }
-  $('#bar').hidden = true
-  $('#loadmsg').textContent = message
-  const link = document.createElement('a')
-  link.href = url.href
-  link.textContent = 'Walk the ship with WebGL'
-  link.className = 'walkFallback'
-  $('#loadmsg').after(link)
-}
-const st = (p, m) => {
-  $('#bar').value = p
-  $('#loadmsg').textContent = m
-}
-// A browser may not paint between successive awaited microtasks. Yield
-// between the CPU-heavy fits, including in tabs without animation frames.
-function loading(progress, stage) {
-  st(progress, stage)
-  return new Promise((resolve) => setTimeout(resolve, 0))
-}
-async function boot() {
-  performance.mark('victory:boot')
-  let renderer
-  try {
-    if (!navigator.gpu || !(await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })))
-      throw Error('No WebGPU adapter available')
-    renderer = new THREE.WebGPURenderer({
-      canvas: $('#view'),
-      antialias: Boolean(profile.msaa),
-      outputBufferType: THREE.HalfFloatType,
-      reversedDepthBuffer: true,
-      powerPreference: 'high-performance',
-      requiredLimits: {},
-    })
-    await renderer.init()
-    if (!renderer.backend.isWebGPUBackend) throw Error('WebGPU initialization failed')
-  } catch (error) {
-    console.warn('WebGPU unavailable', error)
-    return fail('Desktop rendering needs a working WebGPU adapter. You can still explore every deck.', true)
-  }
-  uniformWrites(renderer.backend)
-  performance.mark('victory:device')
-  renderer.toneMapping = THREE.AgXToneMapping
-  renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = THREE.PCFShadowMap
-  const scene = new THREE.Scene(),
-    camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.047, 40000)
-  const sun = new THREE.DirectionalLight(0xffffff, 1)
-  // Warm low directional daylight independently of sky and lamp colour.
-  const amber = smoothstep(0.52, 0.14, S.light.y).mul(S.day)
-  const sunTint = new THREE.Vector3(1, 1, 1)
-  sun.colorNode = rigSun.mul(uniform(sunTint))
-  sun.castShadow = true
-  sun.shadow.mapSize.set(4096, 4096)
-  Object.assign(sun.shadow.camera, { left: -52, right: 52, top: 52, bottom: -52, near: 10, far: 330 })
-  sun.shadow.bias = -0.000095
-  sun.shadow.normalBias = 0.018
-  sun.shadow.camera.updateProjectionMatrix()
-  scene.add(sun, sun.target)
-  const snap = stabilize(sun)
-  let ocean,
-    exposure = 0,
-    expoWant = 0.9,
-    inside = 0
-  const pm = new THREE.PMREMGenerator(renderer),
-    envScene = new THREE.Scene(),
-    envSky = makeSky(true)
-  envScene.add(envSky)
-  let env,
-    envT = 0,
-    envDirty = true
-  const sp = pass(scene, camera)
-  let priming
-  const releasePrime = []
-  const prime =
-    profile.msaa && !qa.size && !new URLSearchParams(location.search).has('inspectLight')
-      ? (M, fittings) => {
-          if (!priming) {
-            env = pm.fromScene(envScene, 0, 1, 30000)
-            scene.environment = env.texture
-            envT = -Infinity
-          }
-          const start = () =>
-            primeShip(renderer, scene, sp, M, fittings)
-              .then((free) => {
-                releasePrime.push(free)
-              })
-              .catch((error) => {
-                console.warn('Deferred pipeline preparation unavailable', error)
-              })
-          priming = priming ? priming.then(start) : start()
-        }
-      : null
-  st(8, 'Rigging')
-  const seaData = Promise.all([
-    new THREE.TextureLoader().loadAsync('noise.webp'),
-    fetch('ship/hull.bin').then((r) => {
-      if (!r.ok) throw Error('Missing hull field')
-      return r.arrayBuffer()
-    }),
-    loadSolid('ship/solid.vox'),
-    loadSolid('ship/passages.vox'),
-    new THREE.TextureLoader().loadAsync(foamURL),
-    new THREE.TextureLoader().loadAsync(raftsURL),
-    readKelvin(),
-  ]).then(([noise, hull, ...rest]) => {
-    const field = new Float32Array(hull)
-    noise.wrapS = noise.wrapT = THREE.RepeatWrapping
-    noise.colorSpace = THREE.NoColorSpace
-    noise.anisotropy = 8
-    noise.generateMipmaps = true
-    noise.minFilter = THREE.LinearMipmapLinearFilter
-    setHull(field)
-    performance.mark('victory:water')
-    return [noise, field, ...rest]
-  })
-  const [ship, [noise, hbA, solid, passages, foam, rafts, field]] = await Promise.all([
-    loadShip(
-      seaData.then(([texture]) => texture),
-      (e) => st(8 + 23 * Math.min(1, e.loaded / (e.total || 6.7e6)), 'Rigging'),
-      renderer,
-      loading,
-      prime
-    ),
-    seaData,
-  ])
-  await priming
-  st(79, 'Bending sail')
-  performance.mark('victory:ship')
-  foam.wrapS = foam.wrapT = THREE.RepeatWrapping
-  foam.colorSpace = THREE.NoColorSpace
-  rafts.wrapS = rafts.wrapT = THREE.RepeatWrapping
-  rafts.colorSpace = THREE.NoColorSpace
-  renderer.initTexture(foam)
-  renderer.initTexture(rafts)
-  initWake(noise, foam, rafts, field)
-  const towLayer = new THREE.Vector2(),
-    towWeights = new THREE.Vector4()
-  const sky = makeSky()
-  scene.add(sky, ship.root)
-  if (!new URLSearchParams(location.search).has('dayWatch'))
-    gangways(THREE, ship.root, false, ship.gangwayTimber)
-  const sim = new Sim(ship),
-    snd = new Sound(),
-    fx = new Fx(scene, noise)
+function prepareFilters(renderer, sp, scene, camera, amber) {
   const post = new THREE.RenderPipeline(renderer),
     optics = lens(sp, scene, camera, profile),
     col = optics.color
@@ -356,6 +215,189 @@ async function boot() {
     const patch = length(screenUV.sub(0.5)).lessThan(0.038)
     post.outputNode = vec4(patch.select(card, hot.select(vec3(1, 0, 0.25), rgb)), 1)
   }
+  return { post, optics, contact, gradeEnabled, stormLight, lensWash }
+}
+
+function fail(message, graphics = false) {
+  const url = new URL(location.href)
+  const automatic = !url.searchParams.get('render')
+  url.searchParams.set('render', 'aboard')
+  // A renderer may already have claimed the canvas. Start WebGL on a clean
+  // page, preserving any other options and avoiding a fallback loop.
+  if (graphics && automatic) {
+    location.replace(url)
+    return
+  }
+  $('#bar').hidden = true
+  $('#loadmsg').textContent = message
+  const link = document.createElement('a')
+  link.href = url.href
+  link.textContent = 'Walk the ship with WebGL'
+  link.className = 'walkFallback'
+  $('#loadmsg').after(link)
+}
+const st = (p, m) => {
+  $('#bar').value = p
+  $('#loadmsg').textContent = m
+}
+// A browser may not paint between successive awaited microtasks. Yield
+// between the CPU-heavy fits, including in tabs without animation frames.
+function loading(progress, stage) {
+  st(progress, stage)
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+async function boot() {
+  performance.mark('victory:boot')
+  let renderer
+  try {
+    if (!navigator.gpu || !(await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })))
+      throw Error('No WebGPU adapter available')
+    renderer = new THREE.WebGPURenderer({
+      canvas: $('#view'),
+      antialias: Boolean(profile.msaa),
+      outputBufferType: THREE.HalfFloatType,
+      reversedDepthBuffer: true,
+      powerPreference: 'high-performance',
+      requiredLimits: {},
+    })
+    await renderer.init()
+    if (!renderer.backend.isWebGPUBackend) throw Error('WebGPU initialization failed')
+  } catch (error) {
+    console.warn('WebGPU unavailable', error)
+    return fail('Desktop rendering needs a working WebGPU adapter. You can still explore every deck.', true)
+  }
+  uniformWrites(renderer.backend)
+  performance.mark('victory:device')
+  renderer.toneMapping = THREE.AgXToneMapping
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = THREE.PCFShadowMap
+  const scene = new THREE.Scene(),
+    camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.047, 40000)
+  const sun = new THREE.DirectionalLight(0xffffff, 1)
+  // Warm low directional daylight independently of sky and lamp colour.
+  const amber = smoothstep(0.52, 0.14, S.light.y).mul(S.day)
+  const sunTint = new THREE.Vector3(1, 1, 1)
+  sun.colorNode = rigSun.mul(uniform(sunTint))
+  sun.castShadow = true
+  sun.shadow.mapSize.set(4096, 4096)
+  Object.assign(sun.shadow.camera, { left: -52, right: 52, top: 52, bottom: -52, near: 10, far: 330 })
+  sun.shadow.bias = -0.000095
+  sun.shadow.normalBias = 0.018
+  sun.shadow.camera.updateProjectionMatrix()
+  scene.add(sun, sun.target)
+  const snap = stabilize(sun)
+  let ocean,
+    exposure = 0,
+    expoWant = 0.9,
+    inside = 0
+  const pm = new THREE.PMREMGenerator(renderer),
+    envScene = new THREE.Scene(),
+    envSky = makeSky(true)
+  envScene.add(envSky)
+  let env,
+    envT = 0,
+    envDirty = true
+  const sp = pass(scene, camera)
+  let skyState, preparedSky, preparedOcean, earlyFilters
+  function celestial(w) {
+    const el = 42 * Math.sin(((w.time / 60 - 6.35) / 11.2) * Math.PI) - 1
+    const h = (w.time / 60 - 6.35) / 11.2,
+      e2 = h > 0 && h < 1 ? el : Math.max(-20, -1 - 90 * Math.min(Math.abs(h), Math.abs(h - 1)))
+    const sunEl = Math.min(e2, 41)
+    const moon = setSun(sunEl, w.cloud, (13 + (w.sunOffset ?? 0) + 180 * THREE.MathUtils.clamp(h, 0, 1)) * D)
+    skyState = { sunEl, moon, weather: { time: w.time, cloud: w.cloud, sunOffset: w.sunOffset } }
+    return skyState
+  }
+  let priming
+  const releasePrime = []
+  const prime =
+    profile.msaa && !qa.size && !new URLSearchParams(location.search).has('inspectLight')
+      ? (M, fittings) => {
+          if (!priming) {
+            env = pm.fromScene(envScene, 0, 1, 30000)
+            scene.environment = env.texture
+            envT = -Infinity
+            // Cloud density and sunlight are independent of hull assembly.
+            // Queue them now, after texture transfers but before the CPU
+            // builds the battery. Recheck the controls when the ship is ready.
+            celestial(readWeather())
+            Clouds.init(renderer)
+            performance.mark('victory:clouds')
+            preparedSky = makeSky()
+            preparedOcean = makeOcean()
+            prepareWaves(renderer)
+            // Compile the real post-processing chain on an empty scene
+            // behind the loading screen. Only for the single-view MSAA
+            // path. Temporal resolve and SSR need the finished materials.
+            earlyFilters = prepareFilters(renderer, sp, scene, camera, amber)
+            earlyFilters.post.render()
+            performance.mark('victory:filters')
+          }
+          const start = () =>
+            primeShip(renderer, scene, sp, M, fittings, [preparedSky, preparedOcean])
+              .then((free) => {
+                releasePrime.push(free)
+              })
+              .catch((error) => {
+                console.warn('Deferred pipeline preparation unavailable', error)
+              })
+          priming = priming ? priming.then(start) : start()
+        }
+      : null
+  st(8, 'Rigging')
+  const seaData = Promise.all([
+    new THREE.TextureLoader().loadAsync('noise.webp'),
+    fetch('ship/hull.bin').then((r) => {
+      if (!r.ok) throw Error('Missing hull field')
+      return r.arrayBuffer()
+    }),
+    loadSolid('ship/solid.vox'),
+    loadSolid('ship/passages.vox'),
+    new THREE.TextureLoader().loadAsync(foamURL),
+    new THREE.TextureLoader().loadAsync(raftsURL),
+    readKelvin(),
+  ]).then(([noise, hull, solid, passages, foam, rafts, field]) => {
+    const hb = new Float32Array(hull)
+    noise.wrapS = noise.wrapT = THREE.RepeatWrapping
+    noise.colorSpace = THREE.NoColorSpace
+    noise.anisotropy = 8
+    noise.generateMipmaps = true
+    noise.minFilter = THREE.LinearMipmapLinearFilter
+    setHull(hb)
+    foam.wrapS = foam.wrapT = THREE.RepeatWrapping
+    foam.colorSpace = THREE.NoColorSpace
+    rafts.wrapS = rafts.wrapT = THREE.RepeatWrapping
+    rafts.colorSpace = THREE.NoColorSpace
+    renderer.initTexture(foam)
+    renderer.initTexture(rafts)
+    initWake(noise, foam, rafts, field)
+    performance.mark('victory:water')
+    return [noise, hb, solid, passages, foam, field]
+  })
+  const [ship, [noise, hbA, solid, passages, foam, field]] = await Promise.all([
+    loadShip(
+      seaData.then(([texture]) => texture),
+      (e) => st(8 + 23 * Math.min(1, e.loaded / (e.total || 6.7e6)), 'Rigging'),
+      renderer,
+      loading,
+      prime
+    ),
+    seaData,
+  ])
+  await priming
+  st(79, 'Bending sail')
+  performance.mark('victory:ship')
+  const towLayer = new THREE.Vector2(),
+    towWeights = new THREE.Vector4()
+  const sky = preparedSky ?? makeSky()
+  scene.add(sky, ship.root)
+  if (!new URLSearchParams(location.search).has('dayWatch'))
+    gangways(THREE, ship.root, false, ship.gangwayTimber)
+  const sim = new Sim(ship),
+    snd = new Sound(),
+    fx = new Fx(scene, noise)
+  const { post, optics, contact, gradeEnabled, stormLight, lensWash } =
+    earlyFilters ?? prepareFilters(renderer, sp, scene, camera, amber)
   $('#filter').onclick = () => {
     gradeEnabled.value = 1 - gradeEnabled.value
     $('#filter').setAttribute('aria-pressed', String(!!gradeEnabled.value))
@@ -733,19 +775,17 @@ async function boot() {
         spDirty = performance.now() + 60
         spEstablished ||= established
       }
-      const relight = app.w?.time !== w.time || app.w?.cloud !== w.cloud || app.w?.sunOffset !== w.sunOffset
+      const previous = skyState?.weather
+      const relight =
+        !previous ||
+        previous.time !== w.time ||
+        previous.cloud !== w.cloud ||
+        previous.sunOffset !== w.sunOffset
       stormLight.value =
         THREE.MathUtils.smoothstep(w.wind, 31, 38) * THREE.MathUtils.smoothstep(w.cloud, 1.65, 2)
       app.w = w
-      const el = 42 * Math.sin(((w.time / 60 - 6.35) / 11.2) * Math.PI) - 1
-      const h = (w.time / 60 - 6.35) / 11.2,
-        e2 = h > 0 && h < 1 ? el : Math.max(-20, -1 - 90 * Math.min(Math.abs(h), Math.abs(h - 1)))
-      app.sunEl = Math.min(e2, 41)
-      const moon = setSun(
-        app.sunEl,
-        w.cloud,
-        (13 + (w.sunOffset ?? 0) + 180 * THREE.MathUtils.clamp(h, 0, 1)) * D
-      )
+      const { sunEl, moon } = relight ? celestial(w) : skyState
+      app.sunEl = sunEl
       // The atmosphere already reddens the low sun. The ship takes that colour
       // unaltered, as the sea does.
       sunTint.set(1, 1, 1)
@@ -761,7 +801,7 @@ async function boot() {
       if (auto || native) q = 2
       if (q === app.q && auto === meter.m.auto && native === meter.m.native) return
       if (!ocean) {
-        ocean = makeOcean()
+        ocean = preparedOcean ?? makeOcean()
         optics.water?.(ocean)
         scene.add(ocean)
       }
@@ -1217,7 +1257,7 @@ async function boot() {
   ship.cutMaterials(!!app.cutOn)
   app.go('portrait')
   st(82, 'Watching the sky')
-  Clouds.init(renderer)
+  if (!Clouds.renderer) Clouds.init(renderer)
   walker.guns = ship.guns
   const stairs = (app.stairs = companionways(walker, J, deckY))
   const deckAt = (x, y) => {
