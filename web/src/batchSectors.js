@@ -16,12 +16,25 @@ export function batchSectors(cells, report = {}, limit = 2400000) {
   // Keep each upload bounded. Large single draws stay on the original path.
   const groups = []
   for (const source of byPosition.values()) {
+    // The renderer needs a centre for depth sorting even when
+    // frustumCulled is false. Without a sphere the first draw of
+    // EACH batch scans the entire shared vertex store twice. Reuse
+    // the union across this store so every split keeps its sort key.
+    const bounds = new T.Box3()
+    for (const { geo } of source) {
+      if (!geo.boundingBox) {
+        bounds.setFromBufferAttribute(geo.attributes.position)
+        break
+      }
+      bounds.union(geo.boundingBox)
+    }
+    const sphere = bounds.getBoundingSphere(new T.Sphere())
     let size = 0,
       group = []
     for (const cell of source) {
       const count = Math.max(cell.geo.index.count, cell.low.index.count)
       if (size + count > limit) {
-        if (group.length >= 3) groups.push(group)
+        if (group.length >= 3) groups.push({ group, bounds, sphere })
         size = 0
         group = []
       }
@@ -30,9 +43,9 @@ export function batchSectors(cells, report = {}, limit = 2400000) {
         size += count
       }
     }
-    if (group.length >= 3) groups.push(group)
+    if (group.length >= 3) groups.push({ group, bounds, sphere })
   }
-  for (const group of groups) {
+  for (const { group, bounds, sphere } of groups) {
     const first = group[0]
     if (
       group.length < 3 ||
@@ -59,6 +72,8 @@ export function batchSectors(cells, report = {}, limit = 2400000) {
       )
       const g = new T.BufferGeometry()
       g.attributes = { ...meshes[0].geometry.attributes }
+      g.boundingBox = bounds
+      g.boundingSphere = sphere
       g.setIndex(new T.BufferAttribute(new Uint32Array(capacity), 1))
       const item = new T.Mesh(g, meshes[0].material)
       item.frustumCulled = false

@@ -154,6 +154,13 @@ test('batch upload cap defers whole groups and preserves unbatched geometry', ()
   })
   const report = {},
     submit = batchSectors(cells, report, 9)
+  const batches = body.children.filter((o) => o.userData.drawOnly)
+  assert.equal(batches.length, 2)
+  for (const b of batches) {
+    assert.ok(b.geometry.boundingSphere, 'Sorting must never scan the shared store on first draw')
+    assert.deepEqual(b.geometry.boundingSphere.center.toArray(), [0.5, 0.5, 0])
+    assert.ok(b.geometry.boundingBox.containsPoint(new T.Vector3(0, 1, 0)))
+  }
   for (let i = 0; i < 4; i++) {
     for (const c of cells) c.mesh.layers.set(0)
     submit(false)
