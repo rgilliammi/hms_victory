@@ -59,6 +59,20 @@ test('the ship samples the drawn long waves to within centimetres', () => {
   assert.ok(height.ceiling > 1 && height.ceiling < 8)
 })
 
+test('both horizontal displacements wrap continuously across negative and positive FFT cells', () => {
+  Object.assign(spec, { U: 14, swell: 1.6, dir: 1.7 })
+  spectrum()
+  // 7 long and 50 medium patches cover the same length.
+  for (const t of [0, 0.06, 0.1, 0.11, 1.19]) {
+    for (const x of [-1500, -210, -1e-6, 0, 1e-6, 210, 1500]) {
+      const z = x / 3 + 31.23
+      const y = height(x, z, t)
+      assert.ok(Math.abs(height(x + 10500, z - 10500, t) - y) < 1e-10)
+      assert.ok(Math.abs(height(x - 10500, z + 10500, t) - y) < 1e-10)
+    }
+  }
+})
+
 test('a wind change grows the sea smoothly and keeps every phase', () => {
   Object.assign(spec, { U: 8 * 0.5144, swell: 0.5, dir: 0 })
   spectrum()

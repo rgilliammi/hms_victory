@@ -360,10 +360,19 @@ const lanczos = (x) => {
 }
 const wu = new Float64Array(TAPS),
   wv = new Float64Array(TAPS)
-function sample(m, field, part, x, z) {
+// The two displacements use the same coordinates, kernel and blend. Read
+// them together on each iteration of the inverse surface map. Both FFT
+// grids are powers of two, so wrapping also works for negative coordinates.
+const displacement = new Float64Array(2)
+function sample(m, x, z, flow) {
   const { M, L } = m,
-    a = m.slots[early][field][part],
-    b = m.slots[late][field][part],
+    mask = M - 1,
+    from = m.slots[early],
+    to = m.slots[late],
+    a = flow ? from.im[0] : from.re[0],
+    b = flow ? to.im[0] : to.re[0],
+    c = from.im[1],
+    d = to.im[1],
     u = (x / L) * M,
     v = (z / L) * M,
     iu = Math.floor(u),
@@ -374,15 +383,23 @@ function sample(m, field, part, x, z) {
     su += wu[i] = lanczos(u - iu - i + 2)
     sv += wv[i] = lanczos(v - iv - i + 2)
   }
-  let sum = 0
+  let sum = 0,
+    across = 0
   for (let j = 0; j < TAPS; j++) {
-    const row = ((((iv + j - 2) % M) + M) % M) * M
-    let line = 0
+    const row = ((iv + j - 2) & mask) * M
+    let line = 0,
+      side = 0
     for (let i = 0; i < TAPS; i++) {
-      const at = row + ((((iu + i - 2) % M) + M) % M)
+      const at = row + ((iu + i - 2) & mask)
       line += wu[i] * (a[at] + (b[at] - a[at]) * blend)
+      if (flow) side += wu[i] * (c[at] + (d[at] - c[at]) * blend)
     }
     sum += wv[j] * line
+    across += wv[j] * side
+  }
+  if (flow) {
+    flow[0] = sum / (su * sv)
+    flow[1] = across / (su * sv)
   }
   return sum / (su * sv)
 }
@@ -396,14 +413,15 @@ export function height(x, z, t) {
     let dx = 0,
       dz = 0
     for (const m of mirrors) {
-      dx += CH[m.c] * sample(m, 'im', 0, X, Z)
-      dz += CH[m.c] * sample(m, 'im', 1, X, Z)
+      sample(m, X, Z, displacement)
+      dx += CH[m.c] * displacement[0]
+      dz += CH[m.c] * displacement[1]
     }
     X = x + dx
     Z = z + dz
   }
   let h = 0
-  for (const m of mirrors) h += sample(m, 're', 0, X, Z)
+  for (const m of mirrors) h += sample(m, X, Z)
   return h
 }
 // Exact sum of the same bins, for tests.
