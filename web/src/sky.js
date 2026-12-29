@@ -254,6 +254,7 @@ const fillVol = Fn(() => {
   textureStore(vol, uvec3(x, y, z), vec4(pw, fine, clamp(broad, 0, 1), clamp(wisp, 0, 1))).toWriteOnly()
 })().compute(NV * NV * NV)
 const N3 = (p) => texture3D(vol, p).level(0)
+export { N3 as cloudNoise }
 // ------------------------------------------------------------------ cloud field: metres, x and z across the sea, y height
 const BASE = 760,
   TOP = float(1940).add(S.over.mul(1260)),

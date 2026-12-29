@@ -315,10 +315,17 @@ try {
               const aligned = cards.every(
                 (c) => Math.abs(Math.sin(c.rotation.y + a.sim.yaw + (13 * Math.PI) / 180)) < 0.02
               )
-              const g = a.ship.guns.find((g) => g.side === 1)
+              a.go('beam')
+              await step()
+              if (a.fx.powder) throw Error('Smoke allocated at idle')
+              const g = a.ship.guns.find((g) => g.side === 1 && g.deck === 'MGD')
               a.fire(g)
               const sparks = a.fx.P.some((q) => q.k === 2 && q.g > 0),
                 flash = a.fx.P.some((q) => q.heat > 0 && q.k === 0)
+              await step()
+              const cloud = a.fx.powder,
+                n = cloud?.geometry.instanceCount
+              if (!cloud?.visible || !n || n > 8) throw Error('Missing or duplicate powder volumes')
               return { night, day, aligned, sparks, flash }
             })
             assert.deepEqual(report, { night: true, day: true, aligned: true, sparks: true, flash: true })

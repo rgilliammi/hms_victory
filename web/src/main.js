@@ -74,7 +74,10 @@ const $ = (s) => document.querySelector(s),
 function prepareFilters(renderer, sp, scene, camera, amber) {
   const post = new THREE.RenderPipeline(renderer),
     optics = lens(sp, scene, camera, profile),
-    col = optics.color
+    smoke = uniform(0),
+    // The output transform expects premultiplied colour. Consume the
+    // transmission mask below and present the composite as opaque.
+    col = vec4(optics.color.rgb, mix(optics.color.a, 1, smoke))
   const contact = ao(sp.getTextureNode('depth'), null, camera)
   contact.radius.value = 0.46
   contact.thickness.value = 0.23
@@ -104,10 +107,14 @@ function prepareFilters(renderer, sp, scene, camera, amber) {
     weights = weights.add(w)
   }
   const ambientVisibility = average.div(weights).clamp(0, 1)
-  const shade = ambientVisibility
+  const surfaceShade = ambientVisibility
     .mul(0.82)
     .add(0.18)
     .mul(mix(1, ambientVisibility.mul(0.38).add(0.62), smoothstep(9, 2, abs(z))))
+  // Retain only the contribution of the opaque layer behind the smoke.
+  // Its front-to-back transmission is already in the colour buffer's alpha.
+  const obscured = sp.getTextureNode().a.oneMinus().clamp(0, 1).mul(smoke)
+  const shade = mix(surfaceShade, 1, obscured)
   // An isolated HDR sample from a glossy fitting can light up a whole
   // bench for one frame. Limit energy entering the blur, leaving the
   // directly viewed flame, sun and exterior pass untouched.
@@ -130,7 +137,7 @@ function prepareFilters(renderer, sp, scene, camera, amber) {
               [0, 1],
               [0, -1],
             ]) {
-              const adjacent = col
+              const adjacent = optics.color
                 .sample(screenUV.add(pixel.mul(vec2(dx, dy))))
                 .level(0)
                 .rgb.toVar()
@@ -216,7 +223,7 @@ function prepareFilters(renderer, sp, scene, camera, amber) {
     const patch = length(screenUV.sub(0.5)).lessThan(0.038)
     post.outputNode = vec4(patch.select(card, hot.select(vec3(1, 0, 0.25), rgb)), 1)
   }
-  return { post, optics, contact, gradeEnabled, stormLight, lensWash }
+  return { post, optics, contact, gradeEnabled, stormLight, lensWash, smoke }
 }
 
 function fail(message, graphics = false) {
@@ -398,7 +405,7 @@ async function boot(check) {
   const sim = new Sim(ship),
     snd = new Sound(),
     fx = new Fx(scene, noise)
-  const { post, optics, contact, gradeEnabled, stormLight, lensWash } =
+  const { post, optics, contact, gradeEnabled, stormLight, lensWash, smoke } =
     earlyFilters ?? prepareFilters(renderer, sp, scene, camera, amber)
   $('#filter').onclick = () => {
     gradeEnabled.value = 1 - gradeEnabled.value
@@ -728,7 +735,11 @@ async function boot(check) {
           .normalize()
           .dot(V(1, 0, 0).applyQuaternion(camera.quaternion)),
         ds = p.distanceTo(camera.position)
-      fx.muzzle(p, d, V(sim.u * Math.cos(sim.yaw), 0, -sim.u * Math.sin(sim.yaw)), wv)
+      // Vent plumes start at the modeled lock in battery.js. Keep
+      // the trapped wisp in the rolling deck's frame, the jet in air.
+      const vent = g.k === 'gun' ? V(0.136, 0.272, 0).applyMatrix4(g.live) : null
+      const velocity = V(sim.u, 0, sim.v).applyAxisAngle(V(0, 1, 0), sim.yaw)
+      fx.muzzle(p, d, velocity, wv, vent)
       snd.gun(ds, pan, g.k === 'gun' ? 1 : 1.25)
       sim.recoilHeel -= g.side * 0.00055
       flash = Math.max(flash, 1)
@@ -1849,6 +1860,8 @@ async function boot(check) {
       envDirty = false
       envT = now
     }
+    if (fx.mesh.visible) fx.powder?.prepare(camera, ship.root.matrixWorld)
+    smoke.value = fx.mesh.visible && fx.powder?.visible ? 1 : 0
     ship.rig.userData.sortBlocks(camera)
     ship.yard.step(camera)
     ship.passage.step(camera, app.cutOn)

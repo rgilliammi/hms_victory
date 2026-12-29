@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 
-export function encoder(fps) {
+export function encoder(fps, crf = 15) {
+  if (!Number.isInteger(crf) || crf < 0 || crf > 51) throw Error('Invalid video quality')
   const child = spawn(
     'ffmpeg',
     [
@@ -19,7 +20,7 @@ export function encoder(fps) {
       '-c:v',
       'libx264',
       '-crf',
-      '15',
+      String(crf),
       // Fractional pixel ratios can leave an odd backing buffer.
       // Pad up to one pixel per side without resampling the scene.
       '-vf',

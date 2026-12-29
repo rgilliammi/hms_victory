@@ -32,6 +32,9 @@ if (
   throw Error('Usage: node qa/first-sail.mjs output engine width height frames mode [Chrome Mbit/s]')
 
 const diagnostic = process.env.VICTORY_DIAGNOSE === '1'
+const salvo = process.env.VICTORY_GUNNERY === '1'
+if (salvo && (mode === 'aboard' || count < 240 || diagnostic))
+  throw Error('Use a desktop mode with at least 240 live frames for a broadside')
 
 // Optional instrumented run. Never use these timings for FPS comparisons.
 function traceGPU() {
@@ -265,7 +268,7 @@ function observe() {
   }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] })
 }
 
-async function sail(count) {
+async function sail({ count, salvo }) {
   const start = performance.now()
   while (document.querySelector('#go')?.hidden !== false) {
     if (
@@ -381,7 +384,8 @@ async function sail(count) {
     }
   }
   // Zero samples is a cold-start-only trial, still requiring two live frames.
-  for (const view of !count ? [] : a ? ['beam', 'mgd', 'cabin', 'qd', 'beam'] : ['aboard']) {
+  const route = salvo ? ['beam'] : a ? ['beam', 'mgd', 'cabin', 'qd', 'beam'] : ['aboard']
+  for (const view of !count ? [] : route) {
     const events = trace ? [] : undefined
     const times = [],
       cpu = [],
@@ -393,7 +397,19 @@ async function sail(count) {
     const up = a?.camera.up.clone().set(0, 1, 0)
     const before = performance.now()
     if (a) a.go(view)
-    let last = before
+    // Fire on the same bearing with the same spacing on both revisions.
+    // Include the first use of powder in the measured interval.
+    let charge
+    if (salvo) {
+      if (a.fx.powder) throw Error('Allocated smoke before firing')
+      a.sim.ports = a.sim.portsWant = 1
+      charge = a.ship.guns.filter((g) => g.side === 1).sort((g, h) => h.m.elements[12] - g.m.elements[12])
+      if (charge.length !== 52) throw Error('Incomplete battery')
+    }
+    let last = before,
+      next = 0,
+      peak = 0,
+      start
     for (let i = 0; i < count + 36; i++) {
       await new Promise(requestAnimationFrame)
       const now = performance.now()
@@ -403,6 +419,15 @@ async function sail(count) {
       times.push(now - last)
       last = now
       if (a) {
+        if (charge) {
+          if (i === 35) start = a.sim.t
+          while (next < charge.length && a.sim.t >= start + 0.062 * next) {
+            const g = charge[next++]
+            a.fire(g)
+            if (!g.rec) throw Error('Gun not ready')
+          }
+          peak = Math.max(peak, a.fx.powder?.geometry.instanceCount || 0)
+        }
         const m = a.metrics
         if (turn) {
           const delta = (Math.cos((i * 2 * Math.PI) / count) * 2.5) / count
@@ -433,6 +458,7 @@ async function sail(count) {
     runs.push({
       view,
       turn,
+      salvo: charge && { fired: next, peak, seconds: a.sim.t - start },
       frame,
       fps: 1000 / frame.mean,
       overBudget: steady.filter((n) => n >= 10).length,
@@ -551,7 +577,7 @@ async function firefox(url, errors) {
     if (diagnostic) await send('script.addPreloadScript', { functionDeclaration: traceGPU.toString() })
     await send('browsingContext.navigate', { context, url, wait: 'interactive' })
     const r = await send('script.evaluate', {
-      expression: '(' + sail.toString() + ')(' + count + ')',
+      expression: '(' + sail.toString() + ')(' + JSON.stringify({ count, salvo }) + ')',
       awaitPromise: true,
       target: { context },
     })
@@ -605,7 +631,7 @@ async function chrome(url, errors) {
       await profile.send('Profiler.start')
     }
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 })
-    const result = await page.evaluate(sail, count)
+    const result = await page.evaluate(sail, { count, salvo })
     if (profile) {
       const data = await profile.send('Profiler.stop')
       return JSON.stringify({ ...JSON.parse(result), profile: data.profile })
@@ -692,6 +718,8 @@ try {
         errors.push('Hull decoder no longer requested with first ship inputs')
     }
   }
+  if (salvo && (runs[0]?.salvo?.fired !== 52 || (!baseline && !runs[0].salvo.peak)))
+    throw Error('Broadside did not complete in view. Increase the sample duration.')
   if (mode === 'standard' && diagnostic && !baseline) {
     const pipelines = ['createRenderPipeline', 'createRenderPipelineAsync'].flatMap(
       (k) => result.startup?.[k]?.pipelines ?? []

@@ -1,3 +1,4 @@
+import { makePowder } from './powder.js'
 import { textureContext } from './texels.js'
 // Powder smoke, spray, shot splashes and gulls.
 import * as THREE from 'three/webgpu'
@@ -176,7 +177,7 @@ export class Fx {
     if (this.P.length < MAX)
       this.P.push({ age: 0, seed: Math.random() * 9, k: 0, heat: 0, a: 1, g: 0, drag: 0.5, grow: 1, ...o })
   }
-  muzzle(p, d, sv, wind) {
+  muzzle(p, d, sv, wind, vent) {
     // p muzzle, d direction (world), sv ship velocity
     // Short luminous jet, incandescent grains and the slower expanding powder cloud.
     for (let i = 0; i < 13; i++) {
@@ -198,24 +199,11 @@ export class Fx {
         drag: 2.7,
       })
     }
-    for (let i = 0; i < 15; i++) {
-      const f = Math.random(),
-        v = d
-          .clone()
-          .multiplyScalar(4 + f * 30)
-          .add(new THREE.Vector3((Math.random() - 0.5) * 5, Math.random() * 2.4, (Math.random() - 0.5) * 5))
-      this.add({
-        p: p.clone().addScaledVector(d, 0.3 + f * 1.5),
-        v: v.add(sv),
-        wind,
-        size: 0.5 + Math.random() * 0.7,
-        grow: 0.74 + Math.random() * 0.65,
-        life: 9 + Math.random() * 8,
-        a: 0.72,
-        drag: 2.3,
-        rise: 0.26 + Math.random() * 0.56,
-      })
+    if (!this.powder) {
+      this.powder = makePowder()
+      this.mesh.add(this.powder)
     }
+    this.powder.shot(p, d, sv, wind, vent)
     for (let i = 0; i < 4; i++)
       this.add({
         p: p.clone().addScaledVector(d, 0.21 + i * 0.57),
@@ -317,7 +305,7 @@ export class Fx {
     }
     for (const q of P) q.d = q.p.distanceToSquared(cam)
     // The jet lights the freshly ejected cloud. Composite its short glow
-    // last so an end-on view cannot hide it behind 15 overlapping puffs.
+    // last so the jet remains visible head-on.
     P.sort((a, b) => Number(!!a.heat) - Number(!!b.heat) || b.d - a.d)
     P.forEach((q, i) => {
       const t = q.age / q.life
@@ -335,11 +323,15 @@ export class Fx {
         q.heat * (1 - t)
       )
     })
-    this.velocity.clearUpdateRanges()
-    if (P.length) this.velocity.addUpdateRange(0, P.length * 3)
-    this.velocity.needsUpdate = this.A.needsUpdate = this.B.needsUpdate = true
+    if (P.length)
+      for (const channel of [this.A, this.B, this.velocity]) {
+        channel.clearUpdateRanges()
+        channel.addUpdateRange(0, P.length * channel.itemSize)
+        channel.needsUpdate = true
+      }
     this.g.instanceCount = P.length
-    this.mesh.visible = P.length > 0
+    const smoke = this.powder?.advance(dt)
+    this.mesh.visible = P.length > 0 || !!smoke
     this.G.forEach((b, i) => {
       b.p += b.w * dt
       const x = ship.x + b.x + Math.cos(b.p) * b.r,
