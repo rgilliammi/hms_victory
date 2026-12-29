@@ -458,7 +458,12 @@ async function sail({ count, salvo }) {
     runs.push({
       view,
       turn,
-      salvo: charge && { fired: next, peak, seconds: a.sim.t - start },
+      salvo: charge && {
+        fired: next,
+        peak,
+        seconds: a.sim.t - start,
+        prepared: performance.getEntriesByName('victory:powderReady')[0]?.startTime,
+      },
       frame,
       fps: 1000 / frame.mean,
       overBudget: steady.filter((n) => n >= 10).length,
@@ -473,6 +478,18 @@ async function sail({ count, salvo }) {
       events,
       probe: await sampleDraws(),
     })
+  }
+  // Exercise the optional firing pipelines separately, after the last
+  // ordinary measurement. Check both usage and new synchronous creations.
+  let firing
+  if (trace && count >= 60 && a.fx.primeBattery) {
+    if (a.fx.powder) throw Error('Unexpected firing in the survey')
+    window.flushGPU()
+    const gun = a.ship.guns.find((g) => g.side === 1 && g.deck === 'MGD')
+    a.fire(gun)
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+    firing = { count: a.fx.powder?.geometry.instanceCount, ...transition(-2, 0) }
   }
   const canvas = a?.renderer.domElement || document.querySelector('canvas')
   return JSON.stringify({
@@ -489,6 +506,7 @@ async function sail({ count, salvo }) {
     stages,
     startup,
     opening,
+    firing,
     sources: startup && a?.ship.yard.stats.sectors.sources,
     assembly: a && {
       workers: a.ship.yard.stats.sectors.workers,
@@ -776,9 +794,17 @@ try {
     // Inspect actual shader creations at camera changes. These formats
     // used to stall the first gun deck, cabin or quarterdeck frame.
     const late = runs.flatMap((r) => r.events.flatMap((e) => e.render || []))
-    // Count the opening 96 plus the three first-visit pipelines as a
-    // single budget. Moving work earlier must not compile it twice.
-    if (pipelines.length + late.length > 99) errors.push('Check for duplicate viewer pipelines')
+    // Keep the existing whole-route budget across startup, entry and
+    // every first visit including the optional firing effect.
+    late.push(...(result.opening?.render ?? []), ...(result.firing?.render ?? []))
+    if (count >= 60 && (!result.firing?.count || result.firing?.render?.length))
+      errors.push('Cold firing pipelines')
+    const all = [...pipelines, ...late]
+    const flagCasters = all.filter(
+      ([, origin, , , samples]) => samples === 1 && ['admiral', 'ensign'].includes(origin?.[1])
+    )
+    if (flagCasters.length !== 1) errors.push('Expected one shared flag shadow pipeline')
+    if (all.length > 99) errors.push('Check for duplicate viewer pipelines ' + all.length)
     if (count >= 60) {
       const unused = result.startup?.createRenderPipelineAsync?.pipelines?.filter((p) => !p[6].calls) || []
       if (unused.length) errors.push('Unused primed shaders ' + unused.map((p) => p[6].label))

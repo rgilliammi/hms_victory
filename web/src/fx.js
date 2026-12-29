@@ -179,6 +179,32 @@ export class Fx {
     if (this.P.length < MAX)
       this.P.push({ age: 0, seed: Math.random() * 9, k: 0, heat: 0, a: 1, g: 0, drag: 0.5, grow: 1, ...o })
   }
+  // Isolate shader compilation from the first recoil. Compile just two
+  // invisible shells while the first view is in flight, against the same render
+  // target and MRT layout. No smoke, depth copy or draw at idle.
+  async primeBattery(renderer, pass) {
+    if (this.powder || this.prepared) return
+    const cloud = (this.prepared = makePowder(this.rafts))
+    const pair = [cloud, cloud.marks]
+    const group = new THREE.Group()
+    group.add(...pair)
+    const previous = renderer.getRenderTarget(),
+      mrt = renderer.getMRT()
+    let pending
+    try {
+      for (const mesh of pair) mesh.visible = true
+      renderer.setRenderTarget(pass.renderTarget)
+      renderer.setMRT(pass.getMRT())
+      pending = renderer.compileAsync(group, pass.camera, pass.scene)
+    } finally {
+      for (const mesh of pair) mesh.visible = false
+      renderer.setRenderTarget(previous)
+      renderer.setMRT(mrt)
+      group.remove(...pair)
+    }
+    await pending
+    performance.mark('victory:powderReady')
+  }
   muzzle(p, d, sv, wind, vent) {
     // p muzzle, d direction (world), sv ship velocity
     // Short luminous jet, incandescent grains and the slower expanding powder cloud.
@@ -202,7 +228,8 @@ export class Fx {
       })
     }
     if (!this.powder) {
-      this.powder = makePowder(this.rafts)
+      this.powder = this.prepared ?? makePowder(this.rafts)
+      this.prepared = null
       this.mesh.add(this.powder, this.powder.marks)
     }
     this.powder.shot(p, d, sv, wind, vent)

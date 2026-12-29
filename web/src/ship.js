@@ -3099,6 +3099,10 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   await loading?.(44, 'Hoisting the colours')
   // --- flags
   const flag = (name, img, L, H, at) => {
+    // Feed both flags the same shaders, including in the sun pass. Keep
+    // precomputed amplitudes at the original precision before uniform upload.
+    const cloth = uniform(new THREE.Vector4(L, -H, H * 0.123, H * 0.066)),
+      edge = uniform(new THREE.Vector2(H * 0.03, name === 'ensign' ? 10 : 6))
     const g = new THREE.PlaneGeometry(1, 1, 72, 28),
       m = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, roughness: 0.9 }),
       u = attribute('uv', 'vec2'),
@@ -3126,7 +3130,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
                 .mul(0.34)
             )
             .mul(e)
-            .mul(H * 0.123)
+            .mul(cloth.z)
             .mul(
               sin(T.mul(1.38).sub(t.mul(3)))
                 .mul(0.116)
@@ -3135,19 +3139,19 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
             .mul(U_[name].y),
           dr = U_[name].x
         return vec3(
-          t.mul(L).mul(0.95).mul(dr.mul(-0.55).add(1)),
+          t.mul(cloth.x).mul(0.95).mul(dr.mul(-0.55).add(1)),
           s
-            .mul(-H)
-            .sub(t.mul(t).mul(L).mul(dr.mul(0.8).add(0.05)))
+            .mul(cloth.y)
+            .sub(t.mul(t).mul(cloth.x).mul(dr.mul(0.8).add(0.05)))
             .add(
               sin(T.mul(5.6).sub(t.mul(11)).add(s.mul(2.2)))
                 .mul(t.pow(3))
-                .mul(H * 0.066)
+                .mul(cloth.w)
             )
             .add(
               cos(t.mul(9).sub(T.mul(6)))
                 .mul(t)
-                .mul(H * 0.03)
+                .mul(edge.x)
             ),
           w
         )
@@ -3155,10 +3159,10 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
     const p0 = P(t, s).toVar(),
       n = normalize(cross(P(t.add(0.01), s).sub(p0), P(t, s.sub(0.02)).sub(p0)))
     m.positionNode = p0
-    const vn = varying(n, 'vF' + name)
+    const vn = varying(n, 'vFlagNormal')
     m.normalNode = transformNormalToView(normalize(vn)).mul(faceDirection)
     const c = texture(img, u)
-    const panels = abs(fract(s.mul(name === 'ensign' ? 10 : 6).add(0.5)).sub(0.5))
+    const panels = abs(fract(s.mul(edge.y).add(0.5)).sub(0.5))
     const fold = smoothstep(0.026, 0.002, panels)
     const hem = smoothstep(0.992, 0.999, t).add(smoothstep(0.012, 0.001, t))
     m.colorNode = c.rgb

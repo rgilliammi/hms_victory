@@ -1939,7 +1939,11 @@ async function boot(check) {
   frame()
   performance.mark('victory:submitted')
   st(96, 'Waiting on the wind')
-  await renderer.backend.device.queue.onSubmittedWorkDone()
+  const afloat = renderer.backend.device.queue.onSubmittedWorkDone()
+  // The initial view is already in the queue. Overlap two small shaders
+  // with its presentation without extending the GPU fence or waiting for them.
+  fx.primeBattery(renderer, sp).catch((e) => console.warn('Firing effects will compile on use', e))
+  await afloat
   for (const release of releasePrime) release()
   performance.mark('victory:ready')
   st(100, 'Ready to sail')
