@@ -10,6 +10,55 @@ import { checkFrame, readTiles } from './frame.mjs'
 import { preview } from 'vite'
 import { chromium } from 'playwright-core'
 
+// A single shared material program must not also share the first page's
+// texture. Observe the actual sampled resources on the drawing path.
+// Three's JS material properties alone cannot reveal a stale bind group.
+async function checkPrinting(view) {
+  const a = window.victory
+  const [x, y, z] = a.views[view].bd
+  const book = a.ship.desk.props.find((p) => p.turn && p.home.distanceToSquared({ x, y, z }) < 0.6 ** 2)
+  if (!book) throw Error('Missing volume in ' + view)
+  const leaves = []
+  book.group.traverse((o) => {
+    if (o.material?.userData.print) leaves.push(o)
+  })
+  if (leaves.length !== 2) throw Error('Missing book leaves')
+  const backend = a.renderer.backend,
+    draw = backend.draw
+  const seen = new Set()
+  backend.draw = function (ro, ...args) {
+    const { object, material } = ro
+    if (leaves.includes(object) && material === object.material) {
+      const { map, userData } = material
+      if (map?.image?.width && map.name === 'history/' + userData.print + '.jpg') {
+        const samples = ro
+          .getBindings()
+          .flatMap((g) => g.bindings)
+          .filter((b) => b.isSampledTexture)
+        if (samples.some((b) => b.texture === map)) seen.add(userData.print)
+      }
+    }
+    return draw.call(this, ro, ...args)
+  }
+  try {
+    a.go(view)
+    for (let spread = 0; spread < 3; spread++) {
+      const [left, right] = leaves.map((l) => l.material.userData.print)
+      if (right !== left + 1 || seen.has(left)) throw Error('Unexpected book spread ' + [left, right])
+      const end = performance.now() + 15000
+      while (!seen.has(left) || !seen.has(right)) {
+        if (performance.now() > end)
+          throw Error('Drawing the wrong page for spread ' + [left, right] + ' after ' + [...seen])
+        await new Promise(requestAnimationFrame)
+      }
+      book.turn()
+    }
+  } finally {
+    backend.draw = draw
+  }
+  return [...seen].sort((a, b) => a - b)
+}
+
 // At maximum slosh, sample the actual liquid rings against the descending
 // (inside) part of each turned glass profile. Reserve 1.1% for hand-worked
 // glass displacement and the gap between facets.
@@ -175,7 +224,9 @@ try {
         await page.waitForFunction(
           () => {
             const s = window.aboard?.sound ?? window.victory?.snd
-            return s?.ctx?.state === 'running' && s.L.wind.g.gain.value > 0.01 && s.report && s.L.hull
+            return (
+              s?.ctx?.state === 'running' && s.L.wind.g.gain.value > 0.01 && s.report && s.L.hull && s.L.spray
+            )
           },
           undefined,
           // Software rendering can keep the first few animation frames busy
@@ -385,6 +436,8 @@ try {
             }
             await page.keyboard.press('e')
             assert(!(await page.evaluate(() => window.victory.fp.helm)), 'Cannot release helm')
+            assert.deepEqual(await page.evaluate(checkPrinting, 'book'), [19, 20, 59, 60, 89, 90])
+            assert.deepEqual(await page.evaluate(checkPrinting, 'voyage'), [51, 52, 53, 54, 55, 56])
           }
 
           assert.equal(await page.locator('#lens').inputValue(), mode)

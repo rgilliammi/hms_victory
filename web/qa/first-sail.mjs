@@ -307,6 +307,24 @@ async function sail({ count, salvo, probes }) {
   const coldHold = a?.ship.refit.hold && { ...a.ship.refit.hold }
   const dev = a?.renderer.backend.device
   const adapter = dev?.adapterInfo
+  // A GPU pipeline cache hit can still hide many synchronous TSL builds
+  // on the main thread. Track both layers during the first camera change.
+  const builds = []
+  if (a && window.flushGPU) {
+    const debug = a.renderer.debug
+    const previous = debug.onNodeBuilderCreated
+    debug.onNodeBuilderCreated = (builder, ro) => {
+      previous?.(builder, ro)
+      // The same callback receives compute nodes for the sea FFT.
+      if (!ro.object || !ro.material || ro.object.material !== ro.material) return
+      const m = ro.material
+      builds.push([
+        m.name || m.type,
+        m.userData.print ?? null,
+        ro.object.name || ro.object.parent?.parent?.name || '',
+      ])
+    }
+  }
   document.querySelector('#go').click()
   if (a) {
     a.drift = false
@@ -340,6 +358,7 @@ async function sail({ count, salvo, probes }) {
       gpu: Math.round(a.metrics.gpu),
       kb: Math.round(upload / 1024),
       newKB: Math.round(allocated / 1024),
+      ...(builds.length ? { builds: builds.splice(0) } : {}),
       ...(slow.length ? { slow } : {}),
       ...(c.costs ? { costs: c.costs } : {}),
       ...(c.copyExternalImageToTexture ? { images: c.copyExternalImageToTexture.images } : {}),
@@ -787,7 +806,22 @@ try {
       const unused = result.startup?.createRenderPipelineAsync?.pipelines?.filter((p) => !p[6].calls) || []
       if (unused.length) errors.push('Unused primed shaders ' + unused.map((p) => p[6].label))
     }
+    // Printers are a particularly easy regression. A different material
+    // object per page must not rebuild the same lighting graph.
+    const latePages = [result.opening, ...(runs[0]?.events ?? [])].flatMap(
+      (e) => e?.builds?.filter(([, print]) => print != null) ?? []
+    )
+    if (latePages.length) errors.push('Cold paper builds on the broadside ' + JSON.stringify(latePages))
+    const cabin = runs.find((r) => r.view === 'cabin')
+    if (cabin && count >= 60 && !mbps) {
+      const scans = cabin.events.flatMap((e) => e.images ?? []).filter(([, w, h]) => w === 3000 && h === 2133)
+      const expected = engine === 'firefox' ? 'bellin.jpg' : 'ImageBitmap'
+      if (scans.length !== 1 || scans[0][0] !== expected)
+        errors.push('Check cabin chart upload ' + expected + ' ' + JSON.stringify(scans))
+    }
     const firstVisit = [
+      'Spyglass lens',
+      'Spray and sparks',
       'Bow spill',
       'Laid breeching',
       'Joinery flame',
@@ -797,7 +831,14 @@ try {
     ]
     for (const [, source] of late)
       if (firstVisit.includes(source?.[1])) errors.push('Late pipeline for ' + source[1])
-    if (result.coldHold?.loaded) errors.push('Opening exterior built the hold')
+    if (
+      !result.coldHold ||
+      result.coldHold.loaded ||
+      result.coldHold.instances ||
+      result.coldHold.casksLoaded ||
+      result.coldHold.stonesLoaded
+    )
+      errors.push('Missing or warm hold on the opening exterior')
   }
   if (
     result.mode !== '?render=' + mode ||

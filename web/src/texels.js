@@ -1,7 +1,7 @@
 // In Firefox a canvas copied to WebGPU waits behind unrelated shader
 // work. Request a readback surface from its first draw. Keep the native
 // backend elsewhere as it affects rasterisation of thin strokes and blur.
-const firefox = /Firefox\//.test(globalThis.navigator?.userAgent || '')
+export const firefox = /Firefox\//.test(globalThis.navigator?.userAgent || '')
 export function textureContext(canvas, readback = firefox) {
   const c = readback ? canvas.getContext('2d', { willReadFrequently: true }) : canvas.getContext('2d')
   if (!c) throw Error('Unable to allocate texture canvas')

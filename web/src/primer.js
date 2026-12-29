@@ -60,6 +60,7 @@ function examples({ body, rig, sails, ropes, flags, props, probeMaterial }, add)
   body.traverse((o) => {
     const m = o.material
     if (
+      m?.name === 'Spyglass lens' ||
       o.geometry?.attributes.hookIndex ||
       o.name === 'Moving truck contacts' ||
       o.name === 'Loose fall contact'

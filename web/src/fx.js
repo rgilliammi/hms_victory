@@ -124,6 +124,7 @@ export class Fx {
     const cloud = mix(puff, spindrift, step(0.5, k))
     const sparks = mix(smoothstep(1, 0, r), beads, step(2.5, k))
     m.opacityNode = mix(cloud, sparks, step(1.5, k)).mul(al)
+    m.name = 'Spray and sparks'
     this.mesh = new THREE.Mesh(g, m)
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 5
@@ -179,28 +180,30 @@ export class Fx {
     if (this.P.length < MAX)
       this.P.push({ age: 0, seed: Math.random() * 9, k: 0, heat: 0, a: 1, g: 0, drag: 0.5, grow: 1, ...o })
   }
-  // Isolate shader compilation from the first recoil. Compile just two
-  // invisible shells while the first view is in flight, against the same render
-  // target and MRT layout. No smoke, depth copy or draw at idle.
+  // Isolate compilation from the first breaking wave and recoil. Prepare
+  // the sprites alongside the two smoke shells, against the same target
+  // and MRT layout. No new smoke, depth copy or draw at idle.
   async primeBattery(renderer, pass) {
     if (this.powder || this.prepared) return
     const cloud = (this.prepared = makePowder(this.rafts))
-    const pair = [cloud, cloud.marks]
+    const sprites = new THREE.Mesh(this.g, this.mesh.material)
+    sprites.frustumCulled = false
+    const effects = [sprites, cloud, cloud.marks]
     const group = new THREE.Group()
-    group.add(...pair)
+    group.add(...effects)
     const previous = renderer.getRenderTarget(),
       mrt = renderer.getMRT()
     let pending
     try {
-      for (const mesh of pair) mesh.visible = true
+      for (const mesh of effects) mesh.visible = true
       renderer.setRenderTarget(pass.renderTarget)
       renderer.setMRT(pass.getMRT())
       pending = renderer.compileAsync(group, pass.camera, pass.scene)
     } finally {
-      for (const mesh of pair) mesh.visible = false
+      for (const mesh of effects) mesh.visible = false
       renderer.setRenderTarget(previous)
       renderer.setMRT(mrt)
-      group.remove(...pair)
+      group.remove(...effects)
     }
     await pending
     performance.mark('victory:powderReady')

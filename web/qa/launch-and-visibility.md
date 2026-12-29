@@ -55,11 +55,17 @@ node qa/first-sail.mjs "$p/Startup" firefox 1920 1080 90 standard
 Remove-Item Env:VICTORY_DIAGNOSE
 node qa/wave-sweep.mjs firefox
 node qa/wave-sweep.mjs
+node qa/print-upload.mjs firefox
+node qa/print-upload.mjs
 ```
 
 The diagnostic instruments WebGPU. Discard its timing for frame-rate comparisons. Read the marks, canvas transfers, shader creation records, upload sizes and camera transitions in `first-sail.json`. Check the exterior before visiting any cabin. The continuous hold floor, collision and common materials stay available. Loose ballast and cask instances are built independently on demand. A cut or an open line through aligned hatches can legitimately request both. Static enclosed sections can still require CPU work before their GPU buffers are needed. The portable viewer uses a prebuilt mesh.
 
 The FFT test compares actual GPU displacements against the prior transform. A small kernel count by itself cannot tell whether the sea is correct.
+
+A chart can take longer to upload than the whole room takes to draw. The print test decodes every full scan both ways, uploads it to an sRGB texture with the same vertical orientation as in the viewer and reads it back. Inspect maximum channel differences and time in the copy call. The production diagnostics check the chosen upload source and count shader builds on entry. Chrome benefits from an already decoded bitmap. Firefox currently performs better with the decoded image element. Check both after engine changes. The browser suite also turns both books and verifies that the requested pages and the bound textures agree.
+
+For a new portable build, `node qa/bake-portable.mjs NEW_OUTSIDE_DIRECTORY --check` runs the same decoded geometry, ladder, room, helm, bow, rigging and image checks without storing JPEGs or a second report. Omit the flag to retain a visual review. Use a new directory for each bake.
 
 ## Visibility and transient light
 
