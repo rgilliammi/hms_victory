@@ -418,6 +418,13 @@ try {
           )
           // Include the port and doorway knees shortened for clearance.
           assert.equal(await page.evaluate(() => window.victory.ship.yard.stats.knees), 196)
+          const { faces, batches } = await page.evaluate(() => window.victory.ship.yard.stats.shadowPaths)
+          // Nine height bands may each end in one short batch. Prevent
+          // both a missing projection and quadratic growth of a single path.
+          assert(
+            faces >= 45000 && batches >= Math.ceil(faces / 64) && batches <= Math.ceil(faces / 64) + 8,
+            'Project the cabin furniture in bounded groups of complete triangles'
+          )
           assert.deepEqual(
             await page.evaluate(() => {
               const { canopies, headers, entryCuts } = window.victory.ship.measured.exterior.broadside
