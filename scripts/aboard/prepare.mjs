@@ -54,21 +54,35 @@ async function prepare(ship,T,opt,catalog,meta){
     header.lids.push({id:lidGroups.get(l.im),m:l.m.toArray(),shut:l.shut,open:l.open})
  }
  const damp=x=>Math.round(Math.min(1,Math.max(0,x))*255)
+ // Collapsing an eased edge leaves one corner shared by three faces, with a
+ // diagonal normal that shades a flat board like a cushion. Give a face back
+ // its own normal where a corner leans more than 40 degrees away from it.
+ // Coarse cylinders stay smooth, as do shapes that bend or were carved.
+ const rigid=new Set(['paint','wood','metal','gold','deck'])
  const encode=(g,idx,o,kind,tag,world,light)=>{
    const {position,normal,color,uv,uv1}=g.attributes
    const transformed=new Map()
+   const flat=V(),corner=V(),edge=V()
+   const square=rigid.has(kind)&&normal&&!g.attributes.drink
    const type=kinds.indexOf(kind),plain=!color
    const raw=o.material.color??new T.Color(.27,.19,.09)
    const base=raw.r===1&&raw.g===1&&raw.b===1?[.82,.74,.58]:raw.toArray().map(Math.sqrt)
    const nm=new T.Matrix3().getNormalMatrix(world)
-   function put(j,part){
+   function put(j,part,face){
+     if(face){
+       corner.fromBufferAttribute(normal,j)
+       const lean=corner.dot(flat)
+       if(Math.abs(lean)>=.766*corner.length())face=false
+     }
      const k=transformed.get(j)
-     if(k&&k[0]===part){part.idx.push(k[1]);return}
+     if(!face&&k&&k[0]===part){part.idx.push(k[1]);return}
      v.fromBufferAttribute(position,j).applyMatrix4(world)
-     if(normal)n.fromBufferAttribute(normal,j).applyMatrix3(nm).normalize()
+     if(face)n.copy(flat).applyMatrix3(nm).normalize()
+     else if(normal)n.fromBufferAttribute(normal,j).applyMatrix3(nm).normalize()
      else n.set(0,1,0)
      const dst=part.p.length/3
-     transformed.set(j,[part,dst]);part.idx.push(dst)
+     if(!face)transformed.set(j,[part,dst])
+     part.idx.push(dst)
      part.p.push(v.x,v.y,v.z)
      part.normal.push(Math.round(n.x*127),Math.round(n.y*127),Math.round(n.z*127),type)
      let rgb=plain?base:[color.getX(j),color.getY(j),color.getZ(j)]
@@ -100,7 +114,14 @@ async function prepare(ship,T,opt,catalog,meta){
       }
       let part=bins.get(id)
       if(!part){part={id,p:[],normal:[],col:[],surf:[],idx:[]};bins.set(id,part)}
-      put(idx[i],part);put(idx[i+1],part);put(idx[i+2],part)
+      let face=false
+      if(square){
+       a.fromBufferAttribute(position,idx[i]);b.fromBufferAttribute(position,idx[i+1]);c.fromBufferAttribute(position,idx[i+2])
+       flat.copy(b).sub(a).cross(edge.copy(c).sub(a))
+       face=flat.lengthSq()>1e-14
+       flat.normalize()
+      }
+      put(idx[i],part,face);put(idx[i+1],part,face);put(idx[i+2],part,face)
    }
  }
  const apertures=[]
@@ -183,7 +204,9 @@ async function prepare(ship,T,opt,catalog,meta){
    const staticLevel=parent==='Static_inside'||parent==='Static_outside'||name.startsWith('Section ')&&!!g.attributes.position.normalized
    const shell=['deck','hull'].includes(kind)
    const simple=name.startsWith('Turns ' )?.12:kind==='canvas'?.17:tag.startsWith('gun/')?.65:staticLevel?.44:shell?.65:kind==='ink'?.2:.105
-   if(!o.userData.cooperage&&idx.length>180&&!name.match(/^(ensign|admiral)$/)){
+   // Every port shares one of four lids. Keep them whole: their 12 mm boards
+   // are thinner than the allowance, which sank corners into the backing.
+   if(!o.userData.cooperage&&!tag.startsWith('lid/')&&idx.length>180&&!name.match(/^(ensign|admiral)$/)){
      const error=fine?.0012:shell?.004:kind==='canvas'?.043:staticLevel?.012:kind==='cloth'?.024:.018
      const [next]=simplify(idx,p.array,3*Math.floor(idx.length*simple/3),error,o.matrixWorld,['paint','cloth','wood','metal'].includes(kind)&&!count)
      if(next.length)idx=next
