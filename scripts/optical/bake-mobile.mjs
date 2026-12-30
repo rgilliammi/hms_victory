@@ -1,229 +1,252 @@
+// Build the miniature and the Quick Look model from the fitted ship.
+// node scripts/optical/bake-mobile.mjs Victory-Fitted.glb NEW_FOLDER
+// Everything seen from outside is kept, at the scale of a table model.
 import fs from 'node:fs'
 import {createRequire} from 'node:module'
 import {pathToFileURL,fileURLToPath} from 'node:url'
+import {gzipSync} from 'node:zlib'
+import {holes,visible} from './visible.mjs'
+
 const web=fileURLToPath(new URL('../../web/',import.meta.url)),require=createRequire(web+'package.json')
-const {NodeIO}=require('@gltf-transform/core'),{ALL_EXTENSIONS}=require('@gltf-transform/extensions')
-const io=new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({'draco3d.decoder':await require('draco3dgltf').createDecoderModule()})
-const input=await io.read(web+'public/ship/ship.glb'),nodes=input.getRoot().listNodes()
-const {components}=await import(pathToFileURL(web+'src/components.js'))
-const T=await import(pathToFileURL(web+'node_modules/three/build/three.module.js'))
-function part(pr){
- const g=new T.BufferGeometry()
- for(const [attr,key] of [['POSITION','position'],['NORMAL','normal'],['COLOR_0','color'],['TEXCOORD_0','uv'],['TEXCOORD_1','uv1']]){
-   const a=pr.getAttribute(attr)
-   if(a)g.setAttribute(key,new T.BufferAttribute(a.getArray(),a.getElementSize(),a.getNormalized()))
- }
- g.setIndex(new T.BufferAttribute(pr.getIndices().getArray(),1))
- return g
+const {NodeIO}=require('@gltf-transform/core')
+const load=(path)=>import(pathToFileURL(web+path))
+const T=await load('node_modules/three/build/three.module.js')
+const {USDZExporter}=await load('node_modules/three/examples/jsm/exporters/USDZExporter.js')
+const {MeshoptSimplifier:opt}=await load('node_modules/meshoptimizer/meshopt_simplifier.js')
+await opt.ready
+const [source,dest]=process.argv.slice(2)
+if(!source||!dest)throw Error('Supply the fitted GLB and an unused output folder')
+fs.mkdirSync(dest)
+const spec=JSON.parse(fs.readFileSync(web+'public/ship/ship.json'))
+
+// Mean linear colour of the timber map, lifted to the brightness it has on deck.
+const TIMBER=[.23,.194,.153]
+const RED=[.53,.016,.011],IVORY=[.95,.91,.79],BLUE=[.017,.043,.145],PANE=[.1,.13,.15]
+const flat={gold:[.62,.36,.075],glass:PANE}
+const sheet=new Set(['canvas','flag','glass'])
+const groups=new Map()
+function group(kind){
+  if(!groups.has(kind))groups.set(kind,{p:[],n:[],c:[],i:[]})
+  return groups.get(kind)
 }
 
-import {gzipSync} from 'node:zlib'
-const {USDZExporter}=await import(pathToFileURL(web+'node_modules/three/examples/jsm/exporters/USDZExporter.js'))
-const {MeshoptSimplifier:opt}=await import(pathToFileURL(web+'node_modules/meshoptimizer/meshopt_simplifier.js'))
-await opt.ready
-const spec=JSON.parse(fs.readFileSync(web+'public/ship/ship.json')),data=new Float32Array(fs.readFileSync(web+'public/ship/ropes.bin').buffer)
-const load=JSON.parse(fs.readFileSync(web+'src/materials/load.json')),dest=process.argv[2]
-if(!dest)throw Error('Provide an unused output directory')
-fs.mkdirSync(dest)
-const all=[],pal=[0x171812,0x29231b,0x482611,0x764324,0x995b33,0xb37342,0xcf8951,0xf2c36f,0x9d8971,0x473d33,0x413229,0x794627,0xa05d39,0x15243e,0x8c181c,0xe5ddc6,0x81929a,0xf0ca87,0xdccea9,0xc4b99d,0x96633f,0xefece2].map(x=>new T.Color(x))
-const v=new T.Vector3(),white=pal[21]
-function group(id){
- return all[id]??={verts:[],normals:[],colors:[],indices:[]}
-}
-function emit(g,pr,id,mat=null){
- const a=g.attributes,p=a.position,n=a.normal,col=a.color,raw=g.index.array
- const canvas=id==='canvas',shell=id==='hull'
- let idx=new Uint32Array(raw)
- if(idx.length>300&&id!=='flag'){
-   const amount=shell?.53:canvas?.13:id==='carved'?.29:.2
-   const [next]=opt.simplify(idx,p.array,3,3*Math.floor(idx.length*amount/3),shell?.012:canvas?.035:.044,['Prune','Permissive','ErrorAbsolute'])
-   if(next.length)idx=next
- }
- const color=new T.Color()
- const remaps=new Map(),normal=new T.Vector3()
- const colors=[],pos=[],norms=[]
- for(let i=0;i<p.count;i++){
-   v.fromBufferAttribute(p,i)
-   if(mat)v.applyMatrix4(mat)
-   const {x,y,z}=v
-   if(y< -5.6)v.y+=load.keelRise*Math.min(1,(-y-5.6)/2.46)**1.35
-   pos.push(v.clone())
-   normal.fromBufferAttribute(n,i)
-   if(mat)normal.transformDirection(mat)
-   norms.push(normal.clone())
-   if(canvas){
-     const u=a.uv.getX(i),q=a.uv.getY(i)
-     color.copy(pal[18]).multiplyScalar(.82+.11*Math.cos(u*1.27)+.028*Math.sin(q*.86))
-   }else if(id==='glass'||id==='pane')color.copy(pal[16])
-   else if(id==='gold')color.copy(pal[7])
-   else if(id==='flag')color.copy(pr)
-   else if(col){
-     color.setRGB(col.getX(i)**2,col.getY(i)**2,col.getZ(i)**2)
-     if(a.uv)color.multiplyScalar(.54+.51*Math.min(1,a.uv.getX(i)**2))
-   }else color.copy(pal[4])
-   colors.push(color.clone())
- }
- for(let i=0;i<idx.length;i+=3){
-   const i0=idx[i],c=colors[i0]
-   let bucket=0,d=Infinity
-   if(shell){
-     const {x,y,z}=v.copy(pos[i0]).add(pos[idx[i+1]]).add(pos[idx[i+2]]).multiplyScalar(1/3)
-     const h=y-(x<3?1.6*((3-x)/31)**2:.95*((x-3)/25)**2)
-     bucket=y<.17?12:((h>1.17&&h<2.46||h>3.44&&h<4.66||h>5.62&&h<6.74||h>7.7&&h<8.5)&&x<28.25?6:0)
-   }else{
-     for(let j=0;j<pal.length;j++){
-       const r=pal[j],diff=(r.r-c.r)**2+(r.g-c.g)**2+(r.b-c.b)**2
-       if(diff<d){d=diff;bucket=j}
-     }
-   }
-   if(shell){
-      // Clip faces at the strake boundaries before quantisation. Assigning a
-      // single colour at each triangle centre left a sawtooth at the wales.
-      const corners=[0,1,2].map(k=>{
-        const j=idx[i+k],p=pos[j]
-        const h=p.y-(p.x<3?1.6*((3-p.x)/31)**2:.95*((p.x-3)/25)**2)
-        return {p,n:norms[j],s:h,y:p.y}
-      })
-      let upper=corners
-      for(const [axis,height,paint] of [['y',.17,12],['s',1.17,0],['s',2.46,6],['s',3.44,0],['s',4.66,6],['s',5.62,0],['s',6.74,6],['s',7.7,0],['s',8.5,6],['s',Infinity,0]]){
-        if(!upper.length)break
-        const below=[],above=[]
-        let a=upper.at(-1)
-        for(const b of upper){
-          if((a[axis]<height)!==(b[axis]<height)){
-            const u=(height-a[axis])/(b[axis]-a[axis])
-            const pt={p:a.p.clone().lerp(b.p,u),n:a.n.clone().lerp(b.n,u).normalize(),y:a.y+u*(b.y-a.y),s:a.s+u*(b.s-a.s)}
-            below.push(pt);above.push(pt)
-          }
-          ;(b[axis]<height?below:above).push(b);a=b
-        }
-        if(below.length>2){
-          const k=paint===6&&Math.abs(v.z)<.42?0:paint
-          const bin=group(k),base=bin.verts.length/3
-          for(const pt of below){
-            bin.verts.push(...pt.p.toArray());bin.normals.push(...pt.n.toArray())
-            bin.colors.push(...pal[k].toArray())
-          }
-          for(let j=2;j<below.length;j++)bin.indices.push(base,base+j-1,base+j)
-        }
-        upper=above
-      }
-      continue
-   }
-   const o=group(bucket+(canvas||id==='cloth'||id==='pane'||id==='glass'?32:0))
-   for(let k=i;k<i+3;k++){
-      const j=idx[k],key=j*32+bucket
-      if(!remaps.has(key)){
-        remaps.set(key,o.verts.length/3)
-        o.verts.push(...pos[j].toArray())
-        o.normals.push(...norms[j].toArray())
-        o.colors.push(...(shell?pal[bucket]:colors[j]).toArray())
-      }
-      o.indices.push(remaps.get(key))
-   }
- }
-}
-for(const n of nodes){
- const name=n.getName()
- if(name==='Static_inside')continue
- for(const pr of n.getMesh().listPrimitives()){
-   const g=part(pr),id=pr.getMaterial().getName().slice(2)
-   if(name.startsWith('Gun_')){
-     // The pocket model uses a turned barrel with a dark bore.
-     continue
-   }
-   emit(g,pr,id)
- }
-}
-const tube=new T.LatheGeometry([[0,-.28],[.28,0],[.23,1.2],[.17,2.72],[.21,2.83],[.21,2.93],[.089,2.93],[.089,2.54],[0,2.54]].map(a=>new T.Vector2(...a)),10).rotateZ(-Math.PI/2)
-for(const gun of spec.guns)emit(tube,pal[0],'flag',new T.Matrix4().fromArray(gun.m))
-const rope=group(1),a=new T.Vector3(),b=a.clone(),delta=a.clone(),up=new T.Vector3(0,1,0),u=a.clone(),w=a.clone()
-for(let i=0;i<data.length;i+=12){
- if(data[i+3]<.021||data[i+1]<5||data[i+5]<5)continue
- a.fromArray(data,i);b.fromArray(data,i+4)
- const l=a.distanceTo(b)
- if(l<.2)continue
- delta.subVectors(b,a).normalize()
- u.crossVectors(delta,Math.abs(delta.y)>.95?new T.Vector3(0,0,1):up).normalize()
- w.crossVectors(delta,u)
- const base=rope.verts.length/3
- for(const point of [a,b])for(let j=0;j<3;j++){
-   normalAt(j)
-   function normalAt(k){
-    const t=k*2*Math.PI/3
-    v.copy(u).multiplyScalar(Math.cos(t)).addScaledVector(w,Math.sin(t))
-    rope.normals.push(...v.toArray());rope.colors.push(...pal[1].toArray())
-    rope.verts.push(...v.multiplyScalar(Math.min(.118,Math.max(.043,data[i+3]))).add(point).toArray())
-   }
- }
- for(let j=0;j<3;j++){
-    const z=base+j,q=base+(j+1)%3
-    rope.indices.push(z,q,z+3,z+3,q,q+3)
- }
-}
-for(const [key,width,height] of [['ensign',10,5],['admiral',4.6,3]]){
- const [x,y,z]=spec.flags[key],nx=112,ny=56
- for(let i=0;i<nx;i++)for(let j=0;j<ny;j++){
-  const r=(i+.5)/nx,t=(j+.5)/ny
-  let id=Math.abs(t-.5)<.067||Math.abs(r-.5)<.035?14:21
-  if(key==='ensign'&&r<.5&&t<.5){
-    const d=Math.min(Math.abs(r-t),Math.abs(r+t-.5))
-    id=Math.abs(r-.25)<.034||Math.abs(t-.25)<.045?14:d<.013?14:d<.041||Math.abs(r-.25)<.055||Math.abs(t-.25)<.072?21:13
+const a=new T.Vector3(),b=new T.Vector3(),u=new T.Vector3(),w=new T.Vector3(),v=new T.Vector3()
+function rod(ends,radius,color){
+  const o=group('cordage'),base=o.p.length/3
+  v.subVectors(ends[1],ends[0])
+  if(v.lengthSq()<1e-6)return
+  v.normalize()
+  u.crossVectors(v,Math.abs(v.y)>.95?new T.Vector3(0,0,1):new T.Vector3(0,1,0)).normalize()
+  w.crossVectors(v,u)
+  for(const end of ends)for(let k=0;k<3;k++){
+    v.copy(u).multiplyScalar(Math.cos(k*Math.PI*2/3)).addScaledVector(w,Math.sin(k*Math.PI*2/3))
+    o.n.push(v.x,v.y,v.z);o.c.push(...color)
+    v.multiplyScalar(radius).add(end)
+    o.p.push(v.x,v.y,v.z)
   }
-  const o=group(id+32),s=o.verts.length/3
-  for(const [l,h] of [[i,j],[i+1,j],[i+1,j+1],[i,j+1]]){
-    const m=l/nx
-    o.verts.push(x-width*m,y-h*height/ny-.85*m,z+2*m+.42*Math.sin(m*11)*m)
-    o.normals.push(0,0,1);o.colors.push(...pal[id].toArray())
+  for(let k=0;k<3;k++){
+    const x=base+k,y=base+(k+1)%3
+    o.i.push(x,y,x+3,x+3,y,y+3)
   }
-  o.indices.push(s,s+1,s+2,s,s+2,s+3)
- }
 }
-const {mergeVertices}=await import(pathToFileURL(web+'node_modules/three/examples/jsm/utils/BufferGeometryUtils.js'))
-const scene=new T.Scene(),pack=[],out=new T.Group()
-scene.add(out);out.scale.setScalar(.009)
-let tris=0
-for(const [i,o] of all.entries())if(o){
- let g=new T.BufferGeometry()
- g.setAttribute('position',new T.Float32BufferAttribute(o.verts,3))
- g.setAttribute('normal',new T.Float32BufferAttribute(o.normals,3));g.setIndex(o.indices)
- g.setAttribute('color',new T.Float32BufferAttribute(o.colors,3))
- g=mergeVertices(g,.00005)
- o.verts=g.attributes.position.array;o.normals=g.attributes.normal.array
- o.indices=g.index.array;o.colors=g.attributes.color.array
- g.deleteAttribute('color')
- const [quick]=opt.simplify(new Uint32Array(o.indices),o.verts,3,3*Math.floor(o.indices.length*.58/3),.033,['Prune','Permissive','ErrorAbsolute'])
- if(quick.length){
-   const [remap,count]=opt.compactMesh(quick)
-   const pos=new Float32Array(count*3),nor=new Float32Array(count*3)
-   for(let j=0;j<remap.length;j++)if(remap[j]<count){
-      pos.set(o.verts.subarray(j*3,j*3+3),remap[j]*3)
-      nor.set(o.normals.subarray(j*3,j*3+3),remap[j]*3)
-   }
-   g=new T.BufferGeometry()
-   g.setAttribute('position',new T.BufferAttribute(pos,3))
-   g.setAttribute('normal',new T.BufferAttribute(nor,3))
-   g.setIndex(new T.BufferAttribute(quick,1))
- }
- // Quick Look has no portable two-sided material. Keep the web stream
- // single-layer and explicitly reverse thin sheets only in the USDZ.
- if(i>=32){
-   const back=g.clone(),ids=back.index.array,normals=back.attributes.normal.array
-   for(let k=0;k<ids.length;k+=3){
-     const temp=ids[k];ids[k]=ids[k+1];ids[k+1]=temp
-   }
-   for(let k=0;k<normals.length;k++)normals[k]=-normals[k]
-   out.add(new T.Mesh(back,new T.MeshStandardMaterial({color:pal[i%32],roughness:.71})))
- }
- out.add(new T.Mesh(g,new T.MeshStandardMaterial({color:pal[i%32],roughness:.71})))
- const length=o.verts.length/3
- pack.push(new Uint32Array([length,o.indices.length]),Int16Array.from(o.verts,x=>Math.round(x*450)),Int8Array.from(o.normals,x=>Math.round(x*127)),Uint8Array.from(o.colors,x=>Math.min(255,Math.round(x*255))),new Uint32Array(o.indices))
- tris+=o.indices.length/3
+// The fitted model draws each length of line as two rings of six corners.
+// Lengths that continue in a nearly straight line become one rod.
+function lines(p,c){
+  let run=null
+  const flush=()=>{if(run)rod([run.points[0],run.points.at(-1)],run.radius,run.color);run=null}
+  for(let i=0;i<p.length/3;i+=12){
+    const ends=[a,b].map((end,k)=>{
+      end.set(0,0,0)
+      for(let j=0;j<6;j++)end.add(v.fromArray(p,3*(i+6*k+j)))
+      return end.multiplyScalar(1/6)
+    })
+    const radius=v.fromArray(p,3*i).distanceTo(a),color=[c[4*i]/255,c[4*i+1]/255,c[4*i+2]/255]
+    const ratline=Math.abs(color[0]-.17)<.01&&Math.abs(color[1]-.125)<.01
+    if(Math.max(a.y,b.y)<5||(!ratline&&radius<.0195))continue
+    // Thicken lines enough to read on a model 60 cm long.
+    const thick=ratline?.02:Math.min(.118,Math.max(.036,radius)),[start,end]=ends.map(x=>x.clone())
+    if(run&&run.points.at(-1).distanceTo(start)<.02&&Math.abs(run.radius-thick)<.006&&run.color.join()===color.join()){
+      const chord=end.clone().sub(run.points[0]).normalize()
+      const bend=Math.max(...run.points.slice(1).map(x=>v.subVectors(x,run.points[0]).cross(chord).length()))
+      if(bend<.045&&v.subVectors(end,start).dot(chord)>0){run.points.push(end);continue}
+    }
+    flush()
+    run={points:[start,end],radius:thick,color}
+  }
+  flush()
 }
-console.log(tris)
-const binary=Buffer.concat(pack.map(a=>Buffer.from(a.buffer)))
-fs.writeFileSync(dest+'/roadstead.bin',gzipSync(binary),{flag:'wx'})
-out.position.y=-new T.Box3().setFromObject(out).min.y
-const file=await new USDZExporter().parseAsync(scene,{quickLookCompatible:true})
+function flag(key){
+  const scale=key==='ensign'?5.2:2.45,nx=112,ny=56,o=group('flag'),[ox,oy,oz]=spec.flags[key]
+  for(let i=0;i<nx;i++)for(let j=0;j<ny;j++){
+    const x=(i+.5)/nx,y=(j+.5)/ny
+    let color=Math.abs(x-.5)<.036||Math.abs(y-.5)<.067?RED:IVORY
+    if(key==='ensign'&&x<=.5&&y<=.5){
+      const dx=Math.abs(x-.25),dy=Math.abs(y-.25),d=Math.abs(dx-dy)
+      color=dx<.031||dy<.045?RED:dx<.048||dy<.064?IVORY:d<.014?RED:d<.044?IVORY:BLUE
+    }
+    const s=o.p.length/3
+    for(const [k,l] of [[i,j],[i+1,j],[i+1,j+1],[i,j+1]]){
+      const x=k/nx,y=l/ny
+      o.p.push(ox-scale*1.94*x,oy-scale*(y+.27*x*x),oz+scale*x*(.38+.12*Math.sin(9.5*x-1.2*y)+.039*Math.sin(19*x+3*y)))
+      o.n.push(0,0,1);o.c.push(...color)
+    }
+    o.i.push(s,s+1,s+2,s,s+2,s+3)
+  }
+}
+
+const document=await new NodeIO().read(source)
+const {ship}=document.getRoot().getAsset().extras??{}
+if(!ship)throw Error('Export the fitted ship with models/export.py first')
+const normal=new T.Matrix3(),world=new T.Matrix4()
+for(const node of document.getRoot().listNodes()){
+  const mesh=node.getMesh()
+  if(!mesh)continue
+  world.fromArray(node.getWorldMatrix());normal.getNormalMatrix(world)
+  for(const part of mesh.listPrimitives()){
+    let kind=part.getMaterial().getName()
+    if(kind==='ensign'||kind==='admiral'){flag(kind);continue}
+    if(kind==='vessel'||kind.startsWith('page '))continue
+    const p=part.getAttribute('POSITION').getArray(),n=part.getAttribute('NORMAL').getArray()
+    const c=part.getAttribute('COLOR_0').getArray(),ids=part.getIndices().getArray()
+    if(kind==='cordage'){lines(p,c);continue}
+    const o=group(kind),base=o.p.length/3,tone=['wood','deck','carved'].includes(kind)?TIMBER:[1,1,1]
+    for(let i=0;i<p.length/3;i++){
+      v.fromArray(p,3*i).applyMatrix4(world);o.p.push(v.x,v.y,v.z)
+      v.fromArray(n,3*i).applyMatrix3(normal).normalize();o.n.push(v.x,v.y,v.z)
+      for(let k=0;k<3;k++)o.c.push(flat[kind]?.[k]??c[4*i+k]/255*tone[k])
+    }
+    for(const id of ids)o.i.push(id+base)
+  }
+}
+
+// Remove what no outside view reaches, then simplify each finish.
+const names=[...groups.keys()]
+const before=names.map(k=>groups.get(k).i.length/3)
+const seen=await visible(names.map(k=>groups.get(k)))
+const LIMIT={paint:.013,hull:.01,canvas:.035,flag:.004,cordage:.004,cloth:.05,metal:.03,gold:.018,carved:.018}
+// A change of paint counts as this many metres, so small coloured parts survive.
+const PAINT=[.12,.12,.12]
+function reduce(p,c,ids,error){
+  const [next]=opt.simplifyWithAttributes(ids,p,3,c,3,PAINT,null,0,error,['Prune','Permissive','ErrorAbsolute'])
+  return next
+}
+// A reduced face can keep a corner normal from round an edge, which shades it black.
+// Return one normal per corner, taken from the face where the two disagree.
+function facing(p,n,ids){
+  const out=new Float32Array(ids.length*3)
+  for(let i=0;i<ids.length;i+=3){
+    a.fromArray(p,3*ids[i]);b.fromArray(p,3*ids[i+1]).sub(a);w.fromArray(p,3*ids[i+2]).sub(a)
+    b.cross(w).normalize()
+    for(let k=0;k<3;k++){
+      v.fromArray(n,3*ids[i+k])
+      ;(v.dot(b)<.5&&b.lengthSq()>.5?b:v).toArray(out,3*(i+k))
+    }
+  }
+  return out
+}
+const soups=[]
+for(const [k,kind] of names.entries()){
+  const o=groups.get(kind),p=new Float32Array(o.p),c=new Float32Array(o.c)
+  const ids=Uint32Array.from(o.i.filter((_,i)=>seen[k][Math.floor(i/3)]))
+  // A colour edge must survive, so each hull colour is reduced by itself.
+  // The red linings lie on thin black port lids and need the same care.
+  const sets=new Map()
+  for(let i=0;i<ids.length;i+=3){
+    const dye=o.c.slice(3*ids[i],3*ids[i]+3)
+    const key=kind==='hull'||kind==='flag'?dye.join():kind==='paint'&&dye[0]>.1&&dye[0]>3*dye[1]?'red':''
+    if(!sets.has(key))sets.set(key,[])
+    sets.get(key).push(ids[i],ids[i+1],ids[i+2])
+  }
+  let count=0
+  for(const [key,set] of sets){
+    const next=reduce(p,c,new Uint32Array(set),key==='red'?.003:LIMIT[kind]??.024)
+    if(next.length)soups.push({kind,p,n:facing(p,o.n,next),c:o.c,ids:next})
+    count+=next.length/3
+  }
+  console.log(kind.padEnd(9),before[k],'->',ids.length/3,'seen ->',count)
+}
+const open=holes(names.map(k=>groups.get(k)),soups.map(s=>({p:s.p,i:s.ids})),names.indexOf('hull'))
+if(open[0]?.area>.06)throw Error('Holes in the hull '+JSON.stringify(open.slice(0,5)))
+
+// Quick Look has no vertex colour, so sort the faces into a small palette.
+const swatch=[]
+for(const {kind,p,c,ids} of soups)for(let i=0;i<ids.length;i+=3){
+  a.fromArray(p,3*ids[i]);b.fromArray(p,3*ids[i+1]).sub(a);w.fromArray(p,3*ids[i+2]).sub(a)
+  const color=[0,1,2].map(k=>Math.cbrt((c[3*ids[i]+k]+c[3*ids[i+1]+k]+c[3*ids[i+2]+k])/3))
+  swatch.push({kind,color,area:Math.sqrt(b.cross(w).length()/2)})
+}
+const far=(x,y)=>(x[0]-y[0])**2+(x[1]-y[1])**2+(x[2]-y[2])**2
+const palette=[[.25,.257,.271]]
+const nearest=new Float32Array(swatch.length).fill(Infinity)
+while(palette.length<24){
+  const last=palette.at(-1)
+  let best=-1,score=0
+  swatch.forEach((s,i)=>{
+    nearest[i]=Math.min(nearest[i],far(s.color,last))
+    if(nearest[i]*s.area>score){score=nearest[i]*s.area;best=i}
+  })
+  if(best<0)break
+  palette.push(swatch[best].color)
+}
+const choose=(color)=>palette.reduce((best,x,i)=>far(x,color)<far(palette[best],color)?i:best,0)
+for(let round=0;round<6;round++){
+  const sum=palette.map(()=>[0,0,0,0])
+  for(const s of swatch){
+    s.pick=choose(s.color)
+    s.color.forEach((x,k)=>{sum[s.pick][k]+=x*s.area});sum[s.pick][3]+=s.area
+  }
+  sum.forEach((s,i)=>{if(s[3])palette[i]=[0,1,2].map(k=>s[k]/s[3])})
+}
+
+const out=new T.Group(),scene=new T.Scene(),pack=[],binned=new Map()
+let at=0,total=0,low=Infinity
+for(const {kind,p,n,c,ids} of soups){
+  const map=new Map(),pos=[],nor=[],col=[]
+  const index=Uint32Array.from(ids,(id,i)=>{
+    // Merge corners that cannot be told apart after rounding.
+    const place=[0,1,2].map(k=>Math.round(p[3*id+k]*450)),lean=[0,1,2].map(k=>Math.round(n[3*i+k]*127))
+    const dye=[0,1,2].map(k=>Math.min(255,Math.round(c[3*id+k]*255))),key=[place,lean,dye].join()
+    if(!map.has(key)){map.set(key,map.size);pos.push(...place);nor.push(...lean);col.push(...dye);low=Math.min(low,place[1]/450)}
+    return map.get(key)
+  })
+  pack.push(new Uint32Array([map.size,index.length]),Int16Array.from(pos),Int8Array.from(nor),Uint8Array.from(col),index)
+  total+=index.length/3
+  for(let i=0;i<index.length;i+=3){
+    const key=swatch[at++].pick+(sheet.has(kind)?100:0)
+    if(!binned.has(key))binned.set(key,{map:new Map(),p:[],n:[],i:[]})
+    const o=binned.get(key)
+    for(let k=0;k<3;k++){
+      const j=index[i+k],corner=pos.slice(3*j,3*j+3).concat(nor.slice(3*j,3*j+3)).join()
+      if(!o.map.has(corner)){
+        o.map.set(corner,o.map.size)
+        for(let m=0;m<3;m++){o.p.push(pos[3*j+m]/450);o.n.push(nor[3*j+m]/127)}
+      }
+      o.i.push(o.map.get(corner))
+    }
+  }
+}
+for(const [key,o] of [...binned].sort(([x],[y])=>x-y)){
+  const color=new T.Color(...palette[key%100].map(x=>x**3))
+  const shape=(turn)=>{
+    const g=new T.BufferGeometry(),ids=turn?o.i.map((_,i)=>o.i[i%3===2?i:i%3?i-1:i+1]):o.i
+    g.setAttribute('position',new T.Float32BufferAttribute(o.p,3))
+    g.setAttribute('normal',new T.Float32BufferAttribute(turn?o.n.map(x=>-x):o.n,3))
+    g.setIndex(ids)
+    out.add(new T.Mesh(g,new T.MeshStandardMaterial({color,roughness:.71})))
+  }
+  shape(false)
+  // Quick Look has no portable two-sided material. Turn thin sheets over instead.
+  if(key>=100)shape(true)
+}
+out.scale.setScalar(.009)
+out.position.y=-low*.009
+scene.add(out)
+const binary=Buffer.concat(pack.map(x=>Buffer.from(x.buffer)))
+fs.writeFileSync(dest+'/roadstead.bin',gzipSync(binary,{level:9}),{flag:'wx'})
+// The exporter pads every number to seven digits. Write them to the millimetre.
+const long=Number.prototype.toPrecision
+Number.prototype.toPrecision=function(){return String(+this.toFixed(3))}
+const file=await new USDZExporter().parseAsync(scene,{quickLookCompatible:true}).finally(()=>{Number.prototype.toPrecision=long})
 fs.writeFileSync(dest+'/victory.usdz',file,{flag:'wx'})
-console.log(binary.length,file.length)
+fs.writeFileSync(dest+'/ship.txt',ship+'\n',{flag:'wx'})
+console.log(total,'triangles',fs.statSync(dest+'/roadstead.bin').size,'bytes for the web',file.length,'bytes for Quick Look')
