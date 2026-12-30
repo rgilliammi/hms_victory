@@ -24,7 +24,7 @@ From web, set $root to an existing private scratch parent outside the checkout a
 
 The binding command writes Victory1805.html and verifies the gallery indexes. Run --verify again at any time to compare the linked stills and panorama originals with their capture records and to check that the embedded WebGL pictures match. Use --research only with the local Changes, ArtBook, FittedStudio, Revisited, Finish and Orlop studies. For flat captures in a single parent use gallery.py with the following plan and filename pairs, then run collection.py without --separate.
 
-The browser check uses local Chrome and software WebGL at 1350 × 900 and 390 × 844. It tests available optional pages, including all links between the twelve selected pictures and the panorama controls. It also decodes the photographs from the private deck map when present. Screenshots used to check that the scene responds to input stay in memory. The December set has 55 live frames, 76 Cycles stills and eight separate Cycles panoramas. The short tour reuses twelve of those stills.
+The browser check uses local Chrome and software WebGL at 1350 × 900 and 390 × 844. It tests available optional pages, including all links between the twelve selected pictures and the panorama controls. It also decodes the photographs from the private deck map when present. Screenshots used to check that the scene responds to input stay in memory.
 
 For the twelve-picture introduction, first render the full set and build the eight panoramas. Run the following before binding. Omit --separate for flat captures. Highlights.html reuses the originals and links the corresponding 360° views under the photographs and in the reader.
 
@@ -96,15 +96,16 @@ For the optional interactive map, choose ArtBook in place of review for the fini
 
 Open Handoff/index.html. Each assignment has an artist page with the original decisions, starting files, tests and fitted views, and a separate reviewer page without the proposed fixes or A/B answer key. The paired pictures keep the matched perimeter crop. Local filenames can still reveal the capture run, so this is a presentation aid, not a blinded experiment. Confirm the current build before acting on earlier findings. Give each shared source file one integration owner.
 
-DeckReview.html plots 307 observations from 73 source frames on the three gun decks. It separates 181 single sightings and 11 modern fixtures. Three points lie outside the 16 m wide walk grid, including a purported gun 16 m off the centreline. The three already belong to deferred or excluded groups. Choose All observations to inspect the original labels. The four large measured offsets carry review notes. A grating label on a vertical guard cannot justify cutting a hatch.
+DeckReview.html plots the observations on the three gun decks and separates single sightings and modern fixtures. Choose All observations to inspect the original labels. Never cut or move a fitting on a label alone.
+
     python -B qa/evidence_test.py
     python -B qa/gallery.py "$root/review"
 
-Read the HTML first and keep briefs.json from the reviewer until after recording their choices. Each pair uses digest order and hides the outer two percent to remove focus borders. The source paths can reveal the variant. The reviewer should state a preference, point to a specific defect and suggest a failing view. The first review was confounded by the control's gold edge. The multiple appearances of the same camera are one observation.
+Read the HTML first and keep briefs.json from the reviewer until after recording their choices. Each pair uses digest order and hides the outer two percent to remove focus borders. The source paths can reveal the variant. The reviewer should state a preference, point to a specific defect and suggest a failing view. The multiple appearances of the same camera are one observation.
 
-Give each artist the relevant section, asset angles, source IDs, period decisions, code ownership and required installed views. Keep the reviewer separate from the author. The 6 by 4 change map identifies where work showed up. It cannot rate art. The surface samples measure luminance and contrast in hand-selected regions. Compression, distance, finish and direction of light all matter. Three middle deck samples from one 2019 tour bracketed the fitted deck's relative spread of 0.272. A single upper deck sample gave 0.111. Inspect seams and plugs at actual viewing scale before altering the whole deck.
+Give each artist the relevant section, asset angles, source IDs, period decisions, code ownership and required installed views. Keep the reviewer separate from the author. The 6 by 4 change map identifies where work showed up. It cannot rate art. The surface samples measure luminance and contrast in hand-selected regions. Compression, distance, finish and direction of light all matter. Inspect seams and plugs at actual viewing scale before altering the whole deck.
 
-The paired camera runs can also be inspected with a keyboard or draggable divider. Run the following with the flat review parent once the pairs named in changes.py are present. This local report requires the saved earlier builds’ frames. The current viewer alone cannot recreate the historical controls.
+The paired camera runs can also be inspected with a keyboard or draggable divider. Run the following with the flat review parent once the pairs named in changes.py are present. This local report requires saved frames from both builds.
 
     python -B qa/changes.py $root
 
@@ -119,12 +120,12 @@ Use the original 3840 × 2160 plates in a flat gallery parent for this check. Th
 
 Finish.html shows the first three reviewed 2019 cards from each group beside the render samples. Finish.json gives sampling centres and scalar results. The measurements follow the library’s tools/finish_cards.py definitions. Only the inner 256 pixels contribute to wood grain and seam ratios. The lightest one percent of the wider square sets the highlight measurement. Reject samples containing ropes, fittings or sky before comparing values. The contrast of a gun against a port can dominate an iron measurement.
 
-The three open-deck samples changed from 0.153, 0.135 and 0.157 to 0.137, 0.117 and 0.141 grain contrast. The original finish card measurements are on compressed video. Trying to match them exactly risks removing detail. The change affects only exposed deck shading in WebGPU. Earlier galleries retain the original control, with the new views linked from Finish.html.
+The original finish card measurements are on compressed video. Trying to match them exactly risks removing detail. The change affects only exposed deck shading in WebGPU. Earlier galleries retain the original control, with the new views linked from Finish.html.
 
 ## Decide what belongs aboard
 
 * Use the 2019 and 2022 views for the working sheets. Reserve 2017 for independent final review. Multiple frames of the same walk share a source. Generated views and mixed-source observations do not count as independent evidence.
-* Use the plans for local relationships. The three gun deck fits rely on the guns themselves. Compare gun shape and tackle visually. For hatches and capstans, inspect distances over 1.5 m in leads.json against the original stills. Four leads in this pass lacked the evidence needed to move a fitting. Never move an object on a label alone.
+* Use the plans for local relationships. The three gun deck fits rely on the guns themselves. Compare gun shape and tackle visually. For hatches and capstans, inspect distances over 1.5 m in leads.json against the original stills. Never move an object on a label alone.
 * For the orlop, inspect the separate heights and paths in the two point sets. Their vertical ranges disagree. Keep the existing hull as the dimensional authority.
 
       node qa/tour.mjs "$root/deepStudy" walk '^walk_ORL_'
@@ -177,7 +178,7 @@ The separate gun study uses the same battery section as the portfolio, with fine
 
 ## Photography
 
-The later stern series records the painted name and warmer outer glazing bars. The comparison uses library views 132088285 and 132088287 and the [restoration designers’ account](https://www.grafik.net/ship-shaped/). The letter outlines are original. The 2023 photographs establish the observed spacing and the way the name follows the counter, without proving the 1805 outlines. The earlier sailing series preserves the previous lettering for comparison.
+The later stern series records the painted name and warmer outer glazing bars. The comparison uses two library views and the [restoration designers’ account](https://www.grafik.net/ship-shaped/). The letter outlines are original. The 2023 photographs establish the observed spacing and the way the name follows the counter, without proving the 1805 outlines. The earlier sailing series preserves the previous lettering for comparison.
 
     node qa/portfolio.mjs "$root/Aftercast" '^(counter|taffrail|gilt|carved|stream|sternway|watchfire|firstlight|glass|ensign)$' 5760 standard --underway --fresh --full-sky --watch --check-fit --print
     python -B qa/gallery.py $root --plan qa/counter.json --name Counter.html
@@ -216,15 +217,9 @@ Verify the settings digest before retiring a temporary section.bin. Keep the ren
 
 After geometry changes repeat the [portable bake and inspection](../../scripts/aboard/README.md), then run the [viewer checks](../README.md). Record the device and viewport. Browser touch emulation does not establish performance on a phone.
 
-## Review of the December refit
+## Where to inspect the refit
 
-The private catalogue check on 28 December 2026 found 3,722 records. The 3,633 files included one empty capture marker. All 926 supplied file digests matched. Each of the 83 camera directories contained an images, cameras and points3D binary triplet. Six source-video records refer to external downloads whose contents were not checked. These numbers establish file coverage only.
-
-Of 2,697 stills, 437 belong to the held-out tour. Exclude all 373 test and viewer renders from reference evidence. A panorama crop and its parent share a viewpoint. The 124 material patches and 1,322 object-set rows are selections from the collection. Never count them as independent corroboration. The catalogue lists 20 depth meshes, 11 splats and five lidar records. Treat derived geometry, a covered modern hull and a period plan as different kinds of evidence.
-
-### Where to inspect the changes
-
-These notes update the original [interior pass](../../docs/interior-detail.md). Use the headings in the library’s ranked review to find the initial concerns. The study names below refer to the gallery plans. The tests check the installed design, not the historical accuracy of the design.
+These notes extend the [interior pass](../../docs/interior-detail.md). The study names refer to the gallery plans. The tests check the installed design, not the historical accuracy of the design.
 
 | Area | Inspection point | Remaining question |
 | --- | --- | --- |
@@ -234,37 +229,25 @@ These notes update the original [interior pass](../../docs/interior-detail.md). 
 | Stern | Compare Under sail with The stern at the counter. Follow the painted name and glazing bars. Inside, inspect the ledge beneath the nine lights. | The lettering, checked cloth, position of furnishings and paint colours remain uncertain. |
 | At sea | Compare the waterline, hull stripes, bow fittings and rigging in the live views. | Distant rigging, bow ornament and the entry-port arrangement need more evidence. Do not add modern boarding equipment or infer action stores from visitor displays. |
 
-The portfolio contains 22 live WebGPU views and 46 Cycles studies at 3840 × 2160. Each live frame has a ship clock, weather, pose or world transform, exposure, browser and viewport in its report. The desktop adapter reported NVIDIA Blackwell. The offline camera records give position, target, focal length, sun vector and exposure on a GeForce RTX 5090 with Blender 5.3.1. The portable check used Chrome 159 with simulated touch at 390 × 844 and default daylight.
-
-Use --check-fit with the latest desktop build for a count check before exporting. Raw component tests initially missed a failure to replace bench feet and riding bitts after the contact pass trimmed them. Check the installed counts even when the component tests pass. The count check describes this build, not the historical inventory.
-
-An independent reviewer compared the frozen interiors against one held-out 2017 tour. The comparison excluded the final riding-bitt plates. No held-out frame entered the working sheets or materials.
-
-| Area | Source frames | Agrees in broad form | Remaining difference |
-| --- | --- | --- | --- |
-| Lower battery | 031808, 036112 | Stepped carriage and breeching through the rear loop | The filmed deck is darker and catches stronger reflections. The 1805 finish remains uncertain. |
-| Sick berth | 015448 | Suspended canvas and wooden battens beside guns | More canvas sag in the tour. Bedding and spacing are interpretations. |
-| Great cabin | 019768, 020242 | Stern curve, panels and checked floorcloth | Rug extent and furniture arrangement differ. |
-
-The paired views use the 2019 and 2022 material only. The two obstructed upper deck views at 05m39s and 05m44s illustrate why registration needs visual checks. No grade or claim of photographic equivalence follows from a passing geometry or render audit.
+Use --check-fit with the latest desktop build for a count check before exporting. Component tests can pass while a fitting is missing from the assembled ship, so check the installed counts as well. The count check describes this build, not the historical inventory.
 
 ## Comparing the viewer with Cycles
 
 The private comparison uses the original flat gallery parent and its unmodified settings, report files, PNGs, JPEGs and eight panorama readers. The package needs the same Chrome and WebGPU setup as the desktop checks. Use the normal build in `web/dist`. All commands below run from `web`. Supply the gallery parent as `$root` and use new output directories for each run.
 
-The earlier build is `3bb430a`. The baseline preview reads the changed source modules and both portable binaries from the commit and builds in memory on loopback. It leaves the working tree, normal build and launcher in place. It expects the same viewer entry point, public resources, dependencies and build configuration. It rejects a comparison when those tracked inputs differ.
+Set `$base` to the commit to compare with. The baseline preview reads the changed source modules and both portable binaries from the commit and builds in memory on loopback. It leaves the working tree, normal build and launcher in place. It expects the same viewer entry point, public resources, dependencies and build configuration. It rejects a comparison when those tracked inputs differ.
 
     $env:VICTORY_CAPTURE_MIB=9500
     npm.cmd run build
     node qa/portfolio.mjs "$root/LiveDesktop" '.' 3840 standard --replay "$root" --check-fit
-    node qa/portfolio.mjs "$root/LiveBefore" '.' 3840 standard --replay "$root" --baseline 3bb430a
+    node qa/portfolio.mjs "$root/LiveBefore" '.' 3840 standard --replay "$root" --baseline $base
     node qa/portfolio.mjs "$root/LiveWatch" '.' 3840 standard --replay "$root" --watch --check-fit
     node qa/replay-aboard.mjs "$root" LiveAboard
-    node qa/replay-aboard.mjs "$root" AboardBefore 3bb430a
+    node qa/replay-aboard.mjs "$root" AboardBefore $base
     node qa/replay-spheres.mjs "$root"
-    node qa/portfolio.mjs "$root/BowOriginal" '.' 2560 standard --match-album "$root" --baseline 3bb430a
+    node qa/portfolio.mjs "$root/BowOriginal" '.' 2560 standard --match-album "$root" --baseline $base
     node qa/portfolio.mjs "$root/BowCurrent" '.' 2560 standard --match-album "$root" --check-fit
-    node qa/portfolio.mjs "$root/OceanOriginal" '.' 2560 standard --match-album "$root" --underway --fresh --baseline 3bb430a
+    node qa/portfolio.mjs "$root/OceanOriginal" '.' 2560 standard --match-album "$root" --underway --fresh --baseline $base
     node qa/portfolio.mjs "$root/OceanCurrent" '.' 2560 standard --match-album "$root" --underway --fresh --check-fit
     node qa/replay-book.mjs "$root" Compare
     node qa/replay-book.mjs "$root" OnDeck --sea
@@ -278,7 +261,7 @@ For the 71 sunlit comparisons the desktop clock and sun offset match the Cycles 
 Open `OnDeck/index.html` for the 55 original WebGPU photographs. There are 48 distinct control views. The earlier and current builds both use standard WebGPU at high detail, automatic sky resolution and the ordinary ship configuration at 2560 × 1440. The gallery photographs use day watch. The sailing photographs also request the full sky. The verifier compares the camera matrix, lens, weather, speed and simulation time to each saved frame. The three-column view retains the original photograph and both controls, even when the same camera appeared in different print runs.
 ## Light below decks
 
-Use the original private study parent. Each new run needs an unused sibling directory. The relighting baseline is the saved **LiveDesktop** refit. The earlier Git revision referenced above represents a different ship. Retain the two source records separately.
+Use the original private study parent. Each new run needs an unused sibling directory. The relighting baseline is the saved **LiveDesktop** refit. Retain the two source records separately.
 
 1. Register the working view with fixed landmarks before comparing a movable prop or the colour of a material. Save the initial position. In the tour book, **Same camera** keeps that position across builds. **Camera shift** keeps the rebuilt model fixed and moves the eye. Three of the 22 views have hand-marked projection and visibility criteria. The five other adjusted positions provide context only. A photo of the museum ship cannot establish an exact 1805 arrangement.
 2. Inspect both ends and a cross-section of each attachment. Test a threshold with the walker, from either side, on each renderer. Check that a hole in a floor also pierces the ceiling from below. Use the shell checks in [the workshop](../../scripts/yard/README.md#interior-light-and-physical-fit) for station coverage.

@@ -8,7 +8,9 @@ Start with the [local setup](README.md#run-locally). Use a focused branch and de
 2. Run `npm test`, `npm run smoke` and the [viewer checks](web/README.md). Try the desktop and portable paths.
 3. For new props, check their support, deck clearance, scale, silhouette and collision bounds from eye level. Check repeating assets at the bow and stern too.
 4. List any new assets, their source and redistribution terms in [THIRD_PARTY.md](THIRD_PARTY.md). Cite historical evidence by link and describe uncertainties.
-5. Check `git status --short` and `git diff --cached --stat`. Keep generated builds, private assets, cache directories and credentials local.
+5. For controls, text, sound or motion, follow the [accessibility checks](.github/ACCESSIBILITY.md#contributing-accessible-changes).
+6. Run `git config core.hooksPath .githooks` once per clone. It stops personal details and narrative history before a commit. Describe what changed and why in the commit or pull request, not in documents or comments.
+7. Check `git status --short` and `git diff --cached --stat`. Keep generated builds, private assets, cache directories and credentials local.
 
 A useful bug report includes the browser, GPU or device, renderer query, viewpoint, steps, expected behaviour and actual result. A screenshot from the viewer can help locate geometry problems.
 

@@ -786,8 +786,8 @@ try {
       console.log(row.view, 'graphics and compute uniform writes', calls, bytes, 'bytes per frame')
       if (!calls || calls > 0.5 * draws) errors.push('Per-draw uniform writes at ' + row.view)
     }
-    // Inspect actual shader creations at camera changes. These formats
-    // used to stall the first gun deck, cabin or quarterdeck frame.
+    // Inspect actual shader creations at camera changes. A late
+    // format stalls the first gun deck, cabin or quarterdeck frame.
     const late = runs.flatMap((r) => r.events.flatMap((e) => e.render || []))
     // Keep the existing whole-route budget across startup, entry and
     // every first visit including the optional firing effect.
@@ -800,7 +800,7 @@ try {
     )
     if (flagCasters.length !== 1) errors.push('Expected one shared flag shadow pipeline')
     // The deck chart, tabletop, roll and both books use a common
-    // print layout. Two lookalike shader variants used to compile here.
+    // print layout and must share one shader.
     const printing = all.filter((row) => row[6].label.startsWith('renderPipeline_Cabin printing_'))
     if (printing.length !== 1) errors.push('Unexpected paper shader count ' + printing.length)
     if (all.length > 97) errors.push('Check for duplicate viewer pipelines ' + all.length)

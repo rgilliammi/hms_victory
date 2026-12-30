@@ -41,6 +41,12 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -B qa/paths.py
+      - run: python -B qa/hygiene_test.py
+      - name: Check pull request text for personal details
+        if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' && runner.os == 'Linux'
+        env:
+          TEXT: "${{ github.event.pull_request.title }}\n${{ github.event.pull_request.body }}"
+        run: printf '%s' "$TEXT" | python -B qa/hygiene.py --message -
       - run: python -B qa/art-review.py test
       - run: npm ci
       - run: npm run check

@@ -18,6 +18,17 @@ Whenever a bug or other issue surfaces, check how it got through the existing te
 
 Verify that the new check detects the original issue and passes after the fix. Use a moving camera for motion-only defects and exercise the actual player controls for navigation issues. Briefly report what changed in the process, or explain why no useful safeguard was found or what remains unverified.
 
+## What belongs in Git
+
+History belongs in commit messages and pull requests, never in Markdown files or code comments.
+
+- Write documents and comments in the present tense for the next contributor: how the ship works, how to check it, settled choices with a short reason, and open work.
+- Put what changed, what failed, measured results and who asked for it in the commit or pull request. Do not add a new Markdown file to report on a task.
+- Replace outdated text. Do not append a dated update beside it.
+- Keep names, addresses, folders, hardware, private source inventories and review transcripts out of files, commits and pull requests.
+
+`web/qa/hygiene.py` checks this and runs with `web/qa/paths.py`. It covers personal folders, email and network addresses, keys, graphics cards, photo locations, dated entries, commit IDs, common history phrases, document length and long comments. Turn on the same checks before each commit with `git config core.hooksPath .githooks`. When it stops you, rewrite the text. Do not loosen a rule or raise a limit without the maintainer's agreement. It cannot recognise every story, so read the staged diff too.
+
 ## Assets
 
 Use a new output directory for bakes. Keep hand-edited masters intact. Document input sources and licenses in THIRD_PARTY.md before adding external assets. Keep machine-specific data, credentials, local builds and unpublished assets out of Git. Only publish images rendered from the project in docs/images.

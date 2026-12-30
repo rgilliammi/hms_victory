@@ -306,13 +306,13 @@ article div{padding:18px 20px;background:#192e32;color:#c4d5d6;border-top:2px so
 strong{font:normal 39px Georgia;color:#f9dfad}section{overflow:auto}table{border-collapse:collapse;font-variant-numeric:tabular-nums;width:100%}td,th{padding:10px 9px;text-align:right;white-space:nowrap;border-bottom:1px solid #355056}td:first-child,th:first-child{text-align:left}
 .miss{color:#fea992}.good{color:#80d5b2}
 </style>
-<b>HMS VICTORY &nbsp; / &nbsp; HIGH &nbsp; / &nbsp; RTX 5090</b>
+<b>HMS VICTORY &nbsp; / &nbsp; HIGH</b>
 <h1>Where frames miss 10 ms</h1>
 <p>Desktop WebGPU · 3840 × 2160 viewport · 4531 × 2548 internal · 4× MSAA · auto scaling off. Target above 100 FPS and at least 95% of both intervals and elapsed interval time under 10 ms on every repeat at every position.</p>
 <article>${card(ok(last, 'passTarget'), 'Foreground display passes')}${card(ok(final), 'Serial benchmark passes')}${card(ok(turns), 'Live turns passing')}${card(ok(extra), 'Map rechecks passing')}${card(ok(stills, 'image'), '4K image checks passing')}</article>
 <nav>${link(display, 'Display timing')}${link(maps, 'Spatial map')}${link(chart, 'Rotation traces')}${link(goal, 'Fixed cameras')}${link(gallery, '4K comparisons')}<a href="metrics.json">Raw summaries</a></nav>
 <h2>What reached the display</h2>
-<p>Windows PresentMon · one browser GPU process · one observed swap chain per capture. Intermediate build → final build. The test viewport is larger than the monitor's 3440 × 1440 mode. These are operating-system presentation records. Results include the actual refresh cadence.</p>
+<p>Windows PresentMon · one browser GPU process · one observed swap chain per capture. Intermediate build → final build. Compare the test viewport with the actual monitor mode. These are operating-system presentation records. Results include the actual refresh cadence.</p>
 ${displaySummary}
 <h2>360° motion in the live loop</h2>
 <p>First instrumented motion build → final. Seven 360-frame trials with one degree of movement per frame. Aggregate throughput ${pair(summary(turns.map((t) => t.old)), summary(turns))} FPS. Cameras rotate on deck or orbit around their exterior target. The comparison starts after the first upload limits were introduced.</p>

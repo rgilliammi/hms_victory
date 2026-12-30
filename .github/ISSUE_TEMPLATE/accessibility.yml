@@ -1,0 +1,26 @@
+name: Accessibility barrier
+description: Report something that is hard or impossible for you to use
+labels: [accessibility]
+body:
+  - type: markdown
+    attributes:
+      value: You do not need to describe a disability or attach a screenshot. This report is public, so leave out private information.
+  - type: textarea
+    id: barrier
+    attributes:
+      label: What did you want to do, and what got in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: improvement
+    attributes:
+      label: What would work better for you?
+    validations:
+      required: false
+  - type: input
+    id: setup
+    attributes:
+      label: Browser, device and any assistive technology you want to mention
+      placeholder: Optional
+    validations:
+      required: false

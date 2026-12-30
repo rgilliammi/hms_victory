@@ -57,13 +57,12 @@ The places were found by an offline search against the assembled ship and the pa
 
 - `npm test` runs `qa/gear-test.mjs`: recoil clearance, outward faces, deck limits and a triangle limit.
 - `node qa/tour.mjs OUT` photographs every saved viewpoint. Add `walk` for plain views along each deck. `node qa/tourAboard.mjs OUT` does the same at the handheld stops. Use a folder outside the repository.
-- On 27 December 2026 all 67 tests, the path check, the server check, the production build and the `standard`, `aboard` and `model` browser checks passed.
-- Rope sponges and horns were also measured against the moving tackle at every gun to 1.2 m of recoil. Nothing touched.
-- Cost at 1600 × 900 in headless Chrome with WebGPU on an RTX 5090, 14 views: 3 to 13% more triangles for the gun gear. Median frame time stayed below 10.5 ms. Any slowdown was smaller than the variation between runs. Slower devices were not tested.
+- After moving gear, measure rope sponges and horns against the moving tackle at every gun to 1.2 m of recoil.
+- The gun gear adds 3 to 13% more triangles, depending on the view. Its cost on slower devices is unmeasured.
 
 ## Limits
 
-- The handheld view uses its own exported mesh. It has the new paint, decks and carriages, but not the gun gear or the shape repairs. It needs a fresh export.
+- The handheld view uses its own exported mesh. Repeat the [portable bake](../scripts/aboard/README.md) after changing geometry here.
 - No source was found that powder horns stayed at the guns outside action in 1805.
 - The gear shows the ship at sea with guns secured and messes rigged. Match tubs, salt boxes and cartridge cases belong to a ship cleared for action, which the viewer does not show yet.
 - A full walk between decks and a review by someone who has not seen the work are still to do.

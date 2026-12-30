@@ -83,22 +83,8 @@ node qa/turn-review.mjs $root Turns Motion
 
 The camera count includes a depth-only draw of exact large opaque faces. It deliberately increases triangle submissions to avoid shading covered pixels. The 3% geometry alert still applies. Inspect the separate depth count in the comparison. The optional --stages flag instruments separate frames and captures WebGPU pass timestamps and copy extents. Nested passes can execute out of recording order. Existing timer queries may preclude collecting every pass in a sample. The --cpu-trace flag enables the Chrome sampling profiler for diagnosis. Exclude those runs from timing claims.
 
-In the initial short middle-deck experiments the costliest view rose from 45.7 FPS to 69.1 with early depth, 75.0 with the shell and conditional lighting, then 80.8 after shared uniforms and batching. Those runs had different lengths. Use matched 120-frame runs in both orders for decisions. The first full comparison measured 45.5 to 86.0 FPS at this position. The fixed upper hatch gallery control improved from 63.1 to 94.8. Both remain below the goal.
-
-## Baseline before the depth pass
-
-On the RTX 5090 High run, the 41 timed controls missed the per-view pacing goal. Use the fixed walking probe file to repeat the same views across revisions. Re-selecting extrema after each change would silently move the cameras. The initial daylight results identify three different experiments.
-
-| Priority | Evidence | Next controlled comparison |
-| --- | --- | --- |
-| Middle and lower gun deck, looking aft from forward | MGD_peak submitted 16.00M triangles at 45.5 FPS. LGD_peak submitted 14.24M at 49.1 FPS. The first middle pass submitted 1.05M instanced metal triangles and 5.62M shadow triangles. | Measure camera-only and shadow-only GPU times separately. Intersect the directional caster volume with occupied receiver bounds. Check hatch edges and gunports against full shadows before enabling any rejection. |
-| Middle gun deck at ordinary counts | MGD_mid took 16.3 ms median GPU time at 9.23M triangles. That is about 4.2 ms above the estimate from the other decks. | Time the refraction copy, transparent layers, volumetrics and opaque shading separately. Test reuse of the same resolved colour only between panes with identical background inputs. Preserve overlapping glass and light shafts. |
-| Exterior stern galleries | 59.7 FPS versus 85.5 broadside. Both first passes paid 5.12M triangles for shadows. The stern submitted 1.91M cloth section triangles plus 1.52M painted section triangles. | Test hull occlusion at finer granularity around open gunports, gallery panes and the waist. Keep visible rigging, silhouettes, glazing and interior sight lines. Compare both port and starboard during orbit. |
-
-The numbers above do not establish that any one material causes a slowdown. Use isolated GPU timestamps and full-resolution replay pairs before accepting a change. A rejected test on the upper deck reduced work from 14.15M to 9.74M triangles but reduced FPS from 59.9 to 56.6. The retained version reached 63.1 FPS at 10.15M triangles.
-
 ## Follow-up by cost
 
 - For long battery views, inspect painted frames, metal fittings and rope groups separately. Reorder poorly localized opaque index runs offline before considering smaller clusters. Compare upload churn during turns.
 - For below-deck views with high sun cost, measure tighter caster bounds against a full-shadow control at dawn and noon. Keep geometry outside the camera that can project a shadow into view.
-- If a triangle reduction fails to improve timing, inspect full-buffer copies, overdraw, shadow updates and CPU submission. A separate imported shadow mesh lost performance in the upper deck trial despite a lower triangle count.
+- If a triangle reduction fails to improve timing, inspect full-buffer copies, overdraw, shadow updates and CPU submission.

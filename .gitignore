@@ -12,6 +12,7 @@
 !/run.sh
 !/docs/
 !/.github/
+!/.githooks/
 !/tools/
 !/scripts/
 !/web/
