@@ -28,8 +28,6 @@ Visit the printed HTTPS address on the same network. For the miniature, use the 
 
 ## Rebuild
 
-The mobile assets are included in the build. For a new export after changes to ship.glb, ship.json or ropes.bin, use the installed project dependencies and Node 22 or later.
+The mobile assets are included in the build and come from the same fitted ship as the downloads. Rebuild them after every change to walkship.bin, in the order given in the [model library](../../models/README.md#rebuild-the-models).
 
-    node scripts/optical/bake-mobile.mjs NEW_UNUSED_FOLDER
-
-The script writes roadstead.bin and victory.usdz. The mesh uses a gzip stream of vertex batches with little-endian counts, signed 16-bit coordinates in 1/450 m units, signed byte normals, unsigned byte linear colours and 32-bit triangle indices. Review a regenerated model before replacing the two source assets under web/src/materials and rebuilding with Vite. Changes made by the desktop runtime alone do not automatically transfer to this export.
+The script writes roadstead.bin and victory.usdz. The mesh uses a gzip stream of vertex batches with little-endian counts, signed 16-bit coordinates in 1/450 m units, signed byte normals, unsigned byte linear colours and 32-bit triangle indices. Changes made by the desktop runtime alone do not transfer to this export.

@@ -55,15 +55,21 @@ Include the [MIT notice](../LICENSE) with copies or substantial portions. The em
 
 ### Rebuild the models
 
-Use Python 3.10 or newer with NumPy, the [viewer dependencies](../web/README.md) and Blender 5.3. Run from the repository root. Set `OUT` to an existing folder outside the checkout. Use new sibling folders for each run.
+Use Python 3.10 or newer with NumPy and Pillow, the [viewer dependencies](../web/README.md) and Blender 5.3. Run from the repository root. Set `OUT` to an existing folder outside the checkout. Use new sibling folders for each run.
 
 ```sh
 python models/export.py "$OUT/Fitted"
-node scripts/optical/bake-mobile.mjs "$OUT/mobile"
+node scripts/optical/bake-mobile.mjs "$OUT/Fitted/Victory-Fitted.glb" "$OUT/mobile"
 python models/prepare.py "$OUT/mobile" "$OUT/Fitted"
 blender -b --factory-startup --python-exit-code 1 -P models/studio.py -- "$OUT/Fitted" "$OUT/Studio"
 ```
 
-The first step reads the checked-in walking mesh. The mobile bake writes the miniature and USDZ. The preparation step adds the lightweight GLB and STL. The studio imports the exports, writes the six OBJ files, packs and reopens the editable scene and renders all 27 previews. The studio expects the mobile directory to be named `mobile`. The commands leave the installed viewer assets untouched.
+The first step reads the checked-in walking mesh, `walkship.bin`, which is the only source of the current ship. The mobile bake takes the fitted GLB, keeps what is visible from outside, simplifies it and writes the miniature and USDZ. It stops if the hull has a hole. The preparation step adds the lightweight GLB and STL. The studio imports the exports, writes the six OBJ files, packs and reopens the editable scene and renders all 27 previews. The studio expects the mobile directory to be named `mobile`. These commands leave the installed viewer assets untouched. After reviewing the results, install the miniature and USDZ in the viewer:
+
+```sh
+python models/install.py "$OUT/mobile"
+```
+
+This also records the ship they came from in `exports.json`. `npm test` fails when `walkship.bin` changes without new exports. Loose tackle ends are laid by the viewer at run time and are not in the exports.
 
 Before publishing new exports, check them in the [Khronos validator](https://github.com/KhronosGroup/glTF-Validator), inspect hull paint and sail attachments in a separate renderer, and reopen the Blender file with no external textures. Check file paths, credits and archive contents before upload.

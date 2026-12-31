@@ -52,6 +52,12 @@ def check(files):
         else:
             targets = re.findall(
                 r"""(?:\bfrom\s*|\bimport\s*(?:\(\s*)?)['"](\.\.?/[^'"]+)['"]""", text)
+            # Files opened beside a module must be in Git too. Folders, packages and build output are not.
+            targets += [
+                target for target in re.findall(
+                    r"""new URL\(\s*['"](\.\.?/[^'"]+)['"]\s*,\s*import\.meta\.url""", text)
+                if not target.endswith('/') and not {'dist', 'node_modules'} & set(target.split('/'))
+            ]
         for target in targets:
             if target.startswith(('https://', 'http://', 'mailto:', '#')):
                 continue

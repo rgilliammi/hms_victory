@@ -90,5 +90,6 @@ Thumbs.db
 !/models/
 /models/*
 !/models/README.md
+!/models/exports.json
 !/models/*.py
 !/models/*.webp
