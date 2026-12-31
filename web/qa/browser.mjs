@@ -360,6 +360,62 @@ try {
               fittings.shield > 4500 && fittings.lamps === 27 && fittings.bundles === 6,
               JSON.stringify(fittings)
             )
+            // Colour and early depth must both skip the backs of the hull skins.
+            // Otherwise the wall fills with planking no visitor can see.
+            const skins = await page.evaluate(() => {
+              const a = window.victory,
+                { hull, lining } = a.ship.materials
+              const look = () => {
+                const found = { hull: 0, lining: 0, sides: new Set() }
+                a.ship.root.traverse((o) => {
+                  if (!o.isMesh || !o.layers.isEnabled(0) || ![hull, lining].includes(o.material)) return
+                  found[o.material === hull ? 'hull' : 'lining'] += o.geometry.index.count / 3
+                  found.sides.add(o.material.side)
+                  for (const c of o.children) if (c.name.startsWith('Depth')) found.sides.add(c.material.side)
+                })
+                return { ...found, sides: [...found.sides] }
+              }
+              const whole = look()
+              a.cut(1, 0, 7)
+              const cut = [hull.side, lining?.side]
+              a.cut(0, 0, 7)
+              // The wall is solid black to a camera inside it, and to no visitor.
+              const core = a.ship.body.getObjectByName('Wall core')
+              const eye = a.camera.position.clone()
+              const covered = (x, y, z) => {
+                a.ship.root.updateMatrixWorld(true)
+                a.camera.position.set(x, y, z).applyMatrix4(a.ship.body.matrixWorld)
+                a.camera.updateMatrixWorld()
+                a.ship.passage.step(a.camera, false)
+                return core.visible
+              }
+              const walls = [
+                [25.6, 5, 4.1],
+                [13, 4, 7.25],
+                [-12, 1.5, -7.45],
+                [28, 3.5, 0.8],
+              ].map((p) => covered(...p))
+              const open = [
+                [13, 4, 6],
+                [13, 4, 14],
+                [0, 5, 0],
+                [25, 5, 2],
+              ].map((p) => covered(...p))
+              a.camera.position.copy(eye)
+              const blocked = []
+              for (const name of Object.keys(a.views)) {
+                a.go(name)
+                a.camera.updateMatrixWorld()
+                a.ship.passage.step(a.camera, a.cutOn)
+                if (core.visible) blocked.push(name)
+              }
+              a.go('quarter')
+              return { whole, cut, after: look().sides, walls, open, blocked }
+            })
+            assert(skins.walls.every(Boolean) && !skins.open.some(Boolean), JSON.stringify(skins))
+            assert.deepEqual(skins.blocked, [], 'The wall hides a view')
+            assert(skins.whole.hull > 50000 && skins.whole.lining > 50000, JSON.stringify(skins))
+            assert.deepEqual([skins.whole.sides, skins.cut, skins.after], [[0], [2, 2], [0]])
             const { centres, resized } = await page.evaluate(() => {
               const watch = new MutationObserver(() => {})
               watch.observe(window.victory.renderer.domElement, {

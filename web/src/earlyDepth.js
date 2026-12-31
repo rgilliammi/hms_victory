@@ -55,6 +55,10 @@ export function earlyDepth(cells, node, M) {
     polygonOffset: true,
     polygonOffsetUnits: 4,
   })
+  // The hull skins are drawn from one side. Match them, or their hidden
+  // backs would still fill the depth buffer.
+  const front = material.clone()
+  front.side = T.FrontSide
   function faces(src) {
     const p = src.attributes.position
     const subset = largeFaces(p, src.index.array)
@@ -71,7 +75,7 @@ export function earlyDepth(cells, node, M) {
     if (
       !mesh.name.startsWith('Section ') ||
       mesh.material.transparent ||
-      mesh.material.side !== T.DoubleSide ||
+      (mesh.material.side !== T.DoubleSide && mesh.material !== M.lining) ||
       mesh.material.positionNode ||
       !mesh.material.depthWrite
     )
@@ -79,7 +83,7 @@ export function earlyDepth(cells, node, M) {
     const near = faces(geo),
       far = geo === low ? near : faces(low)
     if (!near && !far) continue
-    const item = new T.Mesh(near || far, material)
+    const item = new T.Mesh(near || far, mesh.material === M.lining ? front : material)
     item.name = 'Depth surfaces'
     item.renderOrder = -1000
     item.raycast = () => {}
@@ -107,7 +111,7 @@ export function earlyDepth(cells, node, M) {
         continue
       const depth = faces(g)
       if (!depth) continue
-      const item = new T.Mesh(depth, material)
+      const item = new T.Mesh(depth, obj.material === M.hull ? front : material)
       item.name = 'Depth shell'
       item.renderOrder = -1000
       item.raycast = () => {}
