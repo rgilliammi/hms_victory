@@ -76,7 +76,7 @@ export function fittings(body, M, node, deckY) {
     part(new T.TubeGeometry(new T.CatmullRomCurve3(points), steps, r, 7), c, type)
   const box = (x, y, z, w, h, d, c) => shop.box(x, y, z, w, h, d, c, 0.003, 'wood', sky)
   const source = (o, type) => components(o.children.find((q) => q.material === M[type]).geometry)
-  // Fit both corners independently. The ends of the forward seats used to pierce the bow.
+  // Fit both corners independently. The forward seats would otherwise pierce the bow.
   const seats = node.Static_outside.children.find((q) => q.material === M.wood).geometry
   const outdoor = components(seats)
   stats.gunwales = 0

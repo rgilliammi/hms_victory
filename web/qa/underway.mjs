@@ -634,8 +634,8 @@ try {
           'Check wake extent and contrast'
         )
       }
-      // The tightly framed lower-right crop contains only water. Reject the
-      // former near-solid white trail and a missing wake at this fixed exposure.
+      // The tightly framed lower-right crop contains only water. Reject a
+      // near-solid white trail and a missing wake at this fixed exposure.
       if (!relief && v.name === '07-Stern') {
         const fraction = await page.evaluate(async () => {
           const image = new Image()

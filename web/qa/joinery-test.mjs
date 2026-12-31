@@ -53,7 +53,7 @@ test('cabin joinery keeps the nine original stern light openings and lands on th
   )
   const { part, finish } = workshop()
   // These points lie just outside the final checkerboard squares, where
-  // the cabin below used to be visible through the missing margin.
+  // a missing margin exposes the cabin below.
   const gaps = [-1, 1].map(
     (side) => new T.Ray(new T.Vector3(-30.38, 7.21, side * 5.015), new T.Vector3(0, -1, 0))
   )

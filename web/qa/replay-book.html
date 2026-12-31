@@ -140,7 +140,7 @@ header a:last-child{margin-left:0}header{gap:.6em 1em}.wiping .credit h2{width:1
 <details id="method"><summary>Capture notes, controls and limits</summary>
 <p id="totals"></p>
 <div id="captureDetails">
-<p>Desktop images come from Chrome on an NVIDIA RTX 5090, with standard WebGPU at high detail, open ports and a 3840 × 2160 viewport. The sky is clear. Each camera is placed in ship coordinates after the simulation settles and pauses. Some close-ups sit beyond normal walking reach. The viewer sets its own exposure.</p>
+<p>Desktop images come from Chrome with standard WebGPU at high detail, open ports and a 3840 × 2160 viewport. The sky is clear. Each camera is placed in ship coordinates after the simulation settles and pauses. Some close-ups sit beyond normal walking reach. The viewer sets its own exposure.</p>
 <p>The day watch preset stows the hammocks and the capstan bars and removes the modern gangways. Some rooms look the same in both states. WebGL 2 is the portable build running at high detail in desktop Chrome at 1792 × 1008. Its fixed daylight, baked shadows and reduced meshes are the ones used by the portable viewer. This is a visual comparison on a PC.</p>
 <p>Cycles uses exported sections of the ship, so distant objects can disappear. It has separate surface shaders, indirect light, optical focus and a different tone curve. Selected plates add fibres or scattering in the air. Four gun views are repeated at different settings. The panorama comparisons use the opening directions of the 360° pages.</p>
 </div><p>Each picture keeps the full frame. No matching grade has been applied. Use the image and record links for the originals and technical data. The left and right arrow keys change the view. Click an image to zoom, then drag either image to move both. Use 1× to recenter. The browser address records your camera and comparison.</p>
@@ -212,7 +212,7 @@ if(stats.sea){
   $('companion').textContent='Viewer and Cycles'
   $('mode').replaceChildren(new Option('WebGPU before  /  Now','pair'),new Option('WebGPU now  /  Gallery','original'),new Option('Before  /  Now  /  Gallery','trio'))
   $('captureDetails').replaceChildren(
-    make('p','','Both controls use standard WebGPU at high detail in desktop Chrome on an NVIDIA RTX 5090 at 2560 × 1440. They retain the normal ship configuration and automatic sky resolution. The earlier build is revision '+stats.commit+'.'),
+    make('p','','Both controls use standard WebGPU at high detail in desktop Chrome at 2560 × 1440. They retain the normal ship configuration and automatic sky resolution. The earlier build is revision '+stats.commit+'.'),
     make('p','','The gallery frames are the original 4K, 5760-pixel or 8K WebGPU captures. All use day watch, which stows hammocks and bars and removes the modern gangways. The sailing views also select the full sky setting. The galleries span several stages of the refit. The original camera, ship clock, weather and simulation time have been checked against both controls.')
   )
 }

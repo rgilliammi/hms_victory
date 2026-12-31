@@ -4,6 +4,8 @@ import re
 import subprocess
 import unicodedata
 
+import hygiene
+
 root = Path(__file__).resolve().parents[2]
 
 
@@ -77,4 +79,7 @@ def check(files):
 if __name__ == '__main__':
     names = git_files()
     check(names)
-    print(f'Checked {len(names)} Git paths, local document links and relative JS imports')
+    problems = hygiene.tree(names)
+    if problems:
+        raise SystemExit('\n'.join(problems))
+    print(f'Checked {len(names)} Git paths, local document links, relative JS imports, personal details and narrative history')

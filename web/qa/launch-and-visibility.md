@@ -19,7 +19,7 @@ The desktop run switches to High on entry. Keep the viewport, actual drawing buf
 
 ### Matching a revision
 
-Set `VICTORY_FIRST_COMMIT` to a Git commit ID for the control run, then remove the variable to measure the current production build. The local server builds the supported source changes in memory. If an input outside its supported list changes, check that input before relying on the comparison. With Firefox and the affected `835f632` control only, also set `VICTORY_FIXED_WAKE=1`. The release rejected a constant smoothstep at the bow. The control substitutes only the corrected waterline shader source and records its Git blob. Always label that exception.
+Set `VICTORY_FIRST_COMMIT` to a Git commit ID for the control run, then remove the variable to measure the current production build. The local server builds the supported source changes in memory. If an input outside its supported list changes, check that input before relying on the comparison. If Firefox rejects the control's waterline shader, also set `VICTORY_FIXED_WAKE=1`. It substitutes only that shader source and records its Git blob. Always label that exception.
 
 ### Comparing repeated trials
 
@@ -52,7 +52,7 @@ To compare two uncapped maps, use the same probes, production configuration and 
 
 ```powershell
 $env:VICTORY_PROBES = 'qa/sailing-probes.json'
-$env:VICTORY_FIRST_COMMIT = '835f632'
+$env:VICTORY_FIRST_COMMIT = '<control-commit>'
 node qa/lighting-run.mjs $p HighBase "." 3840 120 2 --mixed --live
 Remove-Item Env:VICTORY_FIRST_COMMIT
 node qa/lighting-run.mjs $p HighMap "." 3840 120 2 --mixed --live
@@ -62,7 +62,7 @@ node qa/map-comparison.mjs "$p/HighBase" "$p/HighMap"
 
 The comparison reads both the report and the raw timings in each folder. It rejects a change in camera, light, draw size, warmup or sample count. The second pass reverses the order. Group FPS includes queue drain time. For each camera, `allPassed` requires every pass to exceed 100 FPS and spend at least 95% of both frames and measured frame time under 10 ms. Count those cameras separately. An average can hide a single poor pass.
 
-The final command exercises shadow updates as the ship rolls under daylight. Measure at rest relative to the hull, after the initial camera change. A single change to the visible set once rewrote more than two million indices in a frame. The check rejects rewrites over 262,144 indices or a test where the selection never changed. Inspect the largest update and how often it happens in the motion record. The test targets slow motion in the three named views. A sharp camera cut can legitimately invalidate most of a shadow.
+The final command exercises shadow updates as the ship rolls under daylight. Measure at rest relative to the hull, after the initial camera change. The check rejects rewrites over 262,144 indices or a test where the selection never changed. Inspect the largest update and how often it happens in the motion record. The test targets slow motion in the three named views. A sharp camera cut can legitimately invalidate most of a shadow.
 
 Only opaque sun proxies may reorder whole blocks. The camera keeps face order. The cluster tests reconstruct the uploaded indices from pending writes across skipped draws and compare the exact set and winding with the direct selector. Use the lossless image comparison below as a second check.
 

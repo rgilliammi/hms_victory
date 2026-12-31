@@ -61,7 +61,7 @@ function skin(rows) {
 }
 
 function stern(cast, deckY, add, stats) {
-  // Gunroom. Plank the inside of the counter so the bare shell no longer shows.
+  // Gunroom. Plank the inside of the counter to cover the bare shell.
   // The counter rakes aft as it rises. Follow that rake a little inboard of the shell.
   const rake = [
     [1.9, -27.76],

@@ -1,22 +1,23 @@
-# HMS Victory · 1805
+# HMS Victory in 3D · Interactive 1805 ship viewer
 
-HMS Victory is a web-based 3D viewer built with WebGPU for education and entertainment.
-Sail Nelson’s flagship, walk its decks and explore life aboard a Royal Navy ship in 1805.
+Explore HMS Victory, Nelson’s flagship at the Battle of Trafalgar, in a free 3D viewer that runs in your browser.
+Sail the 104-gun ship of the line, walk its gun decks and cabins, and see life aboard a Royal Navy warship in 1805.
+Built for education and entertainment with Three.js, WebGPU and WebXR. The code and the 3D models are open source.
 
 <p align="center">
-  <a href="https://rgilliammi.github.io/hms_victory/"><img src="docs/explore-victory.svg" width="480" alt="Explore HMS Victory in your browser"></a>
+  <a href="https://rgilliammi.github.io/hms_victory/"><img src="docs/explore-victory.svg" width="480" alt="Explore the HMS Victory 3D model in your browser"></a>
 </p>
 
-[![Viewer checks](https://github.com/rgilliammi/hms_victory/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/rgilliammi/hms_victory/actions/workflows/checks.yml) · [Download v0.2.0](https://github.com/rgilliammi/hms_victory/releases/tag/v0.2.0) · [3D models](models/README.md) · [Controls](#walk-the-ship) · [Gallery](#gallery) · [Contribute](CONTRIBUTING.md) · [Report a bug](https://github.com/rgilliammi/hms_victory/issues/new/choose)
+[![Viewer checks](https://github.com/rgilliammi/hms_victory/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/rgilliammi/hms_victory/actions/workflows/checks.yml) · [Download v0.2.0](https://github.com/rgilliammi/hms_victory/releases/tag/v0.2.0) · [3D models](models/README.md) · [Controls](#walk-the-ship) · [Gallery](#gallery) · [Accessibility](.github/ACCESSIBILITY.md) · [Contribute](CONTRIBUTING.md) · [Report a bug](https://github.com/rgilliammi/hms_victory/issues/new/choose)
 
 [![HMS Victory sailing at sunrise in a 22-knot wind, captured in the WebGPU viewer](docs/images/underway.gif)](https://rgilliammi.github.io/hms_victory/)
 
 > [!WARNING]
 > **Early release · In development and mostly untested.** Expect visual glitches and incomplete features. Hardware, browser and headset coverage is limited. This reconstruction is interpretive.
 
-## Download 3D models
+## Download HMS Victory 3D models
 
-Use the ship in your own project without installing the viewer. [Browse all 27 previews](models/README.md) for scale, formats and [license terms](LICENSE).
+Use the ship in your own project without installing the viewer. The free downloads cover GLB (glTF), Blender, OBJ props, USDZ for augmented reality on Apple devices and an STL hull. [Browse all 27 previews](models/README.md) for scale, formats and [license terms](LICENSE).
 
 | Fitted GLB | Blender ZIP | Sections ZIP | Props ZIP |
 | --- | --- | --- | --- |
@@ -58,15 +59,15 @@ Follow the wake from above, then see the bow wave at water level. In the [live v
 
 | **From above** | **At water level** |
 | --- | --- |
-| [![Looking down across the rig and wake](docs/images/high.jpg)](docs/images/high.jpg) | [![The bow and figurehead in evening light](docs/images/wave.jpg)](docs/images/wave.jpg) |
+| [![Looking down across the rig and wake](docs/images/high.jpg)](docs/images/high.jpg) | [![The bow and figurehead of HMS Victory in evening light](docs/images/wave.jpg)](docs/images/wave.jpg) |
 | **Stern galleries** | **Poop deck** |
-| [![Carved galleries and the three stern lanterns](docs/images/galleries.webp)](docs/images/galleries.webp) | [![Looking forward beneath the yards](docs/images/poop.webp)](docs/images/poop.webp) |
+| [![Carved stern galleries and three lanterns of HMS Victory](docs/images/galleries.webp)](docs/images/galleries.webp) | [![Looking forward beneath the yards](docs/images/poop.webp)](docs/images/poop.webp) |
 | **At the wheel** | **Middle gun deck** |
-| [![Raking light across the double wheel](docs/images/helm.webp)](docs/images/helm.webp) | [![Tackle and carriages beside the open ports](docs/images/battery.webp)](docs/images/battery.webp) |
+| [![Raking light across the double steering wheel on the quarterdeck](docs/images/helm.webp)](docs/images/helm.webp) | [![Cannon, tackle and carriages on the middle gun deck](docs/images/battery.webp)](docs/images/battery.webp) |
 | **Galley dresser** | **Dining cabin** |
 | [![Provisions and hanging produce in the galley](docs/images/dresser.webp)](docs/images/dresser.webp) | [![Candlelit table and sideboard in the dining cabin](docs/images/dining.webp)](docs/images/dining.webp) |
 | **Great Cabin** | **Orlop** |
-| [![The table and stern lights in the Great Cabin](docs/images/cabin.webp)](docs/images/cabin.webp) | [![The surgeon’s table by lantern light](docs/images/orlop.webp)](docs/images/orlop.webp) |
+| [![The table and stern windows in Nelson’s Great Cabin](docs/images/cabin.webp)](docs/images/cabin.webp) | [![The surgeon’s table on the orlop deck by lantern light](docs/images/orlop.webp)](docs/images/orlop.webp) |
 
 These are in-engine photographs. Each combines 32 samples at 2560 × 1440 in Cinema mode. Select a frame to see it full size.
 
@@ -138,7 +139,7 @@ After the production build, run `npm run check`, `npm test` and `npm run smoke` 
 
 The model represents Victory around 1805. Dimensions and the 104-gun battery anchor the reconstruction. Paint, wear, individual furnishings and the choice of books involve interpretation. The sailing response is tuned for exploration.
 
-- [Viewer architecture and tests](web/README.md) and [frame pacing results and follow-up work](web/qa/frame-pacing.md)
+- [Viewer architecture and tests](web/README.md) and [frame pacing checks and follow-up work](web/qa/frame-pacing.md)
 - [Blender construction notes](docs/BLENDER.md) and [editable fittings](scripts/yard/README.md)
 - [Period chart and dictionary](web/public/history/SOURCES.md) and [Cook’s voyage](web/public/history/Cook.md)
 - [Contribution guide](CONTRIBUTING.md) and [third-party credits](THIRD_PARTY.md)
@@ -147,7 +148,7 @@ The model represents Victory around 1805. Dimensions and the 104-gun battery anc
 
 [Discussions](https://github.com/rgilliammi/hms_victory/discussions) · [Issue tracker](https://github.com/rgilliammi/hms_victory/issues) · [Releases](https://github.com/rgilliammi/hms_victory/releases)
 
-[Viewer CI](.github/workflows/checks.yml) checks paths, formatting, build, simulation and exporter on Windows, Linux and macOS. Chrome tests on Windows and Linux compare four portable viewpoints, check sound and exercise the miniature. The [maintainer guide](docs/MAINTAINERS.md) covers regression triage, dependency automation and publication. See the [security policy](.github/SECURITY.md) and [community expectations](.github/CODE_OF_CONDUCT.md).
+[Viewer CI](.github/workflows/checks.yml) checks paths, formatting, build, simulation and exporter on Windows, Linux and macOS. Chrome tests on Windows and Linux compare four portable viewpoints, check sound and exercise the miniature. The [maintainer guide](docs/MAINTAINERS.md) covers regression triage, dependency automation and publication. See the [accessibility statement](.github/ACCESSIBILITY.md), [security policy](.github/SECURITY.md) and [community expectations](.github/CODE_OF_CONDUCT.md).
 
 ## README image preparation
 
