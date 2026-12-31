@@ -580,7 +580,7 @@ test('Hull primer covers each layout once, handles a failed list and leaves no t
     if (failed) await assert.rejects(done, /Unavailable/)
     else (await done)()
     assert.equal(errors, 0)
-    assert.equal(seen.size, 24)
+    assert.equal(seen.size, 25)
     assert.equal(lists, 4)
     const samples = [...seen]
     assert.equal(samples.filter((o) => o.material === m).length, 1)

@@ -24,7 +24,8 @@ import { originalCotLine } from './cabinFit.js'
 import { shadowAtlas, cabinetShadows } from './applied.js'
 import { propSight } from './propSight.js'
 import { weatherDeck } from './weather.js'
-import { lining, anchorSegment, anchorCables } from './broadside.js'
+import { lining, shell, anchorSegment, anchorCables } from './broadside.js'
+import { wallCore } from './wallCore.js'
 import { canvasDetail, reliefMap } from './relief.js'
 import { dressBattery } from './batteryJoinery.js'
 import { seatTimbers } from './seating.js'
@@ -2180,6 +2181,15 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
     rig = new THREE.Group(),
     body = new THREE.Group(),
     node = {}
+  // The planking and lining enclose the frames, so only their outer faces can
+  // be seen. The lining shares its finish with the other paintwork.
+  if (renderer) {
+    M.lining = M.paint.clone()
+    // A clone drops the room lighting, which is installed on the instance.
+    M.lining.setupLightingModel = M.paint.setupLightingModel
+    M.lining.shadowSide = M.hull.shadowSide = THREE.DoubleSide
+    M.lining.side = M.hull.side = THREE.FrontSide
+  }
   renderer?.initTexture(maps.carpet)
   const paintings = new Map()
   // Omit discard entirely on an intact ship to permit early depth rejection.
@@ -2194,6 +2204,8 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
         m.needsUpdate = true
       }
     }
+    // A cutaway can look into the wall.
+    for (const m of [M.hull, M.lining]) if (m) m.side = enabled ? THREE.DoubleSide : THREE.FrontSide
   }
   // An external image copy can fence the deferred WebGPU compilations.
   // These two small canvas maps are independent of the actual flag meshes.
@@ -3355,9 +3367,17 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   yard.stats.openHatches = openHatches({ node, M, body }, hatches)
   yard.stats.bowPorts = fitBowPorts({ body, node, M, lids })
   yard.stats.braceGear = fitBraceGear({ body, node, M }, rigging)
+  // Read both skins after the last opening is cut through them.
+  const planking = node.Static_outside.children.find((o) => o.material === M.hull)
+  const breadths = renderer && [lining(node, M), shell(planking.geometry, -2.45)]
   releaseWelds()
   const spatial = await sectors(body, M, node, measured.messLeads, loading, hold, probeMaterial, staged)
   performance.mark('victory:sectors')
+  const skins = []
+  body.traverse((o) => {
+    if (o.isMesh && o.layers.isEnabled(0) && [M.hull, M.lining].includes(o.material)) skins.push(o)
+  })
+  const core = breadths && wallCore(body, ...breadths, skins)
   // The paintings are first used by the complete scene. Publish their
   // maps after worker assembly, when the compiler has had time to run.
   if (renderer) for (const img of paintings.values()) renderer.initTexture(img)
@@ -3374,6 +3394,7 @@ export async function loadShip(noiseSource, onProgress, renderer, loading, prime
   const propsInSight = renderer && loading ? propSight(desk.props) : null
   passage.visibility = (camera, p, cut, blocked) => {
     spatial.step(camera, p, cut, blocked)
+    core?.(p, cut)
     lamps?.(p, cut, blocked, spatial.frustum)
     desk.updateCups(spatial.frustum, blocked)
     if (propsInSight) spatial.report.propSkips = propsInSight(blocked, cut)

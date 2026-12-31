@@ -5,6 +5,7 @@ import { batchSectors } from './batchSectors.js'
 import { trimOptics } from './glassBounds.js'
 import { behindShell } from './hold.js'
 import { weld } from './sectorData.js'
+import { components } from './components.js'
 import { prepareSurfaces, stageSurfaces } from './sectorJobs.js'
 
 function restore(attributes, { buffers, indices }) {
@@ -341,7 +342,9 @@ export async function sectors(
     const src = parent.geometry,
       p = src.attributes.position
     const count = src.index?.count ?? p.count
-    const parts = imported ? splitImported(src) : prepared.get(parent)
+    const parts = imported
+      ? splitImported(src, parent.material === M.paint && !!M.lining)
+      : prepared.get(parent)
     let sum = 0
     const source = {
       name: parent.name || parent.parent.name || 'Fitting',
@@ -393,7 +396,7 @@ export async function sectors(
         if (!batch) store.set(parent.material, (batch = []))
         batch.push({ key, geo, low, cast: parent.castShadow && geo.boundingBox.max.y > 5 })
       } else {
-        const mesh = new T.Mesh(geo, parent.material)
+        const mesh = new T.Mesh(geo, part.key === 'lining' ? M.lining : parent.material)
         mesh.name = 'Section ' + ++report.sections
         mesh.receiveShadow = parent.receiveShadow
         mesh.castShadow = parent.castShadow
@@ -653,15 +656,26 @@ export async function sectors(
   return { report, step, updateCasters, frustum }
 }
 
+// The lining is one sheet on each side, from keel to rail.
+export const liningSheet = ({ size }) => size[0] > 55 && size[1] > 16
+
 // Imported meshes retain the original attribute streams and pick IDs.
-function splitImported(src) {
+function splitImported(src, lined) {
   const p = src.attributes.position,
     idx = src.index.array,
-    bins = new Map()
+    bins = new Map(),
+    lining = [],
+    sheet = new Uint8Array(idx.length / 3)
+  if (lined)
+    for (const part of components(src)) if (liningSheet(part)) for (const i of part.faces) sheet[i / 3] = 1
   for (let i = 0; i < idx.length; i += 3) {
     const a = idx[i],
       b = idx[i + 1],
       c = idx[i + 2]
+    if (sheet[i / 3]) {
+      lining.push(a, b, c)
+      continue
+    }
     const x = (p.getX(a) + p.getX(b) + p.getX(c)) / 3
     const y = (p.getY(a) + p.getY(b) + p.getY(c)) / 3
     const key = Math.floor((x + 32) / 21) * 2 + (y < 5 ? 0 : 1)
@@ -676,5 +690,6 @@ function splitImported(src) {
       bins.delete(key)
     }
   if (small.length) bins.set('rest', small)
+  if (lining.length) bins.set('lining', lining)
   return [...bins].map(([key, indices]) => ({ key, indices }))
 }

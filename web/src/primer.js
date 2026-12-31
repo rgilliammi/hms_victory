@@ -118,6 +118,7 @@ export async function primeShip(renderer, scene, pass, M, fittings, horizon = []
       battery = layout(false, false, true)
     for (const k of ['wood', 'paint', 'cloth', 'metal', 'carved', 'gold']) add(k, simple)
     for (const k of ['cloth', 'paint']) add(k, wide)
+    if (M.lining) add('lining', simple)
     for (const k of ['deck', 'grating', 'hull', 'copper', 'flame']) add(k, source)
     for (const k of ['woodI', 'metalI', 'paintI', 'clothI']) add(k, battery, true, true)
     for (const k of ['metal', 'wood', 'paint']) add(k, simple, false)
