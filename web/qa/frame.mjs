@@ -1,4 +1,4 @@
-// Released viewer 835f632, portable Chrome 390 × 844, baseline weather.
+// Portable viewer in Chrome at 390 × 844, baseline weather.
 // Actual pixel means across a 3 × 4 grid, verified at all three tiers.
 const frames = {
   QD: [157, 156, 127, 137, 156, 130, 143, 154, 88, 167, 90, 62],

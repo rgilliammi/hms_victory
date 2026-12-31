@@ -1,8 +1,6 @@
 # Maintaining the viewer
 
-## First publication
-
-Keep the repository private until distribution rights and the staged file list are reviewed. After the first authorized push to main, check Actions → Viewer checks, then inspect Insights → Dependency graph → Dependabot. A badge can show no status until the first run.
+## Continuous integration
 
 Viewer CI combines the three operating system jobs and, on public repositories, CodeQL and pull request dependency review. The latter rejects newly introduced high or critical advisories. Chrome runs the portable and miniature tests on Linux and Windows. Use the full WebGPU smoke test locally for desktop changes. A regression screenshot is retained for seven days on failed frame checks.
 

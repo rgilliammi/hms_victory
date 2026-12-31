@@ -76,7 +76,7 @@ def examine(folder, original, projected):
             raise ValueError('Camera, exposure or animation changed with the switch')
         on = read(folder, name, rec['sha256'])
         off = read(folder, name+'-unlit', dark['sha256'])
-        # Reprojected targets also locate the missing fittings in the earlier build.
+        # Reprojected targets also locate fittings that one build lacks.
         points = lamps(on, off, projected[name]['fixturePixels'])
         results[name] = dict(lights=points, exposure=rec['exposure'],
                              sha256=rec['sha256'], unlit=dark['sha256'])

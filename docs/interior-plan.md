@@ -6,21 +6,19 @@ Start the next graphics session with [the controlled battery trials](#3a-graphic
 
 ## Why change the review process?
 
-The starting points are Victory revision `81f76c2` and the Constitution reconstruction workflow at `2273f23`. The observations below describe those revisions and an earlier local survey. They are not a new defect count.
-
 | Evidence | Decision for Victory |
 | --- | --- |
-| Constitution's screening experiment reduced median topsail corner error from 15.23 to 7.46 pixels while moving an attachment row up to 2.52 m from its original position. | Fix supports, openings and contact points in ship coordinates before fitting a silhouette. Report the worst physical discrepancy alongside median image error. A better photo match cannot override a broken joint. |
-| Victory's private catalogue lists 206 panorama derivatives from 13 stations. Only stations 01–03 are labelled lower, middle and upper gun decks, with 16 views each. The catalogue also lists 12 separate interior records. | Sixteen crops from one camera provide one viewpoint for depth. Check the subject and source before counting independent views. Do not use dockyard stations or another ship as evidence for a room. |
-| An archived [seam survey](../web/qa/SEAMS.md) has 2,683 rows. Of 393 matches across both outputs, 351 recorded zero through fraction on both sides. | A matched depth step may be backed. Prioritize the other 42 for sightline checks, then inspect backed steps for missing contact. Re-scan the current build and group by joint. Keep single-renderer findings visible. |
+| A silhouette can match a photo while an attachment sits metres from its true position. | Fix supports, openings and contact points in ship coordinates before fitting a silhouette. Report the worst physical discrepancy alongside median image error. A better photo match cannot override a broken joint. |
+| Several crops can come from one camera position. | Crops from one camera provide one viewpoint for depth. Check the subject and source before counting independent views. Do not use dockyard stations or another ship as evidence for a room. |
+| The [seam scan](../web/qa/SEAMS.md) reports matched depth steps that may be backed. | Check sightlines on open steps first, then inspect backed steps for missing contact. Re-scan the current build and group by joint. Keep single-renderer findings visible. |
 | [Portable smoke checks](../web/qa/frame.mjs) compare 12 brightness tiles at four stops. [Desktop fit review](../web/qa/fit-review.mjs) has 12 fixed views at 960 × 540. The [opening audit](../web/qa/openings.mjs) checks static clearance. | Retain the fast checks. Add close crops and movement on both renderers. A clear ray also passes through an empty frame. A small floating button barely changes a whole tile. |
 | [Prop sheets](../web/qa/props.md) cover loose items and selected installations. Some IDs change when the object moves. | Give each authored part a stable identity before batching. Match by that identity after a repair. Keep position, batch and triangle range as revision-specific attributes. |
 
-Constitution's useful patterns come from its reconstruction plan, pilot reports, assembly checker, photo comparison code and independent review workflow. Adopt the separation of evidence, assembly and finish. Keep the process small. Victory already runs in browsers, so preserve editable high-detail masters but measure runtime cost at every step. Leave the private archive, worker scheduler and ship-specific measurements separate.
+Keep evidence, assembly and finish separate, and keep the process small. Victory already runs in browsers, so preserve editable high-detail masters but measure runtime cost at every step.
 
 ## 1. Freeze the trial before editing the scene
 
-1. **Choose the bay.** Match panorama station 02 to a middle-deck port by counting intervening ports, beams, pillars and hatch edges. Confirm the side and frame from a plan or a second independent photograph. If ambiguous, record a representative bay and restrict conclusions to its construction type. Reserve the adjacent bay for a repetition test.
+1. **Choose the bay.** Match a panorama station to a middle-deck port by counting intervening ports, beams, pillars and hatch edges. Confirm the side and frame from a plan or a second independent photograph. If ambiguous, record a representative bay and restrict conclusions to its construction type. Reserve the adjacent bay for a repetition test.
 2. **Name the parts.** Start with port lining, lid, beam, knee, pillar, waterway, planks, carriage, trucks, breeching and tackle. Assign one owner to each shared contact. Record intended contact, working clearance or intentional opening, its tolerance in millimetres and why. Measure after export in Victory coordinates (+X bow, Y up, Z across). Check a known port, mast and deck elevation to catch mirrored axes and scale errors.
 3. **Lock the comparison.** Extend the existing fit review with a shared camera list for standard WebGPU and aboard WebGL 2. Save actual view and projection matrices, viewport, simulation tick, sun, exposure, filter, quality, asset hashes and revision. Confirm both renderers frame the same landmarks. Capture the approach, interior elevation, grazing timber, axle and rope close-up, view through the port, reverse view and ceiling. Record one short walk across the detail transition. Repeat the unchanged control three times to measure noise.
 4. **Keep evidence independent.** Record source family, feature, date, ship state, visible region, uncertainty and permitted use privately. All crops, depth predictions and splats derived from one capture stay together. Hold back a different capture family before fitting. If all sources were previously used, mark the result provisional and request a fresh view. Never describe a reused angle as independent validation.
@@ -55,7 +53,7 @@ Use small synthetic fixtures in CI. Keep calibrated photos, masks, scores and fu
 
 **Next decision.** Can the existing viewer produce a clearly better gun bay by changing the light direction, sampling or finish inputs? Spend the first session answering that question. Defer the settings menu and ship-wide changes until a visitor can see the difference at normal viewing size.
 
-The current local build already has 24 finish profiles, two baked diffuse bounces, 448 room probes with two roughness bands, a Cycles comparison and eight inspection channels. Treat these as the starting point. The prior 5.8 ms frame intervals on a high-end desktop were display limited. They tell us little about spare GPU time.
+The current local build already has 24 finish profiles, two baked diffuse bounces, 448 room probes with two roughness bands, a Cycles comparison and eight inspection channels. Treat these as the starting point.
 
 ### First session, one controlled comparison
 
@@ -100,32 +98,15 @@ Keep [main.js](../web/src/main.js), settings.js and budget.js as the existing ow
 - **A single bay can overfit.** Before rollout, repeat the route both ways, test open and closed ports, verify cabin glass and exterior rigging, then refresh all twelve views with unchanged cameras and the chosen profile identified. Keep the local comparison layout idealized left and current right. Keep private imagery outside Git. Recheck portable independently. Do not claim physical headset or phone performance from desktop emulation.
 - **Reject speculative infrastructure.** Defer a second GI system, full-scene ray tracing, blanket tessellation, 8K runtime maps, global volumetric fog, a new upscaler, additional bloom and a matrix of independent UI toggles. Reopen an item only with a named failed view, evidence that a cheaper fix failed and a bounded test that could disprove the idea.
 
-Record each decision in the existing review ledger. Use one row per experiment.
+Keep the experiment ledger outside Git. Record the view and gap, the single change, the blind result, the cost and the decision. Add only settled choices here.
 
-| View and gap | Single change | Blind result and motion | GPU p95 / memory / download delta | Runtime cost and removed path | Keep, revise or drop |
-| --- | --- | --- | --- | --- | --- |
-| Port and approach | Existing profiles at exposure 1.88 | Unblinded. Changing profile alone left the bay flat | Port GPU medians in ms, Standard 1.99, Temporal 2.15, Reflection 3.05, Cinema 2.51 | QA only | Keep Standard as control |
-| Threshold and carriage | Rotate incident light, close ports, match cropped Cycles | Gangway projects distinct shadows through open doorway. Closing gunports leaves doorway light | Same sun map allocation | Reuse weather and directional light | Keep optional rotation |
-| Timber, iron, rope and contact | Combined finish, fill and shadow changes | Route and reverse stills inspected. Interior remains brighter in shadow than Cycles | Matched port GPU p95 3.40 to 3.24 ms, approach 4.20 to 4.13 | No added draws, triangles or texture assets. Reduced duplicate fill | Keep provisionally, no isolated attribution |
-| Approach reflections | Increase trace quality then resolution | Marginal at normal size | GPU median 3.23 to 3.62 to 7.49 ms | QA override only | Drop full-resolution default |
-| Approach detail | Native, supersampled, full AO separately in Reflection | No case for a new preset | GPU medians 2.44, 4.80, 2.93 ms respectively | Existing passes | Keep existing resolution controls |
+### Settled choices
 
-Chrome 159, RTX 5090, 1280 x 720 viewport, High, 1510 internal pixels wide for the profile comparison. Use only port and approach from the initial profile run. The first paused heading manipulation did not rotate the sun. Subsequent lighting trials use the weather control and check incident direction. Timings are short samples, not evidence of a speedup. The cost sweep reports the median of three medians. No independent preference test or physical mobile/XR measurement yet.
-
-### Follow-up measurements
-
-The same machine and cameras were used for the material and lighting trials. Comparisons are visual reviews and short GPU samples. They do not establish statistical significance.
-
-| Experiment | Observation | Decision |
-| --- | --- | --- |
-| Nine individual contributions muted one at a time, plus a duplicate control | In the port view removing baked return changed mean absolute RGB by 8.81 levels out of 255. Separate deck spread changed it by 0.87, direct port fill by 2.37 and warm overhead return by 2.12. Sky fill for the helm and stern was inactive here. | Remove the redundant spread on deck. Keep the field. Bias the port and warm return toward the sunlit side. Preserve off-camera lighting. |
-| Four subcell origins with 256 rays per voxel and less blur vs 64 rays at centre | Same grid and probe sizes. Mean absolute display difference 0.95 to 1.15 levels across five views, no clear improvement at walking scale. | Retain the original transport asset. Keep the offline dense sampling option. This tests integration noise, not a finer runtime grid. |
-| Oak veneer scan at 512, 1024 and 2048 with mipmaps, plus 1x and 16x vs 8x anisotropy at 1024 | 512 loses fine grain near the truck. The 2048 pack costs 7.96 MB and higher anisotropy gives little improvement at approach. | Use 1024 at 8x. One 1.78 MB map replaces 3.33 MB of normal and roughness downloads on desktop. The scan supplies surface detail, not evidence of historical timber species or veneer construction. |
-| Blender raycast and bevel sampling | The three-strand envelope has a deeper recess and about 60 percent local visibility in the groove. The high-resolution worn bevel midpoint lies 0.232 radii from the bounding corner. | Transfer profiles onto existing beam and breeching vertices. No new triangles or draws in eight views per renderer. |
-| Sky-only Cycles and directional light hidden in WebGPU | The doorway stripe disappears. The viewer retains a brighter overhead and weaker local shielding. Its analytic bounce, lamps and sky remain active. | Keep the controlled view. The next diagnostic should separate light leaking across solids from tone mapping and eye adaptation. |
-
-After the combined pass the port GPU median changed from 2.03 to 1.98 ms and approach from 2.37 to 2.38 ms. Raking p95 rose from 2.59 to 3.10 ms in the short run. Do not infer a speedup. Desktop texture count fell from 91 to 90. The portable renderer retains its own material and lighting budget.
-
+- Changing the renderer profile alone does not fix flat light in the bay. Keep Standard as the control and correct light direction first.
+- Keep half-resolution reflections by default. Full resolution costs about twice the GPU time for a marginal gain at normal viewing size.
+- Keep the baked light field. Muting it changes the port view far more than any other single term.
+- Keep the regular transport sampling. Denser sampling on the same grid shows no clear improvement at walking scale.
+- Use the oak map at 1024 pixels with 8x anisotropy. The 512 map loses fine grain and the 2048 map adds little at approach. It supplies surface detail, not evidence of the historical timber.
 
 ## 4. Roll out by risk and visitor route
 

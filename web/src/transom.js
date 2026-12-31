@@ -121,7 +121,7 @@ export function transom(node, M, kit, stats) {
   profile(counterFascia, 0, 1, 0, -0.165, ink)
   curve(counterFascia, 0.009, 0.62, 0.014, shade)
   // The stock transom had forty-six faceted posts on each tier. The two
-  // balustrades in 132088287 each read as about nine turns per light.
+  // balustrades in the reference photograph each read as about nine turns per light.
   for (const y of [7.55, 9.68]) {
     const guides = details
       .filter((b) => b.faces.length === 44 && b.mid[0] < -31 && Math.abs(b.mid[1] - y) < 0.09)

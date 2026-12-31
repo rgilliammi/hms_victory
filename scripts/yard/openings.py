@@ -89,7 +89,7 @@ def audit(path):
         dist,_=trace(p,[0,1,0])
         record(f'capstan {x:g} shoe',dist[0],.004,.059)
 
-    # 2019 frame 083728 has a panelled screen and clear lights, with a
+    # The reference tour shows a panelled screen and clear lights, with a
     # working surface and range beyond. Test in both directions at each pane.
     for row in range(3):
         p=grid(15.672,4.407+row*.273,np.linspace(-1.26,1.26,7))
@@ -101,8 +101,7 @@ def audit(path):
     p=grid([16.496,16.573,16.697,16.782],np.linspace(4.301,4.787,21),-1.03)
     d,_=trace(p,[0,0,1])
     record('working aisle',np.mean(d>2.06),.965,1)
-    # The drive used to remain behind as a separate mesh after turning
-    # the stove. Detect large iron parts intruding across the work top.
+    # The drive is a separate mesh from the stove. Detect large iron parts intruding across the work top.
     p=grid(np.linspace(16.447,16.964,54),np.linspace(4.3,4.749,31),np.linspace(-.845,.845,32))
     d,mat=trace(p,[1,0,0])
     record('iron clear of food',np.mean((d<.04)&(mat=='metal')),0,.0003)

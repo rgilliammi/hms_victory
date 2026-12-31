@@ -1,0 +1,7 @@
+#!/bin/sh
+# Commit messages may tell history. They may not hold personal details.
+[ -f web/qa/hygiene.py ] || exit 0
+python=$(command -v python3 || command -v python) || exit 1
+# Windows can offer a python3 shortcut that opens the store instead of running.
+"$python" -c "" 2>/dev/null || python=python
+exec "$python" -B web/qa/hygiene.py --message "$1"

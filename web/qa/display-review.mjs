@@ -112,7 +112,7 @@ save(
 <b>HMS VICTORY &nbsp; / &nbsp; FOREGROUND WEBGPU</b>
 <h1>Displayed frame intervals</h1>
 <p>High · 3840 × 2160 viewport · 4531 × 2548 internal · 4× MSAA. The renderer’s FPS includes queue drain. Displayed FPS uses the time each frame stayed on screen as reported by PresentMon for this browser’s GPU process. Dropped presents are counted separately. Display timing does not measure optical output.</p>
-<p>Each trial needs more than 100 FPS with at least 95% of both frames and time below 10 ms. At 174 Hz a second refresh takes an interval past the deadline. A slow interval counts in full. The foreground and uncapped headless series have different scheduling. <a href="display.json">Measurements</a></p>
+<p>Each trial needs more than 100 FPS with at least 95% of both frames and time below 10 ms. Between 100 and 200 Hz a second refresh takes an interval past the deadline. A slow interval counts in full. The foreground and uncapped headless series have different scheduling. <a href="display.json">Measurements</a></p>
 ${runs.map((r, i) => '<h2>' + r.name + (r.turn ? ' · moving' : ' · fixed poses') + '</h2><section><table><tr><th>View · run</th><th>Viewer FPS</th><th>Display FPS</th><th>Shown</th><th>Dropped</th><th>Median GPU busy ms</th><th>P95 ms</th><th>Frames &lt;10 ms</th><th>Time &lt;10 ms</th><th>Display goal</th></tr>' + rows[i] + '</table></section>').join('')}</html>`
 )
 for (const r of runs) console.log(r.name, r.rows.filter((x) => x.passTarget).length, '/', r.rows.length)

@@ -168,7 +168,7 @@ export function catheads(kit) {
       fit(0, side * 0.226, 3.2, 0.453, 0.022, 0.082, iron, 'metal')
     }
     for (const x of [-0.12, -0.04, 0.04, 0.12]) fit(x, -0.23, 4.25, 0.059, 0.009, 0.31, ink)
-    // The four falls in scripts/rig.py used to stop in the air. The
+    // The four falls in scripts/rig.py end in the air. The
     // travelling block straddles their ends, with the hook through the
     // after arc of the anchor ring and the cable on the other side.
     const bottom = run
